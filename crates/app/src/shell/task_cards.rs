@@ -138,10 +138,10 @@ fn card_view(z: &Signal<u8>, ui: &Ui, card: ReadSignal<TaskCard>) -> View {
                         .justify_end()
                         .gap(scaled(&z, 6.0));
                     let mut first = true;
-                    if let Some(details) = copy {
+                    if copy.is_some() {
                         actions = actions.child(
                             crate::components::copy_button(&z, "task.copy_details", move || {
-                                Some(details.clone())
+                                card.get_untracked().copy_details
                             })
                             .element_ref(&first_action),
                         );

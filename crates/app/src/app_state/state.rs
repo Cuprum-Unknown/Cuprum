@@ -11,6 +11,7 @@ use super::rows::NexusModRow;
 use super::rows::build_local_rows;
 use super::rows::build_nexus_rows;
 use super::rows::page_slice;
+use super::task_issues::TaskFailure;
 use super::tasks::DownloadTrack;
 use crate::i18n;
 use crate::palette::{Palette, Theme, apply_theme};
@@ -86,7 +87,7 @@ pub struct Ui {
     pub apply_status: Signal<String>,
     pub task_open: Signal<bool>,
     pub task_focus: Signal<Option<&'static str>>,
-    pub task_failures: Signal<BTreeMap<&'static str, &'static str>>,
+    pub(super) task_failures: Signal<BTreeMap<&'static str, TaskFailure>>,
     pub downloads: Signal<Vec<DownloadTrack>>,
     pub batch_selection: Signal<BTreeSet<String>>,
     pub batch_progress: Signal<Option<BatchProgress>>,

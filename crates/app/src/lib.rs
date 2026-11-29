@@ -38,10 +38,12 @@ fn app_content() -> impl IntoElement {
     ui.start_background_tasks();
     let keyboard = shell::keyboard::Keyboard::new(&ui);
     provide_context(keyboard);
+    let window_width = signal(0.0);
 
     let mut root = view()
         .flex_col()
         .size_full()
+        .on_layout(move |bounds: &Bounds<Points>| window_width.set(bounds.size.width.0))
         .bg(theme_color(BG))
         .child(shell::title_bar(&ui))
         .child(
@@ -54,7 +56,7 @@ fn app_content() -> impl IntoElement {
         .child(shell::notice_toast(&ui))
         .child(keyboard.hint(ui.zoom, false))
         .child(shell::task_center(&ui))
-        .child(shell::task_drawer(&ui))
+        .child(shell::task_drawer(&ui, window_width))
         .child(pages::delete_overlay(&ui))
         .child(pages::bepinex_overlay(&ui))
         .child(shell::dev_overlay(&ui))

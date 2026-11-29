@@ -1,6 +1,7 @@
 //! Pending install staging, archive download and apply/discard.
 
 use super::state::Ui;
+use super::task_issues::THUNDERSTORE_INSTALL_TASK;
 use super::tasks::DownloadTracker;
 use cuprum_core::hub::{Hub, HubError, RemoteInstall};
 use cuprum_core::mods::{DependencyIssue, InstalledMod, IssueKind};
@@ -53,7 +54,7 @@ impl PendingInstall {
         self.package.source == "local"
     }
 
-    fn is_thunderstore(&self) -> bool {
+    pub(super) fn is_thunderstore(&self) -> bool {
         self.package
             .source
             .starts_with(cuprum_core::thunderstore::SOURCE_PREFIX)
@@ -229,6 +230,9 @@ impl Ui {
         if self.apply_running.get() {
             return;
         }
+        if pending.is_thunderstore() {
+            self.clear_task_failure(THUNDERSTORE_INSTALL_TASK);
+        }
         self.apply_running.set(true);
         self.apply_cancel.set(false);
         self.apply_status.set(if pending.game_running {
@@ -268,6 +272,8 @@ impl Ui {
                 .await;
                 let operation = if pending.is_local() {
                     "task.issue_import"
+                } else if pending.is_thunderstore() {
+                    THUNDERSTORE_INSTALL_TASK
                 } else {
                     "task.issue_install"
                 };
@@ -332,7 +338,11 @@ impl Ui {
                         break;
                     }
                     Err(error) => {
-                        ui.task_failed_with(operation, "task.reason_failed");
+                        if pending.is_thunderstore() {
+                            ui.thunderstore_worker_failed(error.is_cancelled());
+                        } else {
+                            ui.task_failed_with(operation, "task.reason_failed");
+                        }
                         ui.apply_status.set(String::new());
                         ui.notice
                             .set(t!("notice.install_worker_stopped", error = error));

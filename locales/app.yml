@@ -2827,3 +2827,11 @@ settings.github_proxy_note:
   en: "When GitHub is unreachable, GH-Proxy can receive public Release links. Your token stays with GitHub."
   zh-CN: "GitHub 无法连接时，公开 Release 链接可交给 GH-Proxy。你的令牌仅发送给 GitHub。"
   ja: "GitHub に接続できない場合、公開リリースのリンクを GH-Proxy に送信できます。トークンは GitHub にのみ送信します。"
+task.resize:
+  en: "Task center width"
+  zh-CN: "任务中心宽度"
+  ja: "タスクセンターの幅"
+task.issue_thunderstore_install:
+  en: "Install a Thunderstore mod"
+  zh-CN: "安装 Thunderstore 模组"
+  ja: "Thunderstore MOD のインストール"

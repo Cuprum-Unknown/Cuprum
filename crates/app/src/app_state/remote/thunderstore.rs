@@ -3,6 +3,7 @@ use nsh_core::prelude::*;
 
 use super::{DependencyPrompt, PendingInstall, RemoteRow, Ui, accept_pending};
 use crate::app_state::install::PendingNote;
+use crate::app_state::task_issues::THUNDERSTORE_INSTALL_TASK;
 use crate::app_state::tasks::DownloadTracker;
 use cuprum_core::hub::{DependencyPlan, HubError};
 
@@ -44,7 +45,7 @@ impl Ui {
         if !plan.installable() {
             return;
         }
-        self.clear_task_failure("task.issue_install");
+        self.clear_task_failure(THUNDERSTORE_INSTALL_TASK);
         let profile = plan.profile.clone();
         let name = plan
             .entries
@@ -76,7 +77,7 @@ impl Ui {
                     if !ui.thunderstore_recovery.get() {
                         ui.thunderstore_dependency_plan.set(None);
                     }
-                    ui.clear_task_failure("task.issue_install");
+                    ui.clear_task_failure(THUNDERSTORE_INSTALL_TASK);
                     ui.refresh_mods();
                     ui.profiles_refresh();
                     ui.notice.set(t!(
@@ -86,13 +87,11 @@ impl Ui {
                     ));
                 }
                 Ok(Err(error)) => {
-                    ui.task_failed("task.issue_install", &error);
-                    ui.thunderstore_install_error.set(Some(error.to_string()));
+                    ui.task_failed(THUNDERSTORE_INSTALL_TASK, &error);
                     ui.notice.set(t!("remote.failed", error = error));
                 }
                 Err(error) => {
-                    ui.task_failed_with("task.issue_install", "task.reason_failed");
-                    ui.thunderstore_install_error.set(Some(error.to_string()));
+                    ui.thunderstore_worker_failed(error.is_cancelled());
                     ui.notice.set(t!("remote.failed", error = error));
                 }
             }
@@ -139,6 +138,7 @@ impl Ui {
             self.task_open.set(true);
             return;
         }
+        self.clear_task_failure(THUNDERSTORE_INSTALL_TASK);
         self.thunderstore_dependency_plan.set(None);
         self.remote_busy.set(Some(format!("thunderstore:{id}")));
         self.notice.set(t!("remote.preparing", name = name.clone()));
@@ -180,13 +180,13 @@ impl Ui {
                         .interrupted_thunderstore_plan()
                         .is_ok_and(|p| p.is_some());
                     ui.thunderstore_recovery.set(recovering);
-                    ui.clear_task_failure("task.issue_install");
+                    ui.clear_task_failure(THUNDERSTORE_INSTALL_TASK);
                     ui.thunderstore_dependency_plan.set(Some(plan));
                     ui.task_focus.set(Some("thunderstore-dependencies"));
                     ui.task_open.set(true);
                 }
                 Ok(Ok(Prepared::Single(pending))) => {
-                    ui.clear_task_failure("task.issue_install");
+                    ui.clear_task_failure(THUNDERSTORE_INSTALL_TASK);
                     let name = pending.mod_name.clone();
                     if accept_pending(&ui, *pending) {
                         ui.notice.set(t!("remote.ready", name = name));
@@ -200,13 +200,11 @@ impl Ui {
                     ui.notice.set(t!("dependency.blocked"));
                 }
                 Ok(Err(error)) => {
-                    ui.task_failed("task.issue_install", &error);
-                    ui.thunderstore_install_error.set(Some(error.to_string()));
+                    ui.task_failed(THUNDERSTORE_INSTALL_TASK, &error);
                     ui.notice.set(t!("remote.failed", error = error));
                 }
                 Err(error) => {
-                    ui.task_failed_with("task.issue_install", "task.reason_failed");
-                    ui.thunderstore_install_error.set(Some(error.to_string()));
+                    ui.thunderstore_worker_failed(error.is_cancelled());
                     ui.notice.set(t!("remote.failed", error = error));
                 }
             }

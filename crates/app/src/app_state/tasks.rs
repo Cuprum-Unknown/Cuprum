@@ -3,7 +3,7 @@
 use super::batch::{BatchPhase, selected_count, updatable_count};
 use super::install::{DependencyPrompt, PendingInstall};
 use super::state::Ui;
-use super::task_issues::{blocker_cards, failure_cards};
+use super::task_issues::{append_thunderstore_failure, blocker_cards, failure_cards};
 use crate::palette::*;
 use cuprum_core::hub::BepInExInstall;
 use cuprum_core::install::FileAction;
@@ -190,17 +190,23 @@ pub fn attention_count(ui: &Ui) -> usize {
 pub fn cards(ui: &Ui) -> Vec<TaskCard> {
     let mut cards = blocker_cards(ui);
     if let Some(plan) = ui.thunderstore_dependency_plan.get() {
-        cards.push(thunderstore::card(
+        let mut card = thunderstore::card(
             plan,
             ui.install_preparing(),
             ui.thunderstore_recovery.get(),
-        ));
+        );
+        append_thunderstore_failure(ui, &mut card);
+        cards.push(card);
     }
     if let Some(prompt) = ui.dependency_prompt.get() {
         cards.push(dependency_card(ui, &prompt));
     }
     if let Some(pending) = ui.pending_install.get() {
-        cards.push(install_card(ui, &pending));
+        let mut card = install_card(ui, &pending);
+        if pending.is_thunderstore() {
+            append_thunderstore_failure(ui, &mut card);
+        }
+        cards.push(card);
     }
     if let Some(install) = ui.bepinex_pending.get() {
         cards.push(bepinex_card(ui, &install));

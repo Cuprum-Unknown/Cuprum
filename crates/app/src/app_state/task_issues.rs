@@ -9,6 +9,44 @@ use super::tasks::{TaskAction, TaskButton, TaskCard, TaskKind};
 use crate::palette::{DANGER, TEXT_MUTED, WARN};
 use crate::shell::nav;
 
+pub(super) const THUNDERSTORE_INSTALL_TASK: &str = "task.issue_thunderstore_install";
+
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct TaskFailure {
+    reason: &'static str,
+    detail: Option<String>,
+}
+
+impl TaskFailure {
+    fn append_detail(&self, output: &mut String) {
+        if let Some(detail) = &self.detail {
+            output.push('\n');
+            output.push_str(detail);
+        }
+    }
+
+    fn attach_to_retry_card(&self, card: &mut TaskCard, summary: String) {
+        card.lines.push((summary.clone(), DANGER));
+        if let Some(detail) = &self.detail {
+            card.lines.push((detail.clone(), TEXT_MUTED));
+        }
+        let details = card.copy_details.get_or_insert_with(|| card.title.clone());
+        details.push_str("\n\n");
+        details.push_str(&summary);
+        self.append_detail(details);
+    }
+}
+
+pub(super) fn append_thunderstore_failure(ui: &Ui, card: &mut TaskCard) {
+    let Some(failure) = ui
+        .task_failures
+        .with(|failures| failures.get(THUNDERSTORE_INSTALL_TASK).cloned())
+    else {
+        return;
+    };
+    failure.attach_to_retry_card(card, t!(failure.reason));
+}
+
 struct Blocker {
     id: &'static str,
     title: &'static str,
@@ -177,17 +215,15 @@ pub(super) fn failure_cards(ui: &Ui) -> Vec<TaskCard> {
     ui.task_failures
         .get()
         .into_iter()
-        .map(|(operation, reason)| {
+        .map(|(operation, failure)| {
+            let reason = failure.reason;
             let title = t!(operation);
             let blocked_by_game = reason == "task.game_running";
             let summary = t!(reason);
             let mut lines = vec![(summary.clone(), if blocked_by_game { WARN } else { DANGER })];
             let mut copy_details = format!("{title}\n{summary}\n[{reason}]");
-            if operation == "task.issue_install"
-                && let Some(detail) = ui.thunderstore_install_error.get()
-            {
-                copy_details.push('\n');
-                copy_details.push_str(&detail);
+            failure.append_detail(&mut copy_details);
+            if let Some(detail) = failure.detail {
                 lines.push((detail, TEXT_MUTED));
             }
             TaskCard {
@@ -238,22 +274,42 @@ impl Ui {
             HubError::Io(_) | HubError::Settings(_) => "task.reason_io",
             _ => "task.reason_failed",
         };
-        self.task_failed_with(operation, reason);
+        let detail = (operation == THUNDERSTORE_INSTALL_TASK).then(|| error.to_string());
+        self.record_task_failure(operation, TaskFailure { reason, detail });
     }
 
     pub(crate) fn task_failed_with(&self, operation: &'static str, reason: &'static str) {
-        if operation == "task.issue_install" {
-            self.thunderstore_install_error.set(None);
-        }
+        self.record_task_failure(
+            operation,
+            TaskFailure {
+                reason,
+                detail: None,
+            },
+        );
+    }
+
+    pub(super) fn thunderstore_worker_failed(&self, cancelled: bool) {
+        let detail = if cancelled {
+            "The installation task was cancelled."
+        } else {
+            "The installation worker panicked."
+        };
+        self.record_task_failure(
+            THUNDERSTORE_INSTALL_TASK,
+            TaskFailure {
+                reason: "task.reason_failed",
+                detail: Some(detail.into()),
+            },
+        );
+    }
+
+    fn record_task_failure(&self, operation: &'static str, failure: TaskFailure) {
         self.task_failures.update(|failures| {
-            failures.insert(operation, reason);
+            failures.insert(operation, failure);
         });
     }
 
     pub(crate) fn clear_task_failure(&self, operation: &'static str) {
-        if operation == "task.issue_install" {
-            self.thunderstore_install_error.set(None);
-        }
         self.task_failures.update(|failures| {
             failures.remove(operation);
         });
@@ -264,11 +320,49 @@ impl Ui {
             .task_failures
             .get()
             .values()
-            .any(|&reason| reason == "task.game_running")
+            .any(|failure| failure.reason == "task.game_running")
         {
             self.task_failures.update(|failures| {
-                failures.retain(|_, reason| *reason != "task.game_running");
+                failures.retain(|_, failure| failure.reason != "task.game_running");
             });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn includes_the_concrete_install_error_in_retry_copy_text() {
+        let detail =
+            HubError::Plan("unsupported package path: prosthetics/asset.png".into()).to_string();
+        let failure = TaskFailure {
+            reason: "task.reason_conflict",
+            detail: Some(detail.clone()),
+        };
+        for prior_copy in [None, Some(String::from("CUCoreLib 1.1.0"))] {
+            let prefix = prior_copy
+                .clone()
+                .unwrap_or_else(|| String::from("Prosthetics"));
+            let mut card = TaskCard {
+                key: String::from("install"),
+                kind: TaskKind::Install,
+                title: String::from("Prosthetics"),
+                subtitle: String::new(),
+                lines: Vec::new(),
+                progress: None,
+                status: String::new(),
+                buttons: Vec::new(),
+                busy: false,
+                copy_details: prior_copy,
+            };
+            failure.attach_to_retry_card(&mut card, String::from("Review the installation plan."));
+            assert_eq!(
+                card.copy_details.as_deref(),
+                Some(format!("{prefix}\n\nReview the installation plan.\n{detail}").as_str())
+            );
+            assert_eq!(card.lines.last().map(|(text, _)| text), Some(&detail));
         }
     }
 }
