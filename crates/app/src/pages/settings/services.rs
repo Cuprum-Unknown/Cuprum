@@ -76,6 +76,8 @@ fn github(ui: &Ui) -> View {
     let clear = ui.clone();
     let check = ui.github_token_check;
     let saved = ui.github_token_saved;
+    let settings = ui.settings;
+    let proxy = ui.clone();
     panel(
         &z,
         move || t!("settings.github_key"),
@@ -117,6 +119,24 @@ fn github(ui: &Ui) -> View {
                         note = GithubTokenStore::protection_note()
                     )
                 },
+                11.0,
+                TEXT_MUTED,
+                &z,
+            ))
+            .child(actions(&z).child(button(
+                &z,
+                move || {
+                    if settings.get().github_proxy_fallback {
+                        t!("settings.github_proxy_disable")
+                    } else {
+                        t!("settings.github_proxy_enable")
+                    }
+                },
+                true,
+                move || proxy.toggle_github_proxy_fallback(),
+            )))
+            .child(pix(
+                move || t!("settings.github_proxy_note"),
                 11.0,
                 TEXT_MUTED,
                 &z,

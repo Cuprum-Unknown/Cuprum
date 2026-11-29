@@ -2,13 +2,14 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use super::{Hub, HubError, unique_download_dir};
 use crate::github::{self, CheckFailure, RateLimit, ReleaseAsset, ReleaseInfo};
-use crate::install;
 use crate::network::{DownloadProgress, Fetch, Network, NetworkError};
 use crate::sources::Repo;
+
+mod proxy;
+use proxy::{GH_PROXY, proxy_url};
 
 #[derive(Debug, Clone)]
 pub enum CheckOutcome {
@@ -17,6 +18,7 @@ pub enum CheckOutcome {
 }
 
 const CHECK_MAX_BODY_BYTES: u64 = 1024 * 1024;
+const GITHUB_API: &str = "api.github.com";
 
 const GITHUB_HEADERS: [(&str, &str); 2] = [
     ("Accept", "application/vnd.github+json"),
@@ -42,7 +44,7 @@ impl Hub {
     }
 
     pub fn validate_github_token(&self) -> Result<RateLimit, HubError> {
-        let network = self.network.as_ref().ok_or(HubError::NetworkUnavailable)?;
+        let network = Network::same_host(GITHUB_API)?;
         let token = self
             .github_tokens
             .load()
@@ -84,28 +86,60 @@ impl Hub {
     }
 
     pub fn check_release(&self, repo: &Repo) -> Result<CheckOutcome, HubError> {
-        let network = self.network.as_ref().ok_or(HubError::NetworkUnavailable)?;
-        let latest = format!(
-            "https://api.github.com/repos/{}/{}/releases/latest",
+        match self.lookup_release(repo, self.settings.github_proxy_fallback)? {
+            Ok(release) => Ok(CheckOutcome::Release(release)),
+            Err(failure) => Ok(CheckOutcome::Failure(failure)),
+        }
+    }
+
+    fn lookup_release(
+        &self,
+        repo: &Repo,
+        allow_proxy: bool,
+    ) -> Result<Result<ReleaseInfo, CheckFailure>, HubError> {
+        let api = Network::same_host(GITHUB_API)?;
+        let token = self.github_tokens.load();
+        let root = format!(
+            "https://{GITHUB_API}/repos/{}/{}/releases",
             repo.owner(),
             repo.name()
         );
-        let token = self.github_tokens.load();
-        let token = token.as_deref();
-        match fetch_release(network, token, &latest) {
-            Ok(release) => Ok(CheckOutcome::Release(release)),
-            Err(CheckFailure::Missing) => {
-                let list = format!(
-                    "https://api.github.com/repos/{}/{}/releases?per_page=1",
-                    repo.owner(),
-                    repo.name()
+        let latest = format!("{root}/latest");
+        let list = format!("{root}?per_page=1");
+        let (url, parse): (&str, ReleaseParser) = (&latest, github::parse_release);
+        let direct = fetch_release(&api, token.as_deref(), url, parse);
+        let (url, parse, direct) = match direct {
+            Err(LookupError::Network(NetworkError::HttpStatus { status: 404, .. })) => (
+                list.as_str(),
+                github::parse_release_list as ReleaseParser,
+                fetch_release(&api, token.as_deref(), &list, github::parse_release_list),
+            ),
+            result => (url, parse, result),
+        };
+        match direct {
+            Err(LookupError::Network(error))
+                if allow_proxy
+                    && error.is_connection_failure()
+                    && self.is_publicly_listed(repo) =>
+            {
+                self.logs.activity(
+                    "GitHub",
+                    "Release query: retrying anonymously through GH-Proxy.",
                 );
-                match fetch_release_list(network, token, &list) {
-                    Ok(release) => Ok(CheckOutcome::Release(release)),
-                    Err(failure) => Ok(CheckOutcome::Failure(failure)),
-                }
+                let proxy = Network::same_host(GH_PROXY)?;
+                Ok(
+                    fetch_release(&proxy, None, &proxy_url(url), parse).map_err(|proxy_error| {
+                        CheckFailure::Network {
+                            detail: format!(
+                                "Release query failed. GitHub: {}; GH-Proxy: {}.",
+                                error.without_url_parameters(),
+                                proxy_error.failure().summary()
+                            ),
+                        }
+                    }),
+                )
             }
-            Err(failure) => Ok(CheckOutcome::Failure(failure)),
+            result => Ok(result.map_err(LookupError::failure)),
         }
     }
 
@@ -125,10 +159,14 @@ impl Hub {
         destination: &Path,
         progress: &mut dyn FnMut(DownloadProgress),
     ) -> Result<PathBuf, HubError> {
-        let release = match self.check_release(repo)? {
-            CheckOutcome::Release(release) => release,
-            CheckOutcome::Failure(failure) => return Err(HubError::Github(failure.summary())),
-        };
+        let release = self.lookup_release(repo, false)?.map_err(|failure| {
+            let detail = if matches!(failure, CheckFailure::Network { .. }) {
+                " Try importing the downloaded file manually."
+            } else {
+                ""
+            };
+            HubError::Github(format!("Release query: {}{detail}", failure.summary()))
+        })?;
         let asset = select_github_asset(&release.assets, requested).ok_or_else(|| {
             HubError::Github(match requested {
                 Some(name) => format!("release has no asset named {name}"),
@@ -144,15 +182,11 @@ impl Hub {
         let network = self.network.as_ref().ok_or(HubError::NetworkUnavailable)?;
         let target_dir = unique_download_dir(destination)?;
         let target = target_dir.join(&name);
-        if let Err(error) = network.download_with_timeout_progress(
-            &asset.download_url,
-            &target,
-            install::MAX_ARCHIVE_BYTES,
-            Duration::from_secs(300),
-            progress,
-        ) {
+        if let Err(error) =
+            self.transfer_github_asset(network, repo, &release.tag, asset, &target, progress)
+        {
             let _ = fs::remove_dir_all(&target_dir);
-            return Err(HubError::Network(error));
+            return Err(error);
         }
         self.logs.activity(
             "GitHub",
@@ -249,57 +283,59 @@ fn safe_asset_name(name: &str) -> Option<String> {
     }
 }
 
+type ReleaseParser = fn(&str) -> Result<ReleaseInfo, github::ReleaseError>;
+
+enum LookupError {
+    Network(NetworkError),
+    Response(CheckFailure),
+}
+
+impl LookupError {
+    fn failure(self) -> CheckFailure {
+        match self {
+            Self::Network(NetworkError::HttpStatus { status, .. }) => {
+                CheckFailure::from_status(status, None)
+            }
+            Self::Network(error) => CheckFailure::Network {
+                detail: error.without_url_parameters().to_string(),
+            },
+            Self::Response(failure) => failure,
+        }
+    }
+}
+
 fn fetch_release(
     network: &Network,
     token: Option<&str>,
     url: &str,
-) -> Result<ReleaseInfo, CheckFailure> {
+    parse: ReleaseParser,
+) -> Result<ReleaseInfo, LookupError> {
     let body = fetch_json(network, token, url)?;
-    github::parse_release(&body).map_err(|error| CheckFailure::Unreadable {
-        detail: error.to_string(),
-    })
-}
-
-fn fetch_release_list(
-    network: &Network,
-    token: Option<&str>,
-    url: &str,
-) -> Result<ReleaseInfo, CheckFailure> {
-    let body = fetch_json(network, token, url)?;
-    match github::parse_release_list(&body) {
+    match parse(&body) {
         Ok(release) => Ok(release),
-        Err(github::ReleaseError::NoReleases) => Err(CheckFailure::Missing),
-        Err(error) => Err(CheckFailure::Unreadable {
+        Err(github::ReleaseError::NoReleases) => Err(LookupError::Response(CheckFailure::Missing)),
+        Err(error) => Err(LookupError::Response(CheckFailure::Unreadable {
             detail: error.to_string(),
-        }),
+        })),
     }
 }
 
-fn fetch_json(network: &Network, token: Option<&str>, url: &str) -> Result<String, CheckFailure> {
+fn fetch_json(network: &Network, token: Option<&str>, url: &str) -> Result<String, LookupError> {
     let authorization = token.map(|token| format!("Bearer {token}"));
     let mut headers = GITHUB_HEADERS.to_vec();
     if let Some(value) = authorization.as_deref() {
         headers.push(("Authorization", value));
     }
     match network.get_with_headers(url, &headers, CHECK_MAX_BODY_BYTES) {
-        Ok(Fetch::Fetched { body, .. }) => {
-            String::from_utf8(body).map_err(|error| CheckFailure::Unreadable {
+        Ok(Fetch::Fetched { body, .. }) => String::from_utf8(body).map_err(|error| {
+            LookupError::Response(CheckFailure::Unreadable {
                 detail: error.to_string(),
             })
-        }
-        Ok(Fetch::NotModified) => Err(CheckFailure::Unreadable {
-            detail: String::from("GitHub answered with an unexpected 304."),
         }),
-        Err(error) => Err(check_failure(&error)),
-    }
-}
-
-fn check_failure(error: &NetworkError) -> CheckFailure {
-    match error {
-        NetworkError::HttpStatus { status, .. } => CheckFailure::from_status(*status, None),
-        other => CheckFailure::Network {
-            detail: other.to_string(),
-        },
+        Ok(Fetch::NotModified) => Err(LookupError::Response(CheckFailure::Unreadable {
+            detail: String::from("GitHub answered with an unexpected 304."),
+        })),
+        Err(error) => Err(LookupError::Network(error)),
     }
 }
 
@@ -312,6 +348,7 @@ mod tests {
             name: name.to_string(),
             download_url: format!("https://example.invalid/{name}"),
             size: 0,
+            sha256: None,
         }
     }
 

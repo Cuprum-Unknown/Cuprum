@@ -26,6 +26,8 @@ struct AssetPayload {
     name: String,
     browser_download_url: String,
     #[serde(default)]
+    digest: Option<String>,
+    #[serde(default)]
     size: u64,
 }
 
@@ -44,6 +46,7 @@ pub struct ReleaseAsset {
     pub name: String,
     pub download_url: String,
     pub size: u64,
+    pub(crate) sha256: Option<String>,
 }
 
 #[derive(Debug)]
@@ -162,6 +165,11 @@ fn asset_info(payload: AssetPayload) -> Option<ReleaseAsset> {
         name: name.to_owned(),
         download_url: download_url.to_owned(),
         size: payload.size,
+        sha256: payload.digest.and_then(|digest| {
+            let hash = digest.strip_prefix("sha256:")?;
+            (hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()))
+                .then(|| hash.to_ascii_lowercase())
+        }),
     })
 }
 

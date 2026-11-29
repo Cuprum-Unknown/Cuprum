@@ -12,6 +12,7 @@ Settings.json 的模型、默认值、容错加载与原子保存。UI 只读写
 
 ## 边界与失败模式
 
+- `githubProxyFallback` 默认关闭，用户在服务设置中启用后才允许公开 GitHub Release 请求走 GH-Proxy。
 - 文件缺失：写默认文件后返回，created=true；写失败只给 warning，不阻断启动。
 - 解析失败：返回默认值并保留原文件，绝不覆盖；warning 带路径与解析错误。
 - 未知字段（含上游 PascalCase 旧字段）读时忽略，保存时丢弃。

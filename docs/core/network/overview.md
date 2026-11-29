@@ -25,6 +25,7 @@ core 里唯一允许发起 HTTP 的模块。app 不联网，也不调用 nsh 的
 - 响应体有上限：调用方给 max_bytes；超过 Content-Length 或实际读取字节数都报 TooLarge。
 - 不保存 cookie，不自动重试，不跟随非 https 重定向，不把响应头写日志。
 - 所有远端内容仍是不可信输入；本模块只负责传输，不解析、不执行。
+- GitHub API 请求只允许在 `api.github.com` 上重定向。GH-Proxy 请求匿名发出，重定向限于 `gh-proxy.org`。
 
 ## 边界与失败模式
 

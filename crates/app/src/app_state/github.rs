@@ -4,6 +4,21 @@ use super::state::Ui;
 use nsh_core::prelude::*;
 
 impl Ui {
+    pub(crate) fn toggle_github_proxy_fallback(&self) {
+        let saved = {
+            let mut hub = self.hub();
+            let mut settings = hub.settings().clone();
+            settings.github_proxy_fallback = !settings.github_proxy_fallback;
+            hub.save_settings(&settings).map(|()| settings)
+        };
+        match saved {
+            Ok(settings) => self.settings.set(settings),
+            Err(error) => self
+                .notice
+                .set(t!("notice.save_settings_failed", error = error)),
+        }
+    }
+
     pub fn save_github_token(&self) {
         let token = self.github_token_draft.get();
         if token.trim().is_empty() {

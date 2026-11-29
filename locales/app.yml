@@ -2815,3 +2815,15 @@ dependency.thunderstore_confirm_local:
   en: "Use local plugin and install"
   zh-CN: "确认复用本地插件并安装"
   ja: "ローカルプラグインを使用してインストール"
+settings.github_proxy_enable:
+  en: "Enable GH-Proxy fallback"
+  zh-CN: "启用 GH-Proxy 备用线路"
+  ja: "GH-Proxy の予備経路を有効にする"
+settings.github_proxy_disable:
+  en: "Disable GH-Proxy fallback"
+  zh-CN: "关闭 GH-Proxy 备用线路"
+  ja: "GH-Proxy の予備経路を無効にする"
+settings.github_proxy_note:
+  en: "When GitHub is unreachable, GH-Proxy can receive public Release links. Your token stays with GitHub."
+  zh-CN: "GitHub 无法连接时，公开 Release 链接可交给 GH-Proxy。你的令牌仅发送给 GitHub。"
+  ja: "GitHub に接続できない場合、公開リリースのリンクを GH-Proxy に送信できます。トークンは GitHub にのみ送信します。"

@@ -7,6 +7,7 @@
 | 功能 | 现状与代码入口 |
 | --- | --- |
 | 模组管理 | 支持 GitHub、Nexus、本地文件与 Thunderstore。常规单包经暂存、Store、Plugins、Links、活动档案落地。档案切换会复核已确认的操作。见[安装](core/install/overview.md)、[档案部署](core/profiles/overview.md)。 |
+| GitHub 备用线路 | 服务设置可启用公开 Release 的 GH-Proxy 回退。独立处理版本查询和资产下载，代理资产在解包前核对可信摘要。见[GitHub Releases](core/github/overview.md)。 |
 | Thunderstore | 已接精确版本、依赖预览、多包写入与离线续装。新增包依赖安装有独立续装记录。见[Thunderstore](core/thunderstore/overview.md)。 |
 | 内容库迁移 | 「模组档案 → 内容库迁移」支持保留原文件，或逐项确认后从 GitHub 重装。成功项汇入同一个 `adopt_*` 档案。见[迁移](core/adopt/overview.md)。 |
 | 联机 | EasyTier 2.6.4、C1 房间码、房主发现、客人回环转发和 Bridge 端口读数已接线。完整双机、实装插件与 QuickTest 的适用范围仍需验收。见[联机](core/multiplayer/overview.md)、[双机工单](bridge/w4-tickets/README.md)。 |
@@ -30,6 +31,7 @@
   游戏关闭且持有该安装的部署锁时，复核用户确认的输入并切换入口。实际入口指向为激活事实，`active.txt` 和 `Links.json` 不参与新模式的激活提交。失败时保留旧代，重启按入口对账，回滚只重选已验证的旧代。
   首次启用须确认迁移范围并保留可恢复的原 Plugins。散装插件仅经显式选取纳入档案，Bridge 作为显式插件记录随快照部署。首版隔离插件集合，BepInEx 本体、patchers、可写配置和存档由游戏安装共享。
   验收先验证两个档案互切、关闭 Cuprum 后经 Steam 启动、回滚和首次迁移恢复。普通安装、更新、启停、Thunderstore 多包及 Bridge 统一接入快照流程后再开放迁移。临时目录覆盖提交前后强退、磁盘不足、并发写入、异卷 Store、大小写冲突和旧档案升级。
+- **GitHub 备用线路验收（Y5、Y6）。** 使用公开清单中的样本验证各阶段独立回退、代理请求无凭据、HTTP 与本地错误不触发回退、摘要缺失或不符时停止，以及正常安装和更新。若要覆盖 API 和资产均无法直连时的自动安装，另审由独立可信索引提供精确版本及摘要的方案。
 
 ## 远期方向
 

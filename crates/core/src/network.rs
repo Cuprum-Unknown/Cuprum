@@ -36,6 +36,25 @@ impl Network {
         Self::with_redirect(user_agent, redirect_policy())
     }
 
+    pub(crate) fn same_host(host: &'static str) -> Result<Self, NetworkError> {
+        Self::with_redirect(
+            concat!("Cuprum/", env!("CARGO_PKG_VERSION")),
+            Policy::custom(move |attempt| {
+                let url = attempt.url();
+                if attempt.previous().len() >= MAX_REDIRECTS
+                    || url.scheme() != "https"
+                    || url.host_str() != Some(host)
+                    || url.port().is_some()
+                    || !url.username().is_empty()
+                    || url.password().is_some()
+                {
+                    return attempt.error("redirect left the authorized endpoint");
+                }
+                attempt.follow()
+            }),
+        )
+    }
+
     pub(crate) fn thunderstore() -> Result<Self, NetworkError> {
         Self::with_redirect(
             concat!("Cuprum/", env!("CARGO_PKG_VERSION")),
@@ -271,6 +290,38 @@ pub enum NetworkError {
 }
 
 impl NetworkError {
+    pub(crate) fn is_connection_failure(&self) -> bool {
+        let source: &(dyn std::error::Error + 'static) = match self {
+            Self::Request(error) if error.is_timeout() => return true,
+            Self::Request(error) => error.as_ref(),
+            Self::Read { source, .. } => source,
+            _ => return false,
+        };
+        let mut cause = Some(source);
+        while let Some(error) = cause {
+            if error
+                .downcast_ref::<reqwest::Error>()
+                .is_some_and(reqwest::Error::is_timeout)
+                || error.to_string() == "dns error"
+                || error.downcast_ref::<io::Error>().is_some_and(|error| {
+                    matches!(
+                        error.kind(),
+                        io::ErrorKind::ConnectionRefused
+                            | io::ErrorKind::ConnectionReset
+                            | io::ErrorKind::ConnectionAborted
+                            | io::ErrorKind::HostUnreachable
+                            | io::ErrorKind::NetworkUnreachable
+                            | io::ErrorKind::TimedOut
+                    )
+                })
+            {
+                return true;
+            }
+            cause = error.source();
+        }
+        false
+    }
+
     pub(crate) fn without_url_parameters(self) -> Self {
         let endpoint = |url: String| url.split(['?', '#']).next().unwrap_or_default().to_owned();
         match self {
