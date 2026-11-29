@@ -17,7 +17,7 @@ install -m 0644 LICENSE "$stage/LICENSE"
 install -m 0644 README.md "$stage/README.md"
 install -m 0644 README.zh-CN.md "$stage/README.zh-CN.md"
 mkdir -p "$stage/docs/third-party"
-install -m 0644 docs/ARCHITECTURE.md docs/FEATURES.md docs/HANDOVER.md "$stage/docs/"
+install -m 0644 docs/archive/ARCHITECTURE.md docs/FEATURES.md docs/archive/HANDOVER.md "$stage/docs/"
 install -m 0644 docs/third-party/terracotta.md "$stage/docs/third-party/terracotta.md"
 install -m 0644 LICENSE "$dist/LICENSE"
 
