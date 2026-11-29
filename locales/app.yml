@@ -51,10 +51,6 @@ nav.multiplayer:
   en: "Multiplayer"
   zh-CN: "多人游戏"
   ja: "マルチプレイ"
-nav.skins_backups:
-  en: "Skins & Backups"
-  zh-CN: "皮肤与备份"
-  ja: "スキンとバックアップ"
 nav.hub_home:
   en: "Hub Home"
   zh-CN: "中枢主页"
@@ -67,14 +63,6 @@ nav.about:
   en: "About"
   zh-CN: "关于"
   ja: "情報"
-panel.skins:
-  en: "SKINS"
-  zh-CN: "皮肤"
-  ja: "スキン"
-panel.backups:
-  en: "BACKUPS"
-  zh-CN: "备份"
-  ja: "バックアップ"
 panel.settings:
   en: "SETTINGS"
   zh-CN: "设置"
@@ -863,22 +851,6 @@ multiplayer.error_generic:
   en: "That didn't work. Try again."
   zh-CN: "没有完成，请重试。"
   ja: "うまくいきませんでした。もう一度お試しください。"
-skins.intro:
-  en: "Character skin previews and merge output."
-  zh-CN: "角色皮肤预览与合并输出。"
-  ja: "キャラクタースキンのプレビューとマージ結果。"
-skins.import:
-  en: "Import skin"
-  zh-CN: "导入皮肤"
-  ja: "スキンをインポート"
-backups.intro:
-  en: "Save slot backups and restore points."
-  zh-CN: "存档槽备份与还原点。"
-  ja: "セーブスロットのバックアップと復元ポイント。"
-backups.create:
-  en: "Create backup"
-  zh-CN: "创建备份"
-  ja: "バックアップを作成"
 home.order_hint:
   en: "Drag cards to reorder"
   zh-CN: "拖拽卡片排序"

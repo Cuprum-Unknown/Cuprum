@@ -10,7 +10,6 @@ mod nexus;
 mod profiles;
 mod remote;
 mod settings;
-mod skins_backups;
 
 pub use about::about;
 pub use bepinex::bepinex_overlay;
@@ -23,4 +22,3 @@ pub use profiles::profiles;
 pub use remote::remote_mods;
 pub use settings::settings;
 pub(crate) use settings::{language_button, zoom_button};
-pub use skins_backups::skins_backups;

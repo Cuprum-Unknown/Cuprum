@@ -11,7 +11,6 @@ pub const REMOTE: &str = "remote";
 pub const LOCAL: &str = "local";
 pub const PROFILES: &str = "profiles";
 pub const MULTIPLAYER: &str = "multiplayer";
-pub const SKINS: &str = "skins";
 pub const HOME: &str = "home";
 pub const SETTINGS: &str = "settings";
 pub const ABOUT: &str = "about";
@@ -61,10 +60,6 @@ fn multiplayer(ui: &Ui) -> AnyElement {
     pages::multiplayer(ui).into_element()
 }
 
-fn skins(ui: &Ui) -> AnyElement {
-    pages::skins_backups(ui).into_element()
-}
-
 fn home(ui: &Ui) -> AnyElement {
     pages::hub_home(ui).into_element()
 }
@@ -81,7 +76,7 @@ fn profiles(ui: &Ui) -> AnyElement {
     pages::profiles(ui).into_element()
 }
 
-pub static NAV: [NavEntry; 9] = [
+pub static NAV: [NavEntry; 8] = [
     NavEntry {
         id: HOME,
         key: "nav.hub_home",
@@ -123,13 +118,6 @@ pub static NAV: [NavEntry; 9] = [
         icon: icon_masks::MULTIPLAYER,
         group: None,
         kind: NavKind::Page(multiplayer),
-    },
-    NavEntry {
-        id: SKINS,
-        key: "nav.skins_backups",
-        icon: icon_masks::SKINS,
-        group: None,
-        kind: NavKind::Page(skins),
     },
     NavEntry {
         id: SETTINGS,
