@@ -23,7 +23,7 @@
 
 - **角色**：A = 房主机器，B = 客人机器。两端装同一份 Cuprum、同一个桥插件包、同一份 CUCoreLib。
 - **观察节奏**：Cuprum 轮询 2 秒（`crates/app/src/ui/bridge.rs:11`）；桥插件重连退避 1/2/5/10/30 秒（`docs/bridge/protocol.md:21`）；游戏端口采样 350 ms、连续 2 次确认、6 秒窗口（`crates/core/src/multiplayer/port.rs:7-10`）。所有「≤N 秒」判据都按这些周期留了余量，不要用秒表卡到正好 N 秒。
-- **判定原则**：只认可观察信号（界面文案、日志行、`ss` 输出）。界面文案照抄 `locales/app.yml` 的中文原文。实现细节与该表冲突时，以代码为准并把冲突记进 [decisions.md](decisions.md)，不要私自改判据。
+- **判定原则**：只认可观察信号（界面文案、日志行、`ss` 输出）。界面文案照抄 `locales/zh-CN.yml` 的中文原文。实现细节与该表冲突时，以代码为准并把冲突记进 [decisions.md](decisions.md)，不要私自改判据。
 - **先取证再重试**：某步失败时先执行 `snap`，再重试；不要为了「再试一次能过」丢掉失败现场。
 - **崩溃优先**：任何一端出现 panic 或应用退出，先拷 `$CUPRUM_DATA/Crash Reports/` 再继续下一个用例。
 - **单机/双机**：R3、R4、R6、R7 可在 A 单机完成；R1、R2、R5、R8、R9、R10、R11 需要 A、B 两台（R5 需要 A 能退出并重开游戏）。

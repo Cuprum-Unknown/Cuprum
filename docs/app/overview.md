@@ -13,6 +13,6 @@
 
 页面展示 signal 数据。耗时操作放进 `blocking`，由 app 级 `spawn_worker` 持有任务，避免触发控件被替换时取消工作。Nexus 详情从目录行读取依赖标签，Bridge 轮询在释放共享 `Hub` 锁后等待游戏回包。安装任务卡的预览和取消时使用的暂存目录均来自待确认的 `PackagePlan`。涉及确认范围的执行由 core 复核。
 
-新增文案使用 `locales/app.yml` 的本地化键。开发、测试和打包入口见[验证指南](../TEST-PLAN.md)。
+文案按语言放在 [英语](../../locales/en.yml)、[简体中文](../../locales/zh-CN.yml) 和 [日语](../../locales/ja.yml) 文件。各语言使用相同的文案键和命名占位符。新增语言时在 `locales/` 下以语言标签命名 YAML 文件，并更新[设置页的语言列表](../../crates/app/src/i18n.rs)。开发、测试和打包入口见[验证指南](../TEST-PLAN.md)。
 
 Thunderstore 的说明和更新日志在打开对应详情后读取。[文档状态](../../crates/app/src/app_state/thunderstore_docs.rs)按来源、包、精确版本和文档类型保存结果，只并发执行一份文档请求；失败可重试。模组的安装状态仍来自现有模组扫描和活动档案，成功应用后同一份刷新结果供浏览、CUR 和已安装页使用。
