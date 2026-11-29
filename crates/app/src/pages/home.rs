@@ -8,10 +8,10 @@ use crate::shell::nav;
 use cuprum_core::install::Status as BepInExStatus;
 use nsh_base::tooltip;
 use nsh_core::EllipsizeMode;
+use nsh_core::element::{AnimatedValue, Animation};
 use nsh_core::prelude::*;
 
 const TILE_IDS: [&str; 4] = ["game", "mods", "catalogue", "ready"];
-const DRAG_THRESHOLD: f32 = 24.0;
 const TWO_COLUMN_WIDTH: f32 = 352.0;
 const GRIP: [u8; 8] = [0x00, 0x24, 0x24, 0x00, 0x24, 0x24, 0x00, 0x00];
 
@@ -19,15 +19,9 @@ const GRIP: [u8; 8] = [0x00, 0x24, 0x24, 0x00, 0x24, 0x24, 0x00, 0x00];
 struct HomeDrag {
     order: Signal<Vec<String>>,
     dragging: Signal<Option<usize>>,
-    columns: Memo<u16>,
-}
-
-#[derive(Clone, Copy)]
-struct DragOffset {
-    dx: f32,
-    dy: f32,
-    threshold: f32,
-    columns: usize,
+    settling: Signal<bool>,
+    slots: Signal<[Option<Bounds<Points>>; TILE_IDS.len()]>,
+    offsets: [[AnimatedValue; 2]; TILE_IDS.len()],
 }
 
 struct CardParts {
@@ -51,7 +45,9 @@ pub fn hub_home(ui: &Ui) -> impl IntoElement {
     let drag = HomeDrag {
         order,
         dragging: signal(None::<usize>),
-        columns,
+        settling: signal(false),
+        slots: signal([None; TILE_IDS.len()]),
+        offsets: std::array::from_fn(|_| [animated_value(0.0), animated_value(0.0)]),
     };
     let announcement = ui.announcement;
     let tiles = ui.clone();
@@ -68,14 +64,16 @@ pub fn hub_home(ui: &Ui) -> impl IntoElement {
                 .grid()
                 .w_full()
                 .grid_cols(move || columns.get())
+                .grid_rows(move || TILE_IDS.len() as u16 / columns.get())
                 .gap(scaled(&z, 8.0))
                 .on_layout(move |bounds: &Bounds<Points>| width.set(bounds.size.width.0))
                 .child(each(
                     order,
                     |id| id.clone(),
                     move |id, index| {
-                        let parts = card_parts(&tiles, id.get_untracked().as_str());
-                        tile(&tiles, drag, index, parts)
+                        let id = id.get_untracked();
+                        let parts = card_parts(&tiles, &id);
+                        tile(&tiles, drag, index, tile_index(&id), parts)
                     },
                 )),
         )
@@ -168,12 +166,15 @@ fn game_panel(ui: &Ui) -> View {
         )
 }
 
-fn tile(ui: &Ui, drag: HomeDrag, index: ReadSignal<usize>, parts: CardParts) -> View {
+fn tile(
+    ui: &Ui,
+    drag: HomeDrag,
+    index: ReadSignal<usize>,
+    tile_id: usize,
+    parts: CardParts,
+) -> View {
     let z = ui.zoom;
-    let offset_x = animated_value(0.0);
-    let offset_y = animated_value(0.0);
-    let spring_x = offset_x;
-    let spring_y = offset_y;
+    let [offset_x, offset_y] = drag.offsets[tile_id];
     let save_ui = ui.clone();
     let HomeDrag { dragging, .. } = drag;
     let CardParts {
@@ -245,6 +246,10 @@ fn tile(ui: &Ui, drag: HomeDrag, index: ReadSignal<usize>, parts: CardParts) -> 
                 0
             }
         })
+        .on_layout(move |bounds: &Bounds<Points>| {
+            drag.slots.update(|slots| slots[tile_id] = Some(*bounds));
+        })
+        .pan_enabled(move || !drag.settling.get())
         .bind_translate_x(&offset_x)
         .bind_translate_y(&offset_y)
         .pan_values(Some(&offset_x), Some(&offset_y))
@@ -252,64 +257,99 @@ fn tile(ui: &Ui, drag: HomeDrag, index: ReadSignal<usize>, parts: CardParts) -> 
             dragging.set(Some(index.get_untracked()));
         })
         .on_pan_end(move |event: &PanEvent| {
-            finish_drag(&save_ui, drag, index, event);
-            spring_x.spring(0.0, Spring::default());
-            spring_y.spring(0.0, Spring::default());
+            finish_drag(&save_ui, drag, index.get_untracked(), event);
         })
         .bind_motion(&fade_in())
         .child(body)
 }
 
-fn finish_drag(ui: &Ui, drag: HomeDrag, index: ReadSignal<usize>, event: &PanEvent) {
-    let HomeDrag {
-        order,
-        dragging,
-        columns,
-    } = drag;
-    let from = index.get_untracked();
-    dragging.set(None);
-    let current = order.get_untracked();
+fn finish_drag(ui: &Ui, drag: HomeDrag, from: usize, event: &PanEvent) {
+    let current = drag.order.get_untracked();
+    let measured = drag.slots.get_untracked();
+    let slots: Vec<_> = current.iter().map(|id| measured[tile_index(id)]).collect();
     let target = if event.cancelled {
         from
     } else {
-        reorder_target(
-            &current,
-            from,
-            DragOffset {
-                dx: event.translation.x.0,
-                dy: event.translation.y.0,
-                threshold: DRAG_THRESHOLD * ui.zoom.get_untracked() as f32,
-                columns: usize::from(columns.get_untracked()),
-            },
-        )
+        reorder_target(&slots, from, [event.translation.x.0, event.translation.y.0])
     };
-    if target != from {
-        let next = moved(&current, from, target);
-        order.set(next.clone());
-        ui.save_home_order(next);
+    let next = moved(&current, from, target);
+    let spring = Spring {
+        stiffness: 360.0,
+        damping: 38.0,
+        velocity: Some(0.0),
+        ..Spring::default()
+    };
+    let mut animations = Vec::new();
+    for (old, id) in current.iter().enumerate() {
+        let Some(new) = next.iter().position(|candidate| candidate == id) else {
+            continue;
+        };
+        if old == new && old != from {
+            continue;
+        }
+        let [dx, dy] = match (slots[old], slots[new]) {
+            (Some(start), Some(end)) => [
+                end.origin.x.0 - start.origin.x.0,
+                end.origin.y.0 - start.origin.y.0,
+            ],
+            _ => [0.0, 0.0],
+        };
+        let [x, y] = drag.offsets[tile_index(id)];
+        animations.extend([
+            Animation::spring(&x, dx, spring),
+            Animation::spring(&y, dy, spring),
+        ]);
     }
+    drag.settling.set(true);
+    let end = Animation::parallel(animations).start();
+    let ui = ui.clone();
+    spawn(async move {
+        let finished = end.await;
+        for [x, y] in drag.offsets {
+            x.set(0.0);
+            y.set(0.0);
+        }
+        drag.dragging.set(None);
+        drag.settling.set(false);
+        if finished && target != from {
+            drag.order.set(next.clone());
+            ui.save_home_order(next);
+        }
+    });
 }
 
-fn reorder_target(order: &[String], from: usize, drag: DragOffset) -> usize {
-    if order.is_empty() {
+fn tile_index(id: &str) -> usize {
+    TILE_IDS
+        .iter()
+        .position(|&tile| tile == id)
+        .unwrap_or_default()
+}
+
+fn reorder_target(slots: &[Option<Bounds<Points>>], from: usize, offset: [f32; 2]) -> usize {
+    let Some(Some(start)) = slots.get(from) else {
         return from;
-    }
-    let candidate = if drag.columns > 1 && drag.dx.abs() >= drag.dy.abs() {
-        if drag.dx > drag.threshold {
-            from + 1
-        } else if drag.dx < -drag.threshold {
-            from.saturating_sub(1)
-        } else {
-            from
-        }
-    } else if drag.dy > drag.threshold {
-        from + drag.columns
-    } else if drag.dy < -drag.threshold {
-        from.saturating_sub(drag.columns)
-    } else {
-        from
     };
-    candidate.min(order.len() - 1)
+    let center = |bounds: &Bounds<Points>| {
+        [
+            bounds.origin.x.0 + bounds.size.width.0 / 2.0,
+            bounds.origin.y.0 + bounds.size.height.0 / 2.0,
+        ]
+    };
+    let [x, y] = center(start);
+    let [dx, dy] = offset;
+    slots
+        .iter()
+        .enumerate()
+        .filter_map(|(index, slot)| {
+            let [cx, cy] = center(slot.as_ref()?);
+            let distance = (cx - x - dx).powi(2) + (cy - y - dy).powi(2);
+            Some((index, distance))
+        })
+        .min_by(|a, b| {
+            a.1.total_cmp(&b.1)
+                .then_with(|| (b.0 == from).cmp(&(a.0 == from)))
+        })
+        .map_or(from, |(index, _)| index)
 }
 
 fn normalized_order(order: &[String]) -> Vec<String> {
@@ -437,31 +477,32 @@ fn ready_color(status: Option<BepInExStatus>) -> ColorRole {
 mod tests {
     use super::*;
 
+    fn slot(x: f32, y: f32) -> Option<Bounds<Points>> {
+        Some(Bounds::new(
+            Point::new(px(x), px(y)),
+            Size::new(px(120.0), px(70.0)),
+        ))
+    }
+
     #[test]
-    fn vertical_drag_follows_the_displayed_column_count() {
-        let order = normalized_order(&[]);
-        let drag = DragOffset {
-            dx: 0.0,
-            dy: 50.0,
-            threshold: DRAG_THRESHOLD,
-            columns: 1,
-        };
-        assert_eq!(reorder_target(&order, 0, drag), 1);
-        assert_eq!(
-            reorder_target(&order, 0, DragOffset { columns: 2, ..drag }),
-            2
-        );
-        assert_eq!(
-            reorder_target(
-                &order,
-                0,
-                DragOffset {
-                    dx: 50.0,
-                    dy: 0.0,
-                    ..drag
-                }
-            ),
-            0
-        );
+    fn selects_the_nearest_slot_by_actual_card_positions() {
+        let grid = [
+            slot(0.0, 0.0),
+            slot(130.0, 0.0),
+            slot(0.0, 80.0),
+            slot(130.0, 80.0),
+        ];
+        assert_eq!(reorder_target(&grid, 0, [30.0, 15.0]), 0);
+        assert_eq!(reorder_target(&grid, 0, [65.0, 0.0]), 0);
+        assert_eq!(reorder_target(&grid, 1, [150.0, 0.0]), 1);
+        assert_eq!(reorder_target(&grid, 0, [120.0, 80.0]), 3);
+        let column = [
+            slot(0.0, 0.0),
+            slot(0.0, 80.0),
+            slot(0.0, 160.0),
+            slot(0.0, 240.0),
+        ];
+        assert_eq!(reorder_target(&column, 0, [150.0, 0.0]), 0);
+        assert_eq!(reorder_target(&column, 0, [0.0, 218.0]), 3);
     }
 }
