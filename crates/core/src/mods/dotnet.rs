@@ -10,6 +10,7 @@ use crate::catalogs::DependencyRequirement;
 pub(crate) struct DllEvidence {
     pub(crate) assembly_version: Option<String>,
     pub(crate) plugin_guid: Option<String>,
+    pub(crate) plugin_guids: Vec<String>,
     pub(crate) plugin_version: Option<String>,
     pub(crate) dependencies: Vec<DependencyRequirement>,
 }
@@ -84,6 +85,7 @@ fn read_bytes(bytes: &[u8]) -> Option<DllEvidence> {
             let _name = string_argument(arguments.next());
             let version = string_argument(arguments.next());
             if let Some(guid) = guid.filter(|value| !value.trim().is_empty()) {
+                evidence.plugin_guids.push(guid.clone());
                 evidence.plugin_guid = Some(guid);
             }
             if let Some(version) = version.filter(|value| !value.trim().is_empty()) {

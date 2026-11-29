@@ -33,3 +33,5 @@
 ```
 
 插件目录只由用户指定，Hub 不复制游戏文件到仓库；所有路径判断都基于“真实大小写解析后的绝对路径 + is_inside”。
+
+独立部署验证接口在游戏安装的 `BepInEx/.cuprum-deployments` 下保存快照、首次迁移记录和原 Plugins。验证档案的 JSON 会记稳定 ID。此布局用于隔离部署的验证阶段。 [部署快照](../core/profiles/generations.md)

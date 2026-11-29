@@ -505,7 +505,7 @@ fn normalize_entry_name(name: &str) -> Result<PathBuf, ArchiveError> {
     Ok(relative)
 }
 
-fn is_safe_component(component: &str) -> bool {
+pub(crate) fn is_safe_component(component: &str) -> bool {
     if component.is_empty() || component == "." || component == ".." {
         return false;
     }

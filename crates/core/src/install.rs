@@ -9,6 +9,7 @@ mod plan;
 mod process;
 
 pub use apply::{ApplyError, ApplyReport, apply_upgrade};
+pub(crate) use archive::is_safe_component;
 pub use archive::{
     ArchiveError, ArchiveFormat, MAX_ARCHIVE_BYTES, StagedArchive, StagedFile, is_dll_file,
     stage_archive, stage_dll,

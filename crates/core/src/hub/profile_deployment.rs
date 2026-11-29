@@ -8,6 +8,20 @@ use crate::paths;
 use crate::profiles::{self, ApplyOp, ApplyReport, Profile, ProfileEntry, ProfileError};
 
 impl Hub {
+    pub fn build_profile_generation(
+        &self,
+        name: &str,
+    ) -> Result<profiles::generations::Generation, HubError> {
+        self.check_pending_install()?;
+        let game = self.game_folder().ok_or(HubError::NoGameFolder)?;
+        let deployment = profiles::generations::GenerationStore::open(&game)?;
+        let profile = self
+            .profiles
+            .prepare_generation_profile(name)
+            .map_err(HubError::Io)?;
+        Ok(deployment.build(&profile, &self.store)?)
+    }
+
     pub fn set_managed_mod_enabled(
         &mut self,
         item: &InstalledMod,

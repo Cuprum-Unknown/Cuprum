@@ -8,6 +8,7 @@
 
 - `profiles.rs` 管理档案存储和激活标记，定义部署操作与错误类型。`profiles/deployment.rs` 负责部署差异、目标预检、Store 载荷校验和普通部署的账本更新。
 - `profiles/tests.rs`：临时目录上的真实文件测试，无 mock。
+- `profiles/generations.rs`：构建、校验和切换独立插件部署快照的 core 接口，见[部署快照](generations.md)。
 
 ## 部署与提交
 

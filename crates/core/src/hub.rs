@@ -22,7 +22,7 @@ use crate::nexus::Nexus;
 use crate::nexus_auth::GithubTokenStore;
 use crate::paths;
 use crate::platform;
-use crate::profiles::ProfileStore;
+use crate::profiles::{ProfileStore, generations::GenerationStore};
 use crate::room::RoomCode;
 use crate::settings::{Settings, SettingsStore};
 use crate::source_choice::SourceChoices;
@@ -233,6 +233,7 @@ impl Hub {
 
     pub fn set_active_profile(&mut self, name: Option<&str>) -> Result<(), HubError> {
         self.check_pending_install()?;
+        self.check_legacy_deployment()?;
         self.profiles.set_active(name).map_err(HubError::Io)?;
         Ok(())
     }
@@ -283,6 +284,7 @@ impl Hub {
     pub fn launch_game(&self) -> Result<String, HubError> {
         self.check_pending_install()?;
         let game = self.game_folder().ok_or(HubError::NoGameFolder)?;
+        GenerationStore::managed_installation(&game)?;
         let app_id = launch::launch_game(&game)?;
         self.logs.activity(
             "Game",
@@ -293,8 +295,20 @@ impl Hub {
 
     fn ensure_game_closed(&self) -> Result<(), HubError> {
         self.check_pending_install()?;
+        self.check_legacy_deployment()?;
         if self.game_running()? {
             return Err(HubError::GameRunning);
+        }
+        Ok(())
+    }
+
+    fn check_legacy_deployment(&self) -> Result<(), HubError> {
+        if let Some(game) = self.game_folder()
+            && GenerationStore::managed_installation(&game)?
+        {
+            return Err(HubError::Plan(String::from(
+                "This game folder uses an isolated deployment. Existing installation actions are unavailable for it.",
+            )));
         }
         Ok(())
     }

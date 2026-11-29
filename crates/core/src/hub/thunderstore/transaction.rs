@@ -48,6 +48,7 @@ impl Hub {
         confirm_local: bool,
         progress: &mut dyn FnMut(DownloadProgress),
     ) -> Result<(), HubError> {
+        self.check_legacy_deployment()?;
         let _lock = self.thunderstore_apply_lock()?;
         if self.game_running()? {
             return Err(HubError::GameRunning);

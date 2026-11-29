@@ -12,6 +12,7 @@ use crate::links::{LinkError, LinkIndex, LinkKind};
 use crate::logs::Logs;
 
 mod deployment;
+pub mod generations;
 
 pub(crate) use deployment::{
     Deployment, check_deployment_targets, deployment, deployment_from_paths, deployment_target,
@@ -29,6 +30,8 @@ pub struct Profile {
     #[serde(default = "default_schema_version")]
     pub schema_version: u32,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     #[serde(default)]
     pub active: bool,
     #[serde(default)]
@@ -59,6 +62,7 @@ impl Default for Profile {
         Self {
             schema_version: SCHEMA_VERSION,
             name: String::new(),
+            id: None,
             active: false,
             entries: Vec::new(),
             config_overrides: Vec::new(),
@@ -229,6 +233,31 @@ impl ProfileStore {
         })
     }
 
+    pub fn prepare_generation_profile(&self, name: &str) -> io::Result<Profile> {
+        let mut profile = self.load(name).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("profile {name:?} does not exist"),
+            )
+        })?;
+        if profile.id.is_none() {
+            validate_name(name)?;
+            let lock = generations::lock_file(&self.directory().join("identities.lock"))?;
+            profile = self.load(name).ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::NotFound,
+                    format!("profile {name:?} does not exist"),
+                )
+            })?;
+            if profile.id.is_none() {
+                profile.id = Some(generations::new_id("profile"));
+                self.write_file(&profile)?;
+            }
+            drop(lock);
+        }
+        Ok(profile)
+    }
+
     fn write_file(&self, profile: &Profile) -> io::Result<()> {
         validate_name(&profile.name)?;
         for entry in &profile.entries {
@@ -239,7 +268,11 @@ impl ProfileStore {
                 )));
             }
         }
-        let json = serde_json::to_string_pretty(profile).map_err(io::Error::other)?;
+        let mut profile = profile.clone();
+        if profile.id.is_none() {
+            profile.id = self.load_file(&profile.name).and_then(|saved| saved.id);
+        }
+        let json = serde_json::to_string_pretty(&profile).map_err(io::Error::other)?;
         crate::atomic::replace(
             &self.profile_file(&profile.name),
             format!("{json}\n").as_bytes(),

@@ -335,6 +335,7 @@ impl Hub {
 
     pub(super) fn check_link_index(&self) -> Result<(), HubError> {
         self.check_pending_install()?;
+        self.check_legacy_deployment()?;
         self.links.check_loaded().map_err(|source| {
             ProfileError::Io {
                 path: self.links.path().to_path_buf(),

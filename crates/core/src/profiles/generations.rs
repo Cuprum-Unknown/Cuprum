@@ -1,0 +1,458 @@
+//! Verified, independently materialized plugin deployments for one game installation.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File, OpenOptions};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+
+use super::{Deployment, Profile, ProfileError, is_valid_name, verified_deployment_source};
+use crate::store::{self, Store, StoreEntry, StoreFile};
+use crate::{links, mods, paths};
+
+mod activation;
+pub use activation::MigrationPreview;
+
+const DIRECTORY: &str = ".cuprum-deployments";
+const PLUGINS: &str = "plugins";
+const MANIFEST: &str = "generation.json";
+const VERSION: u32 = 1;
+
+#[derive(Debug)]
+pub struct GenerationStore {
+    game: PathBuf,
+    loader: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Generation {
+    format_version: u32,
+    id: String,
+    profile: Profile,
+    units: Vec<Unit>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Unit {
+    mod_id: String,
+    version: String,
+    target: String,
+    directory: bool,
+    files: Vec<StoreFile>,
+}
+
+impl Generation {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn profile(&self) -> &Profile {
+        &self.profile
+    }
+}
+
+impl GenerationStore {
+    pub fn open(game: &Path) -> Result<Self, ProfileError> {
+        let game = at(game, game.canonicalize())?;
+        let loader = paths::resolve_child(&game, "BepInEx");
+        require_directory(&loader)?;
+        Ok(Self { game, loader })
+    }
+
+    pub fn build(&self, profile: &Profile, store: &Store) -> Result<Generation, ProfileError> {
+        require_identity(profile)?;
+        let _lock = self.lock()?;
+        let id = new_id("generation");
+        let staging = self.root().join(format!(".{id}.staging"));
+        at(&staging, fs::create_dir(&staging))?;
+        let result = self.build_into(profile, store, &id, &staging);
+        if result.is_err() {
+            let _ = fs::remove_dir_all(&staging);
+        }
+        result
+    }
+
+    fn build_into(
+        &self,
+        profile: &Profile,
+        store: &Store,
+        id: &str,
+        staging: &Path,
+    ) -> Result<Generation, ProfileError> {
+        let plugins = staging.join(PLUGINS);
+        at(&plugins, fs::create_dir(&plugins))?;
+        let mut targets = BTreeSet::new();
+        let mut mods = BTreeSet::new();
+        let mut units = Vec::new();
+        for entry in profile.entries.iter().filter(|entry| entry.enabled) {
+            if !mods.insert(entry.mod_id.to_ascii_lowercase()) {
+                return Err(ProfileError::DuplicateMod(entry.mod_id.clone()));
+            }
+            let (unit, source) = deployment_unit(store, &entry.mod_id, &entry.version)?;
+            let target = plugins.join(&unit.target);
+            if !targets.insert(unit.target.to_lowercase()) {
+                return Err(ProfileError::DuplicateTarget(target));
+            }
+            if unit.directory {
+                links::copy_tree(&source, &target)?;
+            } else {
+                links::copy_file(&source, &target)?;
+            }
+            units.push(unit);
+        }
+
+        let mut profile = profile.clone();
+        profile.active = false;
+        let generation = Generation {
+            format_version: VERSION,
+            id: id.to_owned(),
+            profile,
+            units,
+        };
+        verify_plugins(&plugins, &generation.units)?;
+        let file = staging.join(MANIFEST);
+        let data = serde_json::to_vec_pretty(&generation).map_err(io::Error::other);
+        at(&file, crate::atomic::replace(&file, &at(&file, data)?))?;
+        let ready = self.generation_path(id)?;
+        require_absent(&ready)?;
+        at(&ready, fs::rename(staging, &ready))?;
+        sync_directory(&self.root());
+        Ok(generation)
+    }
+
+    pub fn verify(&self, id: &str) -> Result<Generation, ProfileError> {
+        let value = self.read_generation(id)?;
+        verify_plugins(&self.generation_path(id)?.join(PLUGINS), &value.units)?;
+        Ok(value)
+    }
+
+    pub fn history(&self, profile: &Profile) -> Result<Vec<Generation>, ProfileError> {
+        require_identity(profile)?;
+        let root = self.root();
+        match fs::symlink_metadata(&root) {
+            Ok(_) => require_directory(&root)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return at(&root, Err(error)),
+        }
+        let mut generations = Vec::new();
+        for entry in at(&root, fs::read_dir(&root))? {
+            let entry = at(&root, entry)?;
+            if let Ok(id) = entry.file_name().into_string()
+                && valid_id(&id, "generation")
+            {
+                let generation = self.read_generation(&id)?;
+                if generation.profile.id == profile.id {
+                    generations.push(generation);
+                }
+            }
+        }
+        generations.sort_by(|left, right| right.id.cmp(&left.id));
+        Ok(generations)
+    }
+
+    fn read_generation(&self, id: &str) -> Result<Generation, ProfileError> {
+        require_directory(&self.root())?;
+        let directory = self.generation_path(id)?;
+        require_directory(&directory)?;
+        let manifest = directory.join(MANIFEST);
+        let value: Generation = read_json(&manifest)?;
+        if value.format_version != VERSION || value.id != id {
+            return Err(invalid(
+                &manifest,
+                "unsupported or mismatched deployment manifest",
+            ));
+        }
+        require_identity(&value.profile)?;
+        if !value
+            .profile
+            .entries
+            .iter()
+            .filter(|entry| entry.enabled)
+            .map(|entry| (&entry.mod_id, &entry.version))
+            .eq(value.units.iter().map(|unit| (&unit.mod_id, &unit.version)))
+        {
+            return Err(invalid(
+                &manifest,
+                "deployment units do not match the profile",
+            ));
+        }
+        Ok(value)
+    }
+
+    fn root(&self) -> PathBuf {
+        self.loader.join(DIRECTORY)
+    }
+
+    fn generation_path(&self, id: &str) -> Result<PathBuf, ProfileError> {
+        if !valid_id(id, "generation") {
+            return Err(invalid(&self.root(), "invalid generation ID"));
+        }
+        Ok(self.root().join(id))
+    }
+
+    fn lock(&self) -> Result<File, ProfileError> {
+        require_directory(&self.loader)?;
+        let root = self.root();
+        match fs::create_dir(&root) {
+            Ok(()) => (),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => (),
+            result => at(&root, result)?,
+        }
+        require_directory(&root)?;
+        let lock = root.join("deploy.lock");
+        at(&lock, lock_file(&lock))
+    }
+}
+
+fn deployment_unit(
+    store: &Store,
+    id: &str,
+    version: &str,
+) -> Result<(Unit, PathBuf), ProfileError> {
+    let missing = || ProfileError::MissingVersion {
+        mod_id: id.to_owned(),
+        version: version.to_owned(),
+    };
+    let manifest = store.read_entry(id, version).ok_or_else(missing)?;
+    let payload = store.resolve(id, version).ok_or_else(missing)?;
+    if !paths::is_inside(&payload, store.root()) {
+        return Err(invalid(
+            &payload,
+            "Store payload has escaped the content library",
+        ));
+    }
+    validate_file_paths(&payload, &manifest.files)?;
+    let (layout, source) = verified_deployment_source(payload, &manifest)
+        .map_err(|path| invalid(&path, "Store payload failed verification"))?;
+    let (target, directory) = match layout {
+        Deployment::File(name) => (name, false),
+        Deployment::Directory => (id.to_owned(), true),
+    };
+    if !crate::install::is_safe_component(&target) {
+        return Err(invalid(&source, "unsafe deployment target"));
+    }
+    Ok((
+        Unit {
+            mod_id: id.to_owned(),
+            version: version.to_owned(),
+            target,
+            directory,
+            files: manifest.files,
+        },
+        source,
+    ))
+}
+
+fn validate_file_paths(root: &Path, files: &[StoreFile]) -> Result<(), ProfileError> {
+    let mut entries = BTreeMap::new();
+    let mut leaves = BTreeSet::new();
+    for file in files {
+        let mut relative = String::new();
+        for part in file.path.split('/') {
+            if !crate::install::is_safe_component(part)
+                || part.contains('\\')
+                || part.chars().any(char::is_control)
+            {
+                return Err(invalid(root, "unsafe path in deployment manifest"));
+            }
+            if !relative.is_empty() {
+                relative.push('/');
+            }
+            relative.push_str(part);
+            if let Some(old) = entries.insert(relative.to_lowercase(), relative.clone())
+                && old != relative
+            {
+                return Err(ProfileError::DuplicateTarget(root.join(&relative)));
+            }
+        }
+        if !leaves.insert(file.path.as_str()) {
+            return Err(ProfileError::DuplicateTarget(root.join(&file.path)));
+        }
+    }
+    Ok(())
+}
+
+fn verify_plugins(root: &Path, units: &[Unit]) -> Result<(), ProfileError> {
+    require_directory(root)?;
+    let mut expected = BTreeSet::new();
+    let mut folded = BTreeSet::new();
+    let mut guids = BTreeSet::new();
+    for unit in units {
+        if !is_valid_name(&unit.target)
+            || !crate::install::is_safe_component(&unit.target)
+            || !folded.insert(unit.target.to_lowercase())
+        {
+            return Err(ProfileError::DuplicateTarget(root.join(&unit.target)));
+        }
+        expected.insert(std::ffi::OsString::from(&unit.target));
+        let target = root.join(&unit.target);
+        validate_file_paths(&target, &unit.files)?;
+        verify_unit(&target, unit)?;
+        for file in &unit.files {
+            let path = if unit.directory {
+                target.join(&file.path)
+            } else {
+                target.clone()
+            };
+            if path
+                .extension()
+                .is_some_and(|suffix| suffix.eq_ignore_ascii_case("dll"))
+                && let Some(evidence) = mods::read_dll_evidence(&path)
+            {
+                for guid in evidence.plugin_guids {
+                    if !guids.insert(guid.to_ascii_lowercase()) {
+                        return Err(invalid(&path, &format!("duplicate plugin GUID {guid}")));
+                    }
+                }
+            }
+        }
+    }
+    for entry in at(root, fs::read_dir(root))? {
+        let entry = at(root, entry)?;
+        if !expected.contains(&entry.file_name()) {
+            return Err(invalid(&entry.path(), "unexpected deployment target"));
+        }
+    }
+    Ok(())
+}
+
+fn verify_unit(target: &Path, unit: &Unit) -> Result<(), ProfileError> {
+    if unit.directory {
+        return store::verify_payload(
+            target,
+            &StoreEntry {
+                source: String::new(),
+                installed_at: String::new(),
+                files: unit.files.clone(),
+            },
+        )
+        .map_err(|path| invalid(&path, "deployment has changed"));
+    }
+    let [file] = unit.files.as_slice() else {
+        return Err(invalid(target, "invalid file deployment manifest"));
+    };
+    let metadata = at(target, fs::symlink_metadata(target))?;
+    if paths::is_link(&metadata)
+        || !metadata.is_file()
+        || metadata.len() != file.len
+        || at(target, store::hash_file(target))? != file.sha256
+    {
+        return Err(invalid(target, "deployment has changed"));
+    }
+    Ok(())
+}
+
+pub(super) fn new_id(kind: &str) -> String {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let time = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    format!(
+        "{kind}-{time:032x}-{:08x}-{:016x}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+fn valid_id(id: &str, kind: &str) -> bool {
+    id.len() < 96
+        && id.strip_prefix(kind).is_some_and(|suffix| {
+            let parts: Vec<_> = suffix
+                .strip_prefix('-')
+                .unwrap_or_default()
+                .split('-')
+                .collect();
+            parts.len() == 3
+                && parts
+                    .iter()
+                    .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_hexdigit()))
+        })
+}
+
+fn require_identity(profile: &Profile) -> Result<(), ProfileError> {
+    if !profile
+        .id
+        .as_deref()
+        .is_some_and(|id| valid_id(id, "profile"))
+    {
+        return Err(invalid(
+            Path::new(&profile.name),
+            "profile has no stable deployment ID",
+        ));
+    }
+    Ok(())
+}
+
+fn require_directory(path: &Path) -> Result<(), ProfileError> {
+    let metadata = at(path, fs::symlink_metadata(path))?;
+    if paths::is_link(&metadata) || !metadata.is_dir() {
+        return Err(invalid(path, "expected an ordinary directory"));
+    }
+    Ok(())
+}
+
+fn require_absent(path: &Path) -> Result<(), ProfileError> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Err(ProfileError::OccupiedTarget(path.to_owned())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => at(path, Err(error)),
+    }
+}
+
+fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, ProfileError> {
+    let metadata = at(path, fs::symlink_metadata(path))?;
+    if paths::is_link(&metadata) || !metadata.is_file() {
+        return Err(invalid(path, "expected an ordinary manifest file"));
+    }
+    let data = at(path, fs::read(path))?;
+    at(
+        path,
+        serde_json::from_slice(&data).map_err(io::Error::other),
+    )
+}
+
+pub(super) fn lock_file(path: &Path) -> io::Result<File> {
+    if let Ok(metadata) = fs::symlink_metadata(path)
+        && (paths::is_link(&metadata) || !metadata.is_file())
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "deployment lock is not a regular file",
+        ));
+    }
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(path)?;
+    file.try_lock()?;
+    Ok(file)
+}
+
+fn invalid(path: &Path, message: &str) -> ProfileError {
+    ProfileError::Io {
+        path: path.to_owned(),
+        source: io::Error::new(io::ErrorKind::InvalidData, message),
+    }
+}
+
+fn at<T>(path: &Path, result: io::Result<T>) -> Result<T, ProfileError> {
+    result.map_err(|source| ProfileError::Io {
+        path: path.to_owned(),
+        source,
+    })
+}
+
+fn sync_directory(path: &Path) {
+    #[cfg(unix)]
+    let _ = File::open(path).and_then(|file| file.sync_all());
+    #[cfg(not(unix))]
+    let _ = path;
+}
