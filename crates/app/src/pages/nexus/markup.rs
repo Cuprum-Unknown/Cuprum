@@ -1,6 +1,55 @@
 //! Maps display-only Nexus formatting to native TextView input.
 
-pub(super) fn description_html(source: &str) -> String {
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct Description {
+    pub(super) html: String,
+    pub(super) links: Vec<String>,
+}
+
+pub(super) fn description(source: &str) -> Description {
+    let html = description_html(source);
+    let mut links = Vec::new();
+    let body = html
+        .split("<br>")
+        .filter(|line| {
+            let mut parts = line.split_whitespace();
+            if parts.clone().next().is_none() || !parts.clone().all(is_bare_link) {
+                return true;
+            }
+            for link in &mut parts {
+                let host = link
+                    .split_once("://")
+                    .map(|(_, rest)| rest.split('/').next().unwrap_or(""));
+                if host.is_some_and(|host| {
+                    host.eq_ignore_ascii_case("img.shields.io")
+                        || host.eq_ignore_ascii_case("shields.io")
+                }) {
+                    continue;
+                }
+                let link = link.replace("&amp;", "&");
+                if !links.contains(&link) {
+                    links.push(link);
+                }
+            }
+            false
+        })
+        .collect::<Vec<_>>()
+        .join("<br>");
+    let html = body
+        .trim()
+        .trim_start_matches("<br>")
+        .trim_end_matches("<br>")
+        .trim()
+        .to_owned();
+    Description { html, links }
+}
+
+fn is_bare_link(value: &str) -> bool {
+    (value.starts_with("https://") || value.starts_with("http://"))
+        && !value.contains(['<', '>', '"'])
+}
+
+fn description_html(source: &str) -> String {
     let mut html = String::new();
     let mut rest = source;
     while let Some(first) = rest.chars().next() {
@@ -87,6 +136,15 @@ fn formatted_tag(rest: &str) -> Option<(&'static str, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn moves_bare_url_rows_out_of_the_description_and_omits_badges() {
+        let result = description(
+            "A mod.\nhttps://example.com/docs https://img.shields.io/badge/test\nFollow [url=https://example.com/manual]the guide[/url].",
+        );
+        assert_eq!(result.html, "A mod.<br>Follow the guide.");
+        assert_eq!(result.links, ["https://example.com/docs"]);
+    }
 
     #[test]
     fn renders_supported_tags_without_active_content_or_remote_images() {

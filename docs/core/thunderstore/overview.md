@@ -1,8 +1,10 @@
 # Thunderstore
 
-远程模组页使用 Thunderstore 的 Casualties: Unknown 社区 v1 `package-listing-index`。索引列出 gzip JSON 分块的地址。客户端校验 HTTPS、已知 Thunderstore 域名与 `blob-storage/sha256` 对象目录。对象名以 SHA-256 开头、以 `.blob` 结尾，中间的存储后缀可变。非法地址只报告块序号、域名及原因。核心沿用现有 HTTP 限时、限量和下载进度，并限制分块数量和解压大小。
+模组浏览的 Thunderstore 页签使用 Thunderstore 的 Casualties: Unknown 社区 v1 `package-listing-index`。索引列出 gzip JSON 分块的地址。客户端校验 HTTPS、已知 Thunderstore 域名与 `blob-storage/sha256` 对象目录。对象名以 SHA-256 开头、以 `.blob` 结尾，中间的存储后缀可变。非法地址只报告块序号、域名及原因。核心沿用现有 HTTP 限时、限量和下载进度，并限制分块数量和解压大小。
 
 目录存于应用数据目录 `Cache/Thunderstore/packages.json`。分块全部读取、合并并通过校验后，才原子替换旧缓存。已有整表 JSON 缓存可继续离线浏览，安装需要获取选中版本的 ZIP。
+
+详情按目录中的命名空间、包名和精确版本匿名请求 Thunderstore 的 `/api/experimental/package/.../{readme,changelog}/`，重定向限于 `thunderstore.io`。独立读取每份 JSON，响应上限 512 KiB；空文档或 404 显示为未提供。应用只在需要时读取，并在内存缓存最近 24 次不同文档查询。README 与更新日志仅显示 Markdown 文本，关闭 HTML、可点击链接和远程图像。详情请求失败保留目录、版本选择与安装入口，失败项可手动重试。
 
 来源记录为 `thunderstore:<namespace>-<name>`。Store 在现有目录模型内使用小写、来源限定的 `thunderstore.<namespace>-<name>` ID，版本取发布版本。包身份、插件 GUID 和 DLL 版本分别处理。
 
@@ -14,4 +16,4 @@
 
 约定来源：[Thunderstore 服务端](https://github.com/thunderstore-io/Thunderstore) · [包格式](https://wiki.thunderstore.io/mods/creating-a-package) · [BepInEx 目录](https://wiki.thunderstore.io/mods/packaging-your-mods)。
 
-远程模组默认展示 Thunderstore。GitHub 和 Nexus 可通过来源筛选切换。Cuprum 可把已部署的 CUCoreLib 识别为 `Jimmyking-CUCoreLib` 的本地提供者。匹配使用 DLL 中的 BepInEx GUID `net.cucorelib` 与插件版本，其中上游源码的 `1.1` 对应包版本 `1.1.0`。若 Store 已有同版本 Thunderstore 包，Cuprum 先校验 Store，再按完整部署文件清单和 SHA-256 比对本地内容。一致时可直接复用。仅 GUID 与插件版本吻合时，任务中心显示候选版本和路径，玩家须明确确认复用。确认绑定本次计划中的 DLL SHA-256。旧版中断记录里的本地路径须在续装时重新确认。版本不一致、无法确认身份或部署、以及同时检测到多个启用候选时报告路径。确认与续装时重新检查。
+模组浏览默认展示 Thunderstore，页内可切换到 Nexus。Cuprum 可把已部署的 CUCoreLib 识别为 `Jimmyking-CUCoreLib` 的本地提供者。匹配使用 DLL 中的 BepInEx GUID `net.cucorelib` 与插件版本，其中上游源码的 `1.1` 对应包版本 `1.1.0`。若 Store 已有同版本 Thunderstore 包，Cuprum 先校验 Store，再按完整部署文件清单和 SHA-256 比对本地内容。一致时可直接复用。仅 GUID 与插件版本吻合时，任务中心显示候选版本和路径，玩家须明确确认复用。确认绑定本次计划中的 DLL SHA-256。旧版中断记录里的本地路径须在续装时重新确认。版本不一致、无法确认身份或部署、以及同时检测到多个启用候选时报告路径。确认与续装时重新检查。

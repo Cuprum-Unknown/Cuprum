@@ -2,7 +2,7 @@
 
 状态与其他领域见[功能索引](../FEATURES.md)。
 
-### C. Nexus Dashboard
+### C. 模组浏览中的 Nexus 目录
 
 - **C1 (P0)** 数据源：社区元数据 `nexusmods.json`（GitHub raw），整个列表一次取回，本地分页 50 条/页；页面底部 “Page X of Y · N mods”。
 - **C2 (P0)** 缓存策略：成功列表缓存 6 小时（成人标记会变，所以不能久）；请求带 `If-None-Match`/`If-Modified-Since`，304 复用缓存；网络失败退回离线缓存；两者皆无时显示错误态但不阻塞本地模组管理。
@@ -24,13 +24,13 @@
 - **C18 (P2)** 描述为空的兜底文案：“No description was supplied by the mod author.”。
 - **C19 (P1)** 刷新按钮：强制重取目录（忽略缓存），期间置 loading 态。
 
-当前实现采用自适应像素网格与紧凑列表，网格详情打开侧抽屉，列表详情在行内展开。描述支持有限的 BBCode/HTML 格式，由 NSH 原生渲染，正文中的外链及图片不作为交互资源加载。封面只请求 Nexus 静态 CDN 的 HTTPS 模组资源。现有官方 API 下载与浏览器下载页两条路径保留。
+Nexus 保留像素网格与紧凑列表。宽窗在结果旁打开详情，窄窗切换到详情。名称、版本、安装状态和下载操作在正文上方，封面随正文独立滚动。描述支持有限的 BBCode/HTML 格式。独占一行的裸链接收进可展开、可复制的链接区，装饰徽标链接省略，正文资源保持只读。封面只请求 Nexus 静态 CDN 的 HTTPS 模组资源。现有官方 API 下载与浏览器下载页两条路径保留。
 
-> 上游还有一个 Nexus GraphQL “popular mods” 客户端（`NexusService`，POST `api.nexusmods.com/v2/graphql`，取前 50），当前 Dashboard 实际走社区目录。重写建议：只在需要官方数据时保留，默认不实现。
+> 上游还有一个 Nexus GraphQL “popular mods” 客户端（`NexusService`，POST `api.nexusmods.com/v2/graphql`，取前 50），当前 Nexus 页签走社区目录。重写建议：只在需要官方数据时保留，默认不实现。
 
 ### L. Hub Home（公告与发布信息）
 
-当前实现：顶部集中显示游戏状态、启动或设置入口及多人游戏入口。游戏目录、本地模组、Nexus 目录和 BepInEx 为可拖拽的概览卡，窄窗切为单列。松手时按卡片中心选择最近槽位，受影响卡片吸附到新位置后保存 `homeOrder`。公告从现有缓存读取，有内容时呈现。L1–L10 记录完整目标。
+当前实现：顶部集中显示游戏状态、启动或设置入口及多人游戏入口。游戏目录、已安装、模组浏览和 BepInEx 为可拖拽的概览卡，窄窗切为单列。松手时按卡片中心选择最近槽位，受影响卡片吸附到新位置后保存 `homeOrder`。公告从现有缓存读取，有内容时呈现。L1–L10 记录完整目标。
 
 - **L1 (P1)** 顶部公告卡：发布者公告正文 + 发布时间；Check now（30s 冷却，按钮显示 `Check now (23s)` 倒计时）。
 - **L2 (P1)** Previous announcements：本机保存、可回看最近 3 条（即使订阅源已不再列出）。

@@ -1,6 +1,6 @@
 //! Pixel-scaled widgets and motion helpers shared by app views.
 
-use nsh_base::{Input, input};
+use nsh_base::{Input, MenuElement, MenuItemElement, input, menu, menu_item};
 use nsh_core::element::{FontAsset, Modal, StyleRefinement};
 use nsh_core::prelude::*;
 
@@ -177,6 +177,32 @@ fn button_frame(z: &Signal<u8>, label: Text) -> Text {
         .bg(theme_color(SURFACE_RAISED))
         .border(scaled(z, 1.0))
         .flex_shrink_0()
+}
+
+pub fn action_menu(z: &Signal<u8>, label: impl IntoReactive<SharedString>) -> MenuElement {
+    let z = *z;
+    menu()
+        .align(Align::End)
+        .offset(scaled(&z, 4.0))
+        .popup_style(move |s| {
+            s.bg(theme_color(SURFACE_RAISED))
+                .border(scaled(&z, 1.0))
+                .border_color(theme_color(BORDER))
+        })
+        .trigger(
+            button(&z, label, false, || {})
+                .text_color(theme_color(TEXT))
+                .border_color(theme_color(BORDER)),
+        )
+}
+
+pub fn action_menu_item(z: &Signal<u8>) -> MenuItemElement {
+    menu_item()
+        .px(scaled(z, 8.0))
+        .py(scaled(z, 5.0))
+        .hover(|s| s.bg(theme_color(ACCENT_PRESS)))
+        .focus(|s| s.bg(theme_color(ACCENT_PRESS)))
+        .focus_visible(focus_ring(z))
 }
 
 pub fn choice_button(

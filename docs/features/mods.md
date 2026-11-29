@@ -71,32 +71,30 @@
 - **X7 (P0)** 运行中拒绝：准备与应用前都查游戏进程，运行中返回 `GameRunning` 并提示先关游戏；Repair 有备份，但不在游戏运行时写文件。
 - **X8 (P1)** 入口：Settings 的 BepInEx 区块（状态、版本选择、Install/Repair；计划确认与取消在右侧任务中心的 BepInEx 卡里）；Local Mods 空态的「安装 BepInEx」按钮（已完整安装或 IL2CPP 时不显示；没有游戏目录时引导到 Settings，不 panic）。
 
-### Y. 远程模组页（P1）
+### Y. 模组浏览与 CUR（P1）
 
-远程页可同时搜索 GitHub 清单与 Nexus 快照，并按来源筛选。显式 Nexus ID 唯一匹配时合并条目，两页共享安装状态；用户选择来源后沿用该来源的安装预览或 Nexus 浏览器入口。
+「模组浏览」默认展示 Thunderstore，可切到 Nexus。两平台共用搜索词，各自保留筛选、翻页和滚动位置。宽窗并排显示结果与详情，窄窗进入详情后可以回到原结果。CUR 单独浏览 GitHub 清单，显式 Nexus ID 唯一匹配时可显示对应的 Nexus 下载入口，并共享已安装状态。
 
-V 的清单只定义文件与校验，界面里没有入口，用户看不到清单里有什么，也不知道哪些已经装了。Y 把清单变成只读列表：浏览、搜索、过滤；已装的行直接按清单更新，未装的行直接走首次安装。页面不联网、不抓 GitHub、不改清单，数据来自 core 启动时装载的清单：优先远程缓存，缺失时回退 `<AppData>/Sources/manifest.json`。
-
-- **Y1 (P0)** 入口与索引：侧栏「模组」树的第二项（页面索引 1）；页头与状态栏显示「模组 / 远程模组」。清单文件不存在时仍显示 Nexus 目录，并提示清单路径。
-- **Y2 (P0)** 数据：使用来源清单与 Nexus 缓存；行内分别显示来源和已知版本，GitHub 发布标签按需查询，已装时附本地版本。
+- **Y1 (P0)** 模组组侧栏依次提供「模组浏览」「CUR」「已安装」「模组档案」。清单缺失时在 CUR 显示清单路径。
+- **Y2 (P0)** 列表：行内左侧显示名称、来源、本地版本和查询状态，右侧显示主要操作。其他来源操作及仓库入口在「更多」。GitHub 发布标签按需查询，区分未检查、检查中和检查失败。
 - **Y3 (P0)** 匹配：用清单 matcher（guid / dll / name）与已装模组匹配；同一 entry 命中多个已装模组时按 guid > dll > name 取最优，与 `sources::best_match` 的优先级一致。
-- **Y4 (P0)** 搜索与过滤：按名称、仓库、Nexus 作者和描述搜索；安装状态与全部 / GitHub / Nexus 来源筛选可组合；每页 50 行（`NEXUS_PAGE_SIZE` + `page_slice`）；搜索词、过滤与页码只在内存里，不写设置。
+- **Y4 (P0)** 搜索与过滤：按名称、仓库、Nexus 作者和描述搜索；安装状态与搜索可组合；每页 50 行（`NEXUS_PAGE_SIZE` + `page_slice`）；搜索词、过滤与页码只在内存里，不写设置。
 - **Y5 (P0)** 安装：`Hub::prepare_remote_install(entry)` 先做依赖门禁（G7），通过后下载、staging 并生成 `PackagePlan`，成功即交给任务中心（A12）的安装卡；卡片里的 Apply 走 `Hub::apply_package`，载荷先进 Store，再部署至已确认的 Plugins 目标，保存账本后提交活动档案。依赖检查被阻断时不进 pending，改为显示任务中心的依赖卡；准备期间与已有 pending 或依赖待处理时所有行按钮一起禁用；同一时间只接受一份 pending，后来的计划直接丢弃 staging 并提示先处理已有更新。
 - **Y6 (P0)** 更新：已装行复用 `prepare_update`，来源固定为该行的 GitHub 仓库与 asset（精确名缺失时仅回退到唯一同形的版本号资产，同形多资产报错），不再按 Nexus Premium 重新选源；生成 `PackagePlan` 后同样跑 G7，阻断时显示依赖提示；若下载包内版本低于已装版本，则拒绝并清 staging，不允许借更新降级；由 `Links.json` 托管的条目允许更新：新版本进 Store 后替换活动档案里的同 `modId` 条目，并重排链接，不再以 `ManagedByProfile` 拒绝。更新不会自动续跑，装完依赖后需要用户再点一次更新；同样进任务中心的安装卡。
 - **Y7 (P1)** 空态：清单缺失、清单无条目、过滤后为空三种情况分开提示；只有清单缺失时显示路径小字。
 - **GitHub 备用线路。** 服务设置可启用 GH-Proxy。版本查询和已核实的公开资产下载遇到连接故障时分别匿名重试。资产须通过 GitHub 官方响应提供的 SHA-256 校验。 [调用与失败规则](../core/github/overview.md)
-- **Y8 (P1)** 语言：新增文案全部走 `nav.mods` / `nav.remote_mods` / `nav.breadcrumb` / `remote.*` / `dependency.*` / `panel.dependencies`；界面不出现 sha256、staging、plan、文件数等实现词。
-- **Y9 (P0)** Thunderstore 单包：远程模组默认展示 Thunderstore，GitHub 与 Nexus 仍可通过来源筛选打开。浏览 CU 社区分块目录、选精确版本，任一分块刷新失败时保留最后一次完整目录。普通 Plugins 包在任务中心确认后入库，部署并保存账本后提交档案。待安装依赖由 Y10 处理。版本冲突、已有包或插件冲突，以及包含 loader、patchers、config 的包均阻止整包安装。来源限定的包身份独立于 DLL 的 GUID 和版本。
+- **Y8 (P1)** 语言：新增文案全部走 `nav.mods` / `nav.mod_browser` / `nav.cur` / `nav.breadcrumb` / `remote.*` / `dependency.*` / `panel.dependencies`；界面不出现 sha256、staging、plan、文件数等实现词。
+- **Y9 (P0)** Thunderstore 单包：模组浏览默认展示 Thunderstore，Nexus 可通过平台切换打开。浏览 CU 社区分块目录、选精确版本，任一分块刷新失败时保留最后一次完整目录。详情按所选版本读取说明和更新日志，可重试，失败时仍可使用缓存中的版本与依赖。普通 Plugins 包在任务中心确认后入库，部署并保存账本后提交档案。待安装依赖由 Y10 处理。版本冲突、已有包或插件冲突，以及包含 loader、patchers、config 的包均阻止整包安装。来源限定的包身份独立于 DLL 的 GUID 和版本。
   `BepInEx-BepInExPack-5.4.2305` 由已安装的完整 Mono BepInEx 5 运行时满足，最低版本为 5.4.23.5。普通模组依赖仍要求当前档案启用精确版本。
 - **Y10 (P0)** Thunderstore 依赖预览：准备安装时递归展开精确版本，以依赖优先的顺序在任务中心显示已满足、待安装和阻塞项。相同依赖只列一次，检测循环、目录缺项、版本冲突与档案内禁用或部署失效的条目。依赖全部满足时可沿用单包确认流程。无阻塞的新增包可一次确认安装。整组先暂存、入库，再按依赖顺序部署，最后提交活动档案。中断后任务中心可离线继续。档案记录直接选择与自动安装原因，并提示失去引用的自动依赖。CUCoreLib 与缓存的 Thunderstore 包内容一致时可直接复用。本地或 GitHub 部署的 DLL 若只匹配 GUID 和插件版本，须明确确认复用，确认绑定文件 SHA-256。
 
-当前接线：`crates/app/src/app_state/remote.rs` 负责行模型、过滤、分页和 GitHub 安装及更新，Thunderstore 的刷新与安装入口在 `app_state/remote/thunderstore.rs`。普通单包走 `PackagePlan → Store → Plugins → Links.json → 活动档案`，Thunderstore 多包按 Y10 使用续装记录。BepInEx 本体使用专用计划和 `apply_install`，GitHub 清单缓存 6 小时并使用条件请求，Remote Mods 页可手动刷新。GitHub 发布版本按需查询，资产精确名缺失时只接受唯一同形的可安装资产。 [部署与提交](../core/profiles/overview.md#部署与提交)
+当前接线：`crates/app/src/app_state/remote.rs` 负责行模型、过滤、分页和 GitHub 安装及更新，Thunderstore 的刷新与安装入口在 `app_state/remote/thunderstore.rs`。普通单包走 `PackagePlan → Store → Plugins → Links.json → 活动档案`，Thunderstore 多包按 Y10 使用续装记录。BepInEx 本体使用专用计划和 `apply_install`，GitHub 清单缓存 6 小时并使用条件请求，CUR 和两个平台目录分别刷新各自的来源。GitHub 发布版本按需查询，资产精确名缺失时只接受唯一同形的可安装资产。 [部署与提交](../core/profiles/overview.md#部署与提交)
 
 边界：只读清单，不在应用内编辑或抓取；不重托管模组、不伪造下载 URL；游戏进程检查、路径越界与目标已存在由 core 拒绝，界面只展示错误。
 
 ### Z. 内容库与档案（P1）
 
-`Store` 保存各版本的不可变载荷，`Links.json` 记录实际部署归属，`Profiles/<name>.json` 记录期望部署的版本，`Profiles/active.txt` 指向当前激活的档案。「模组档案」位于本地模组之后，分「配置档案」与「内容库迁移」两块。
+`Store` 保存各版本的不可变载荷，`Links.json` 记录实际部署归属，`Profiles/<name>.json` 记录期望部署的版本，`Profiles/active.txt` 指向当前激活的档案。「模组档案」位于「已安装」之后，分「配置档案」与「内容库迁移」两块。
 
 - **Z1 (P0)** 档案列表：读 `ProfileStore::list()` 与 `active()`，逐行显示名称、当前标记和 `load(name).entries.len()`；启动时（`Ui::new` 之后）在 worker 里读一次，操作成功后自动刷新，另有「刷新」兜底，不做轮询。没有档案时显示说明与新建入口。
 - **Z2 (P0)** 新建：名称输入 + 「从当前部署创建」与「新建空白」。「从当前部署创建」按 `Links.json` 的模组 ID 去重，优先保留活动档案中同 ID、同版本的启用条目，其余根据账本创建条目。空白档案的条目列表为空。名称只允许 `[A-Za-z0-9._-]`，排除 `.` 和 `..`。同名覆盖前二次确认，覆盖时保留原激活状态。

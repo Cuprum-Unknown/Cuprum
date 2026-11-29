@@ -28,18 +28,18 @@ pub fn content(ui: &Ui) -> impl IntoElement {
     let z = ui.zoom;
     let selected = ui.page;
     let keys = keyboard::Keyboard::get();
-    let dashboard = ui.clone();
+    let browser = ui.clone();
     let other = ui.clone();
     view().flex_col().flex_1().bg(theme_color(BG)).child(
         when(
-            move || selected.get() == nav::NEXUS,
-            move || crate::pages::nexus(&dashboard).into_element(),
+            move || selected.get() == nav::BROWSE,
+            move || crate::pages::mod_browser(&browser).into_element(),
         )
         .otherwise(move || {
             let ui = &other;
             let mut pages = view().flex_col().gap(scaled(&z, 12.0)).p(scaled(&z, 12.0));
             for entry in nav::NAV.iter() {
-                if entry.id != nav::NEXUS
+                if entry.id != nav::BROWSE
                     && let nav::NavKind::Page(render) = &entry.kind
                 {
                     pages = pages.child(page_region(ui, entry.id, *render));

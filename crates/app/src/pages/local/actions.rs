@@ -1,8 +1,10 @@
 use crate::app_state::{LocalModRow, Ui};
-use crate::components::{button, focus_ring, pix, scaled, spinner};
+use crate::components::{
+    action_menu, action_menu_item as menu_item_style, button, focus_ring, pix, scaled, spinner,
+};
 use crate::palette::*;
 use crate::shell::keyboard::Keyboard;
-use nsh_base::{MenuEvent, OpenChangeReason, menu, menu_item};
+use nsh_base::{MenuEvent, OpenChangeReason};
 use nsh_core::prelude::*;
 use nsh_core::{Checked, LayoutAnimation, LayoutTransition};
 
@@ -232,29 +234,7 @@ pub(super) fn toggle_details(details: Signal<bool>) {
 }
 
 fn actions_menu(z: &Signal<u8>, label: &'static str) -> nsh_base::MenuElement {
-    let z = *z;
-    menu()
-        .align(Align::End)
-        .offset(scaled(&z, 4.0))
-        .popup_style(move |s| {
-            s.bg(theme_color(SURFACE_RAISED))
-                .border(scaled(&z, 1.0))
-                .border_color(theme_color(BORDER))
-        })
-        .trigger(
-            button(&z, move || t!(label), false, || {})
-                .text_color(theme_color(TEXT))
-                .border_color(theme_color(BORDER)),
-        )
-}
-
-fn menu_item_style(z: &Signal<u8>) -> nsh_base::MenuItemElement {
-    menu_item()
-        .px(scaled(z, 8.0))
-        .py(scaled(z, 5.0))
-        .hover(|s| s.bg(theme_color(ACCENT_PRESS)))
-        .focus(|s| s.bg(theme_color(ACCENT_PRESS)))
-        .focus_visible(focus_ring(z))
+    action_menu(z, move || t!(label))
 }
 
 fn action(

@@ -49,7 +49,7 @@ depends 只声明「装这条之前还需要什么」：name 与 guid 至少一�
 
 本地清单：`manifest_path(app_data)` = `<AppData>/Sources/manifest.json`，`load_manifest_optional` 缺文件返回 None（等于没有 GitHub 源），坏 JSON 报错。本地文件保留为调试入口。
 
-远程清单（2026-11-19 已接）：默认 URL `https://raw.githubusercontent.com/naroxeno/Cuprum-Store/main/manifest.json`，缓存 `<AppData>/GithubSourcesCache.json`，TTL 6 小时，条件请求带 ETag / Last-Modified。`Hub::open` 先读缓存，缓存缺失才回退本地清单；拉取失败保留当前缓存与内存清单。Remote Mods 页的「刷新列表」按钮调用 `Ui::refresh_sources_now()`，以 `force=true` 绕过 ETag，结果写状态行 notice。
+远程清单（2026-11-19 已接）：默认 URL `https://raw.githubusercontent.com/naroxeno/Cuprum-Store/main/manifest.json`，缓存 `<AppData>/GithubSourcesCache.json`，TTL 6 小时，条件请求带 ETag / Last-Modified。`Hub::open` 先读缓存，缓存缺失才回退本地清单；拉取失败保留当前缓存与内存清单。CUR 的「刷新」按钮调用 `Ui::refresh_sources_now()`，以 `force=true` 绕过 ETag，结果写状态行 notice。
 
 已定（2026-11-15）：release 结果不缓存，每次 Check 真请求，同一行在飞行中连点只算一次（去重放 UI 的 check 状态）；失败提示一句结论 + 可展开详情；限流要显示「约 X 分钟」得扩 network::Fetch 带响应头，暂不扩，先显示「稍后再试」。
 
@@ -57,4 +57,4 @@ UI 接线（2026-11-15）：Hub 打开时读本地清单与 pin（`Hub::sources`
 
 清单路径已定（2026-11-19）：来源清单仓库 的 `main` 分支根 `manifest.json`。`SourceCache` 校验 schemaVersion、URL 与大小上限；`Hub::sources_needs_refresh` 判断过期、`Hub::refresh_sources` 刷新。2026-11-19 已上传 26 条清单，raw 可读（`main` 根 `manifest.json`）。
 
-远程模组页以可选正整数 `nexusId` 关联 Nexus 目录。旧清单中的 Casualties Together 与 CUCoreLib 使用上游公开链接的已知 ID（67 和 341），显式字段优先。重复声明或重复目录 ID 时各条目独立显示。该关联不修改来源 pin。
+CUR 以可选正整数 `nexusId` 关联 Nexus 目录。旧清单中的 Casualties Together 与 CUCoreLib 使用上游公开链接的已知 ID（67 和 341），显式字段优先。重复声明或重复目录 ID 时各条目独立显示。该关联不修改来源 pin。

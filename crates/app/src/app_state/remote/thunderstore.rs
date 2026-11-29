@@ -13,7 +13,7 @@ pub(in crate::app_state) fn append_thunderstore(
     installed: &[(String, String)],
 ) {
     rows.extend(packages.iter().map(|package| RemoteRow {
-        key: format!("thunderstore:{}", package.full_name),
+        key: format!("thunderstore:{}", package.full_name.to_ascii_lowercase()),
         github: None,
         nexus: None,
         installed: None,

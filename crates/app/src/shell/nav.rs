@@ -6,8 +6,8 @@ use super::icon_masks;
 use crate::app_state::Ui;
 use crate::pages;
 
-pub const NEXUS: &str = "nexus";
-pub const REMOTE: &str = "remote";
+pub const BROWSE: &str = "browse";
+pub const CUR: &str = "cur";
 pub const LOCAL: &str = "local";
 pub const PROFILES: &str = "profiles";
 pub const MULTIPLAYER: &str = "multiplayer";
@@ -44,12 +44,12 @@ fn launch(ui: &Ui) {
     ui.launch_game();
 }
 
-fn nexus(ui: &Ui) -> AnyElement {
-    pages::nexus(ui).into_element()
+fn browse(ui: &Ui) -> AnyElement {
+    pages::mod_browser(ui).into_element()
 }
 
-fn remote(ui: &Ui) -> AnyElement {
-    pages::remote_mods(ui).into_element()
+fn cur(ui: &Ui) -> AnyElement {
+    pages::cur(ui).into_element()
 }
 
 fn local(ui: &Ui) -> AnyElement {
@@ -85,18 +85,18 @@ pub static NAV: [NavEntry; 8] = [
         kind: NavKind::Page(home),
     },
     NavEntry {
-        id: NEXUS,
-        key: "nav.nexus_dashboard",
-        icon: icon_masks::NEXUS,
-        group: Some(GROUP_MODS),
-        kind: NavKind::Page(nexus),
-    },
-    NavEntry {
-        id: REMOTE,
-        key: "nav.remote_mods",
+        id: BROWSE,
+        key: "nav.mod_browser",
         icon: icon_masks::REMOTE,
         group: Some(GROUP_MODS),
-        kind: NavKind::Page(remote),
+        kind: NavKind::Page(browse),
+    },
+    NavEntry {
+        id: CUR,
+        key: "nav.cur",
+        icon: icon_masks::NEXUS,
+        group: Some(GROUP_MODS),
+        kind: NavKind::Page(cur),
     },
     NavEntry {
         id: LOCAL,

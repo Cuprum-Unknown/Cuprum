@@ -18,6 +18,9 @@ const MAX_CATALOGUE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_CHUNKS: usize = 32;
 pub const SOURCE_PREFIX: &str = "thunderstore:";
 
+mod documentation;
+pub use documentation::{DocumentKind, fetch_document};
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Package {
     pub name: String,

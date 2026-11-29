@@ -20,6 +20,7 @@ mod sources;
 mod state;
 mod task_issues;
 mod tasks;
+mod thunderstore_docs;
 
 pub(crate) use bridge::{bridge_color, bridge_text};
 pub(crate) use multiplayer::{MpBusy, MultiplayerUi, busy_key};
@@ -28,9 +29,10 @@ pub(crate) use multiplayer_rules::{
     port_mismatch, port_source_key,
 };
 pub(crate) use profiles::{MigrationResult, ProfileRow, ProfilesBusy};
-pub(crate) use remote::{RemoteFilter, RemoteRow, RemoteSource};
-pub(crate) use rows::{LocalModRow, NEXUS_PAGE_SIZE, NexusModRow, nexus_page_count};
+pub(crate) use remote::{RemoteFilter, RemoteRow};
+pub(crate) use rows::{CheckState, LocalModRow, NEXUS_PAGE_SIZE, NexusModRow, nexus_page_count};
 pub(crate) use state::Ui;
 pub(crate) use tasks::{
     TaskAction, TaskCard, TaskKind, TaskProgress, TaskSection, attention_count, bytes_label, cards,
 };
+pub(crate) use thunderstore_docs::{DocumentState, ThunderstoreDocument};

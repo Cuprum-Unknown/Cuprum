@@ -192,7 +192,7 @@ impl Ui {
         };
         covers.busy.set(true);
         self.spawn_worker(async move {
-            while page.get_untracked() == crate::shell::nav::NEXUS {
+            while page.get_untracked() == crate::shell::nav::BROWSE {
                 let paths = covers.paths.get_untracked();
                 let mut unique = std::collections::BTreeSet::new();
                 let pending: Vec<_> = covers

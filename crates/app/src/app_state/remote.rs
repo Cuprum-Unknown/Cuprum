@@ -5,8 +5,9 @@ use super::install::{
     prepare_update,
 };
 use super::rows::dll_stems;
-use super::rows::{NexusModRow, nexus_page_count, page_slice};
+use super::rows::{CheckState, NexusModRow, failure_notice, nexus_page_count, page_slice};
 use super::state::Ui;
+use cuprum_core::github::CheckFailure;
 use cuprum_core::hub::{CheckOutcome, Hub, HubError};
 use cuprum_core::mods::InstalledMod;
 use cuprum_core::sources::{LocalMod, Repo, SourceEntry, SourceKind};
@@ -22,12 +23,14 @@ pub enum RemoteFilter {
     Missing,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RemoteSource {
-    All,
-    Github,
-    Nexus,
-    Thunderstore,
+impl RemoteFilter {
+    pub fn matches(self, row: &RemoteRow) -> bool {
+        match self {
+            Self::All => true,
+            Self::Installed => row.is_installed(),
+            Self::Missing => !row.is_installed(),
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -68,7 +71,7 @@ impl RemoteRow {
             .unwrap_or_default()
     }
 
-    pub(super) fn adult(&self) -> bool {
+    pub fn adult(&self) -> bool {
         self.nexus.as_ref().is_some_and(|entry| entry.adult)
             || self
                 .thunderstore
@@ -205,12 +208,6 @@ impl Ui {
         self.refresh_remote_view();
     }
 
-    pub fn set_remote_source(&self, source: RemoteSource) {
-        self.remote_source.set(source);
-        self.remote_page.set(0);
-        self.refresh_remote_view();
-    }
-
     pub fn set_remote_page(&self, page: usize) {
         self.remote_page.set(page);
         self.refresh_remote_view();
@@ -239,42 +236,25 @@ impl Ui {
         let all = self.remote_all.get();
         let query = self.remote_query.get().trim().to_lowercase();
         let filter = self.remote_filter.get();
-        let source = self.remote_source.get();
         let adult = self.settings.get().dashboard_show_adult_mods;
-        let rows: Vec<RemoteRow> = all
-            .into_iter()
-            .filter(|row| {
-                let matches_query = query.is_empty()
-                    || row.name().to_lowercase().contains(&query)
-                    || row
-                        .github
-                        .as_ref()
-                        .is_some_and(|entry| entry.repo.slug().to_lowercase().contains(&query))
-                    || row.nexus.as_ref().is_some_and(|entry| {
-                        [&entry.name, &entry.author, &entry.description]
-                            .iter()
-                            .any(|text| text.to_lowercase().contains(&query))
-                    })
-                    || row.thunderstore.as_ref().is_some_and(|entry| {
-                        entry.full_name.to_lowercase().contains(&query)
-                            || entry.versions.first().is_some_and(|version| {
-                                version.description.to_lowercase().contains(&query)
+        let rows: Vec<RemoteRow> =
+            all.into_iter()
+                .filter(|row| {
+                    row.github.is_some()
+                        && (adult || !row.adult())
+                        && filter.matches(row)
+                        && (query.is_empty()
+                            || row.name().to_lowercase().contains(&query)
+                            || row.github.as_ref().is_some_and(|entry| {
+                                entry.repo.slug().to_lowercase().contains(&query)
                             })
-                    });
-                let matches_source = match source {
-                    RemoteSource::All => true,
-                    RemoteSource::Github => row.github.is_some(),
-                    RemoteSource::Nexus => row.nexus.is_some(),
-                    RemoteSource::Thunderstore => row.thunderstore.is_some(),
-                };
-                let matches_filter = match filter {
-                    RemoteFilter::All => true,
-                    RemoteFilter::Installed => row.is_installed(),
-                    RemoteFilter::Missing => !row.is_installed(),
-                };
-                matches_query && matches_filter && matches_source && (adult || !row.adult())
-            })
-            .collect();
+                            || row.nexus.as_ref().is_some_and(|entry| {
+                                [&entry.name, &entry.author, &entry.description]
+                                    .iter()
+                                    .any(|text| text.to_lowercase().contains(&query))
+                            }))
+                })
+                .collect();
         let total = rows.len();
         let page = self.remote_page.get().min(nexus_page_count(total) - 1);
         self.remote_page.set(page);
@@ -285,37 +265,35 @@ impl Ui {
     pub fn check_remote_release(&self, repo: Repo) {
         let slug = repo.slug();
         let mut versions = self.remote_versions.get();
-        if versions.get(&slug).is_some_and(Option::is_none) {
+        if matches!(versions.get(&slug), Some(CheckState::Checking)) {
             return;
         }
-        versions.insert(slug.clone(), None);
+        versions.insert(slug.clone(), CheckState::Checking);
         self.remote_versions.set(versions);
         let hub = self.hub.clone();
         let ui = self.clone();
         self.spawn_worker(async move {
             let result = blocking(move || {
                 let hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                match hub.check_release(&repo)? {
-                    CheckOutcome::Release(release) => Ok(release.tag),
-                    CheckOutcome::Failure(failure) => Err(HubError::Update(failure.summary())),
-                }
+                hub.check_release(&repo)
             })
             .await;
-            let mut versions = ui.remote_versions.get();
-            match result {
-                Ok(Ok(tag)) => {
-                    versions.insert(slug, Some(tag));
-                }
-                Ok(Err(error)) => {
-                    versions.remove(&slug);
-                    ui.notice.set(error.to_string());
-                }
-                Err(error) => {
-                    versions.remove(&slug);
-                    ui.notice.set(error.to_string());
-                }
+            let state = match result {
+                Ok(Ok(CheckOutcome::Release(release))) => CheckState::Release(release),
+                Ok(Ok(CheckOutcome::Failure(failure))) => CheckState::Failed(failure),
+                Ok(Err(error)) => CheckState::Failed(CheckFailure::Network {
+                    detail: error.to_string(),
+                }),
+                Err(error) => CheckState::Failed(CheckFailure::Network {
+                    detail: error.to_string(),
+                }),
+            };
+            if let CheckState::Failed(failure) = &state {
+                ui.notice.set(failure_notice(failure));
             }
-            ui.remote_versions.set(versions);
+            ui.remote_versions.update(|versions| {
+                versions.insert(slug, state);
+            });
         });
     }
 

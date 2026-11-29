@@ -4,7 +4,7 @@ use super::delete::DeletePrompt;
 use super::install::{DependencyPrompt, PendingInstall};
 use super::multiplayer::MultiplayerUi;
 use super::profiles::ProfilesUi;
-use super::remote::{RemoteFilter, RemoteRow, RemoteSource, append_thunderstore, merge_catalogues};
+use super::remote::{RemoteFilter, RemoteRow, append_thunderstore, merge_catalogues};
 use super::rows::CheckState;
 use super::rows::LocalModRow;
 use super::rows::NexusModRow;
@@ -13,6 +13,7 @@ use super::rows::build_nexus_rows;
 use super::rows::page_slice;
 use super::task_issues::TaskFailure;
 use super::tasks::DownloadTrack;
+use super::thunderstore_docs::ThunderstoreDocuments;
 use crate::i18n;
 use crate::palette::{Palette, Theme, apply_theme};
 use crate::setup::Setup;
@@ -59,15 +60,14 @@ pub struct Ui {
     pub(super) thunderstore_packages: Signal<Vec<cuprum_core::thunderstore::Package>>,
     pub thunderstore_refreshing: Signal<bool>,
     pub thunderstore_error: Signal<Option<String>>,
-    pub(super) thunderstore_install_error: Signal<Option<String>>,
+    pub thunderstore_docs: ThunderstoreDocuments,
     pub remote_rows: Signal<Vec<RemoteRow>>,
     pub remote_all: Signal<Vec<RemoteRow>>,
     pub remote_page: Signal<usize>,
     pub remote_total: Signal<usize>,
     pub remote_query: Signal<String>,
     pub remote_filter: Signal<RemoteFilter>,
-    pub remote_source: Signal<RemoteSource>,
-    pub remote_versions: Signal<BTreeMap<String, Option<String>>>,
+    pub remote_versions: Signal<BTreeMap<String, CheckState>>,
     pub sources_ready: Signal<bool>,
     pub sources_refreshing: Signal<bool>,
     pub announcement: Signal<Option<String>>,
@@ -157,7 +157,7 @@ impl Ui {
         let visible = remote_all
             .iter()
             .filter(|row| {
-                row.thunderstore.is_some() && (settings.dashboard_show_adult_mods || !row.adult())
+                row.github.is_some() && (settings.dashboard_show_adult_mods || !row.adult())
             })
             .cloned()
             .collect::<Vec<_>>();
@@ -230,14 +230,13 @@ impl Ui {
             thunderstore_packages: signal(thunderstore_packages),
             thunderstore_refreshing: signal(false),
             thunderstore_error: signal(None),
-            thunderstore_install_error: signal(None),
+            thunderstore_docs: ThunderstoreDocuments::new(),
             remote_rows: signal(remote_rows),
             remote_all: signal(remote_all),
             remote_page: signal(0usize),
             remote_total: signal(remote_total),
             remote_query: signal(String::new()),
             remote_filter: signal(RemoteFilter::All),
-            remote_source: signal(RemoteSource::Thunderstore),
             remote_versions: signal(BTreeMap::new()),
             sources_ready: signal(has_sources),
             sources_refreshing: signal(false),

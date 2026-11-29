@@ -1,11 +1,13 @@
 //! Catalogue filters, sorting and controls.
 
 use crate::app_state::{NEXUS_PAGE_SIZE, NexusModRow, Ui, nexus_page_count};
-use crate::components::{button, pix, scaled, spinner, text_input};
+use crate::components::{button, pix, scaled, spinner};
 use crate::palette::*;
 use cuprum_core::mods::ModStatus;
 use nsh_base::{menu, menu_item};
 use nsh_core::prelude::*;
+
+use super::{ListPosition, layout::DetailSelection};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Filter {
@@ -38,20 +40,18 @@ const SORTS: [(Sort, &str); 4] = [
 
 #[derive(Clone, Copy)]
 pub(super) struct Browse {
-    query: Signal<String>,
     filter: Signal<Filter>,
     sort: Signal<Sort>,
     page: Signal<usize>,
     pub current: Memo<usize>,
     pub results: Memo<Vec<NexusModRow>>,
     pub rows: Memo<Vec<NexusModRow>>,
-    pub detail: Signal<Option<String>>,
-    pub scroll: ElementRef,
+    pub detail: DetailSelection,
+    pub scroll: ListPosition,
 }
 
 impl Browse {
-    pub fn new(ui: &Ui) -> Self {
-        let query = signal(String::new());
+    pub fn new(ui: &Ui, query: Signal<String>) -> Self {
         let filter = signal(Filter::All);
         let sort = signal(Sort::Downloads);
         let page = signal(0usize);
@@ -76,22 +76,21 @@ impl Browse {
                 .collect()
         });
         Self {
-            query,
             filter,
             sort,
             page,
             current,
             results,
             rows,
-            detail: signal(None),
-            scroll: element_ref(),
+            detail: DetailSelection::new(),
+            scroll: ListPosition::new(),
         }
     }
 
     pub fn go_to(self, page: usize) {
-        self.detail.set(None);
+        self.detail.clear();
         self.page.set(page);
-        self.scroll.scroll_to_offset(px(0.0), false);
+        self.scroll.reset();
     }
 }
 
@@ -158,21 +157,6 @@ pub(super) fn toolbar(ui: &Ui, browse: Browse) -> View {
                 .items_center()
                 .flex_wrap()
                 .gap(scaled(&z, 6.0))
-                .child(
-                    text_input(&z)
-                        .value(browse.query)
-                        .placeholder(move || t!("nexus.search"))
-                        .label(move || t!("nexus.search"))
-                        .h(scaled(&z, 27.0))
-                        .min_w(scaled(&z, 140.0))
-                        .flex_1()
-                        .bg(theme_color(SURFACE))
-                        .border_color(theme_color(BORDER_DIM))
-                        .on_change(move |text: &str| {
-                            browse.query.set(text.to_owned());
-                            browse.go_to(0);
-                        }),
-                )
                 .child(choices(&z, browse, browse.filter, &FILTERS))
                 .child(choices(&z, browse, browse.sort, &SORTS)),
         )
@@ -181,29 +165,25 @@ pub(super) fn toolbar(ui: &Ui, browse: Browse) -> View {
 fn summary(ui: &Ui) -> View {
     let z = ui.zoom;
     let rows = ui.nexus_rows;
-    view()
-        .flex_col()
-        .gap(scaled(&z, 2.0))
-        .child(pix(move || t!("nexus.dashboard_title"), 14.0, TEXT, &z))
-        .child(pix(
-            move || {
-                let rows = rows.get();
-                let installed = rows.iter().filter(|row| row.status.is_some()).count();
-                let updates = rows
-                    .iter()
-                    .filter(|row| row.status == Some(ModStatus::OutOfDate))
-                    .count();
-                t!(
-                    "nexus.summary",
-                    total = rows.len(),
-                    installed = installed,
-                    updates = updates
-                )
-            },
-            10.0,
-            TEXT_MUTED,
-            &z,
-        ))
+    view().flex_col().gap(scaled(&z, 2.0)).child(pix(
+        move || {
+            let rows = rows.get();
+            let installed = rows.iter().filter(|row| row.status.is_some()).count();
+            let updates = rows
+                .iter()
+                .filter(|row| row.status == Some(ModStatus::OutOfDate))
+                .count();
+            t!(
+                "nexus.summary",
+                total = rows.len(),
+                installed = installed,
+                updates = updates
+            )
+        },
+        10.0,
+        TEXT_MUTED,
+        &z,
+    ))
 }
 
 fn preference_button(ui: &Ui, browse: Browse, adult: bool) -> impl IntoElement {
@@ -233,7 +213,7 @@ fn preference_button(ui: &Ui, browse: Browse, adult: bool) -> impl IntoElement {
                 value.dashboard_list_view ^ !adult,
                 value.dashboard_show_adult_mods ^ adult,
             );
-            browse.detail.set(None);
+            browse.detail.clear();
             if adult {
                 browse.go_to(0);
             }

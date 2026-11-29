@@ -69,7 +69,7 @@ GitHub 自动下载和 Nexus 自动安装使用 `<AppData>/Cache/Downloads/<stam
 
 任务中心展示确认范围。用户确认后，`Hub::apply_package` 入库、复核已确认目标、部署到 Plugins 并保存账本，最后提交档案。 [普通包部署](../packages/overview.md#流程) · [各入口的提交顺序](../profiles/overview.md#部署与提交)
 
-Local Mods 更新入口由 app 选择来源，远程模组页的 GitHub 行沿用该行的仓库与资产。GitHub 资产优先精确匹配清单 `asset`，精确名缺失时只接受唯一同形的可安装资产。清单未指定资产时取 release 里第一个 ZIP、7z、RAR 或裸 DLL。裸 DLL 先经 `stage_dll`，再进入对应的包计划。
+「已安装」的更新入口由 app 选择来源，CUR 中的 GitHub 条目沿用该行的仓库与资产。GitHub 资产优先精确匹配清单 `asset`，精确名缺失时只接受唯一同形的可安装资产。清单未指定资产时取 release 里第一个 ZIP、7z、RAR 或裸 DLL。裸 DLL 先经 `stage_dll`，再进入对应的包计划。
 
 `apply_install` 先查游戏进程。BepInEx 确认执行若遇到 `GameRunning`，本次执行结束并提示游戏仍在运行，保留计划供再次确认。`apply_upgrade` 在写入前备份全部替换目标，逐文件提交，失败时按逆序尝试回滚，并报告回滚失败。备份保留在配置的备份目录。
 

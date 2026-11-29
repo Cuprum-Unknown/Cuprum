@@ -431,11 +431,24 @@ fn card_parts(ui: &Ui, id: &str) -> CardParts {
             }
         }
         "catalogue" => {
-            let total = ui.nexus_total;
+            let rows = ui.remote_all;
             CardParts {
-                tag: "home.catalogue.tag",
-                value: pix(move || total.get().to_string(), 20.0, TEXT, &z).into_element(),
-                page: nav::NEXUS,
+                tag: "nav.mod_browser",
+                value: pix(
+                    move || {
+                        rows.with(|rows| {
+                            rows.iter()
+                                .filter(|row| row.thunderstore.is_some() || row.nexus.is_some())
+                                .count()
+                        })
+                        .to_string()
+                    },
+                    20.0,
+                    TEXT,
+                    &z,
+                )
+                .into_element(),
+                page: nav::BROWSE,
                 action: "home.browse_catalogue",
             }
         }
