@@ -117,6 +117,10 @@ impl Palette {
         Self::parse(raw, Some(Self::default()))
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "built-in theme definitions are bundled with the app"
+    )]
     fn built_in(raw: &str) -> Self {
         Self::parse(raw, None).expect("embedded theme contains a complete palette")
     }

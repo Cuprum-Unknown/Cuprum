@@ -121,7 +121,11 @@ fn lexical_inside(candidate: &Path, container: &Path) -> bool {
 }
 
 pub(crate) fn verify_copy(path: &Path, entry: &LinkEntry) -> Result<(), LinkError> {
-    if inspect(path, entry)? == TargetState::Owned { Ok(()) } else { Err(LinkError::ChangedTarget(path.to_owned())) }
+    if inspect(path, entry)? == TargetState::Owned {
+        Ok(())
+    } else {
+        Err(LinkError::ChangedTarget(path.to_owned()))
+    }
 }
 
 impl LinkIndex {
@@ -208,7 +212,8 @@ impl LinkIndex {
 
     pub(crate) fn record_copy(&mut self, target: &Path, entry: LinkEntry) -> Result<(), LinkError> {
         if self.get(target).is_some_and(|existing| existing != &entry)
-            || inspect(target, &entry)? != TargetState::Owned {
+            || inspect(target, &entry)? != TargetState::Owned
+        {
             return Err(LinkError::ChangedTarget(target.to_owned()));
         }
         self.entries.insert(key(target), entry);

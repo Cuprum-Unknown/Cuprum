@@ -8,7 +8,7 @@
 | Bridge 宿主集成 | `cargo test -p cuprum-core --test bridge_server` | 需要允许回环 TCP，使用测试端口。 |
 | 桌面 app | `just check`、`just test` | NSH 和目标平台构建环境。界面变更用 `just dev` 走相关操作。 |
 | Bridge 插件 | `just build-bridge` | .NET SDK、合法安装的游戏 Managed DLL；可通过 `CUPRUM_GAME_DIR` 指定。 |
-| 格式与 lint | `just fmt-check`、`just clippy` | 对受改动的 workspace 检查。 |
+| 格式与 lint | `just fmt-check`、`just clippy` | Clippy 使用默认规则，额外检查 unsafe 说明及生产代码中的 unwrap/expect。测试允许使用 unwrap/expect。 |
 | 打包 | `just package-<平台>`、`just package-bridge` | 依目标平台准备构建环境。记录构建、安装、启动与卸载的实际结果。 |
 
 无法绑定回环端口的环境可先编译相关测试并运行其余用例，验收记录中写明跳过项。测试数量由测试输出提供。

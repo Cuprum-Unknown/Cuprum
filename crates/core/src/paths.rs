@@ -56,21 +56,23 @@ pub fn find_child(parent: &Path, name: &str) -> Option<PathBuf> {
 }
 
 pub(crate) fn same_directory(left: &Path, right: &Path) -> bool {
-    if left == right {
-        return true;
-    }
     #[cfg(windows)]
-    return matches!((left.canonicalize(), right.canonicalize()), (Ok(left), Ok(right)) if left == right);
+    {
+        left == right
+            || matches!((left.canonicalize(), right.canonicalize()), (Ok(left), Ok(right)) if left == right)
+    }
     #[cfg(not(windows))]
-    false
+    {
+        left == right
+    }
 }
 
 pub(crate) fn same_target(left: &Path, right: &Path) -> bool {
-    if left == right {
-        return true;
-    }
     #[cfg(windows)]
     {
+        if left == right {
+            return true;
+        }
         let (Some(left_parent), Some(right_parent)) = (left.parent(), right.parent()) else {
             return false;
         };
@@ -90,7 +92,9 @@ pub(crate) fn same_target(left: &Path, right: &Path) -> bool {
         })
     }
     #[cfg(not(windows))]
-    false
+    {
+        left == right
+    }
 }
 
 pub fn resolve_child(parent: &Path, name: &str) -> PathBuf {

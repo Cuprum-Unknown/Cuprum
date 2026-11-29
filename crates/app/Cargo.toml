@@ -5,6 +5,9 @@ edition = "2024"
 publish = false
 license = "AGPL-3.0-or-later"
 
+[lints]
+workspace = true
+
 [dependencies]
 cuprum-core = { path = "../core" }
 nsh-core = "0.7.1"

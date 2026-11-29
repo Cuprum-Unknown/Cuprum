@@ -80,6 +80,10 @@ impl Keyboard {
         keys
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "shell descendants require the context installed by the shell"
+    )]
     pub(crate) fn get() -> Self {
         use_context().expect("shell keyboard context")
     }
@@ -336,6 +340,10 @@ pub(crate) struct FocusItem {
     pub back: Option<Signal<bool>>,
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "captures uses navigation keys defined by the app"
+)]
 fn captures(keys: &[&str]) -> KeyCapture {
     KeyCapture::keys(
         keys.iter()

@@ -161,12 +161,12 @@ impl Hub {
         self.ensure_game_closed()?;
         let plugins = self.plugins_dir()?;
         let mut changed = 0;
-        if let Some((_, mut profile)) = self.active_profile() {
-            if !profile.entries.is_empty() {
-                changed += profile.entries.len();
-                profile.entries.clear();
-                self.apply_profile_change(&profile, None)?;
-            }
+        if let Some((_, mut profile)) = self.active_profile()
+            && !profile.entries.is_empty()
+        {
+            changed += profile.entries.len();
+            profile.entries.clear();
+            self.apply_profile_change(&profile, None)?;
         }
         changed += mods::delete_all_except(&plugins, &self.managed_targets())?;
         self.logs.activity(

@@ -1,5 +1,10 @@
 //! Loopback bridge host tests with a fake guest: random loopback endpoint, handshake, framing, permissions and lifecycle.
 
+#![allow(
+    clippy::expect_used,
+    reason = "integration test fixtures should fail with context"
+)]
+
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::net::{SocketAddr, TcpStream};
@@ -281,7 +286,13 @@ fn bad_token_is_rejected_with_a_failure_and_recorded_in_the_status() {
     ));
 
     let mut stream = connect(fixture.port);
-    hello_ok(send_hello(&mut stream, TOKEN, 7, PROTO_MAJOR, "cuprum.test"));
+    hello_ok(send_hello(
+        &mut stream,
+        TOKEN,
+        7,
+        PROTO_MAJOR,
+        "cuprum.test",
+    ));
     let _ = stream.shutdown(std::net::Shutdown::Both);
 }
 
@@ -319,7 +330,13 @@ fn proto_major_mismatch_reports_both_versions_and_recovers() {
     assert!(fixture.server.status().running);
 
     let mut stream = connect(fixture.port);
-    hello_ok(send_hello(&mut stream, TOKEN, 9, PROTO_MAJOR, "cuprum.test"));
+    hello_ok(send_hello(
+        &mut stream,
+        TOKEN,
+        9,
+        PROTO_MAJOR,
+        "cuprum.test",
+    ));
     assert!(wait_until(|| fixture.server.status().session.is_some()));
     assert_eq!(fixture.server.status().last_error, None);
 }
@@ -592,7 +609,13 @@ fn disconnected_client_allows_a_new_session() {
 fn a_second_connection_is_rejected_while_busy() {
     let fixture = Fixture::new("busy", BridgeOptions::default(), &BridgeSettings::default());
     let mut first = connect(fixture.port);
-    hello_ok(send_hello(&mut first, TOKEN, 61, PROTO_MAJOR, "cuprum.test"));
+    hello_ok(send_hello(
+        &mut first,
+        TOKEN,
+        61,
+        PROTO_MAJOR,
+        "cuprum.test",
+    ));
 
     let mut second = connect(fixture.port);
     match send_hello(&mut second, TOKEN, 62, PROTO_MAJOR, "cuprum.test") {

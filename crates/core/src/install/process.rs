@@ -96,6 +96,7 @@ mod tests {
     use std::fs;
     use std::os::unix::fs::symlink;
 
+    #[allow(clippy::unwrap_used, reason = "fixture setup is part of the test")]
     fn fixture(name: &str) -> std::path::PathBuf {
         let root = std::env::temp_dir().join(format!("cuprum-wine-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&root);

@@ -151,20 +151,20 @@ impl Hub {
             return Err(HubError::Elevation);
         }
         let mut detection = easytier::detect_managed(&self.app_data);
-        if detection.status != easytier::Status::Complete {
-            if let Some(path) = self.multiplayer.core_path.clone() {
-                let custom = easytier::detect_custom(&path);
-                if custom.status == easytier::Status::Complete {
-                    detection = custom;
-                } else {
-                    self.logs.error(
-                        "Multiplayer",
-                        &io::Error::other(format!(
-                            "The custom EasyTier folder {} is incomplete.",
-                            path.display()
-                        )),
-                    );
-                }
+        if detection.status != easytier::Status::Complete
+            && let Some(path) = &self.multiplayer.core_path
+        {
+            let custom = easytier::detect_custom(path);
+            if custom.status == easytier::Status::Complete {
+                detection = custom;
+            } else {
+                self.logs.error(
+                    "Multiplayer",
+                    &io::Error::other(format!(
+                        "The custom EasyTier folder {} is incomplete.",
+                        path.display()
+                    )),
+                );
             }
         }
         if detection.status != easytier::Status::Complete {

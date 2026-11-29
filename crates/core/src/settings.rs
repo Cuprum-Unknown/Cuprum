@@ -332,8 +332,10 @@ mod tests {
     #[test]
     fn configured_store_wins_and_blank_falls_back() {
         let dir = temp_dir("settings-store-custom");
-        let mut settings = Settings::default();
-        settings.store_path = "  D:/Mods/Store  ".to_owned();
+        let mut settings = Settings {
+            store_path: "  D:/Mods/Store  ".to_owned(),
+            ..Settings::default()
+        };
         assert_eq!(settings.store_dir(&dir), PathBuf::from("D:/Mods/Store"));
         settings.store_path = "   ".to_owned();
         assert_eq!(settings.store_dir(&dir), dir.join("Store"));

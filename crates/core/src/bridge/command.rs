@@ -219,7 +219,8 @@ mod tests {
 
     #[test]
     fn explicit_permission_overrides_default() {
-        let permissions = Permissions::new(entries("cuprum.bridge", "mp.host", Permission::Granted));
+        let permissions =
+            Permissions::new(entries("cuprum.bridge", "mp.host", Permission::Granted));
         let known = guids(&["cuprum.bridge"]);
         assert!(permissions.allows(find("mp.host").unwrap(), &known));
         assert_eq!(
@@ -259,7 +260,8 @@ mod tests {
 
     #[test]
     fn snapshot_lists_every_command() {
-        let permissions = Permissions::new(entries("cuprum.bridge", "skin.reload", Permission::Ask));
+        let permissions =
+            Permissions::new(entries("cuprum.bridge", "skin.reload", Permission::Ask));
         let snapshot = permissions.snapshot(&guids(&["cuprum.bridge"]));
         assert_eq!(snapshot.len(), 15);
         assert_eq!(snapshot.get("skin.reload"), Some(&Permission::Ask));
