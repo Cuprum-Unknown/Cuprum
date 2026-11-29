@@ -1,6 +1,7 @@
 //! Real-filesystem tests for the profile store and the deployment plan.
 
 use super::*;
+use crate::store::Store;
 use crate::test_support::temp_dir;
 
 fn game_dir(dir: &Path) -> PathBuf {
@@ -633,6 +634,33 @@ fn reports_completed_operations_when_the_index_cannot_be_saved() {
     let retry = apply_plan(&mut index, &store, &game, &[]).unwrap();
     assert!(retry.applied.is_empty());
     assert!(LinkIndex::load(&dir).get(&target).is_some());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn does_not_deploy_a_store_file_that_changed_after_planning() {
+    let dir = temp_dir("profiles-changed-payload");
+    let game = game_dir(&dir);
+    let plugins = game.join("BepInEx/Plugins");
+    let store = Store::new(dir.clone());
+    let mut index = LinkIndex::load(&dir);
+    import(&dir, &store, "test", "1", &[("Test.dll", b"MZ")]);
+    let mut profile = Profile::new("Test");
+    profile.entries.push(entry("test", "1"));
+    let ops = plan_apply(&profile, &index, &store, &game, &plugins).unwrap();
+    let stored = store.resolve("test", "1").unwrap().join("Test.dll");
+    fs::write(&stored, b"XX").unwrap();
+
+    let error = apply_plan(&mut index, &store, &game, &ops).unwrap_err();
+    let ProfileError::Apply { report, source, .. } = error else {
+        panic!("expected an apply failure");
+    };
+    assert!(report.applied.is_empty());
+    assert_eq!(report.remaining, ops);
+    assert!(matches!(*source, ProfileError::Io { path, source }
+        if path == stored && source.kind() == io::ErrorKind::InvalidData));
+    assert!(!plugins.join("Test.dll").exists());
+    assert!(LinkIndex::load(&dir).entries().next().is_none());
     fs::remove_dir_all(dir).unwrap();
 }
 

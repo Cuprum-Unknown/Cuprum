@@ -34,7 +34,8 @@ impl Fixture {
             });
         }
         hub.profiles.save(&profile).unwrap();
-        hub.apply_profile("Test").unwrap();
+        let ops = hub.plan_profile("Test").unwrap();
+        hub.apply_confirmed_profile("Test", &ops).unwrap();
         Self { root, plugins, hub }
     }
 

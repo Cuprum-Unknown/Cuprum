@@ -190,12 +190,6 @@ impl Hub {
         Ok(ops)
     }
 
-    pub fn apply_profile(&mut self, name: &str) -> Result<ApplyReport, HubError> {
-        self.ensure_game_closed()?;
-        let ops = self.plan_profile(name)?;
-        self.apply_profile_ops(name, &ops)
-    }
-
     fn apply_profile_ops(&mut self, name: &str, ops: &[ApplyOp]) -> Result<ApplyReport, HubError> {
         let game_root = self.game_folder().ok_or(HubError::NoGameFolder)?;
         let report = profiles::apply_plan(&mut self.links, &self.store, &game_root, ops)?;

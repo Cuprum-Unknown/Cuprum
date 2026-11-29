@@ -3,6 +3,7 @@
 mod apply;
 mod archive;
 mod bepinex;
+mod layout;
 mod package;
 mod plan;
 mod process;
@@ -19,6 +20,6 @@ pub use bepinex::{
 pub use package::{PackageFile, PackagePayload, plan_package};
 pub use plan::{
     FileAction, Layout, PlanError, PlanTarget, PlannedFile, UpgradePlan, normalize_install_name,
-    plan_first_install, plan_payload, plan_upgrade,
+    plan_payload, plan_upgrade,
 };
 pub use process::game_running;

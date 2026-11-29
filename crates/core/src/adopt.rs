@@ -1,17 +1,12 @@
-//! Adopts mods already deployed in Plugins into the store, then replaces each one with a link.
-//! Planning only reads; applying imports, moves the original into the backup folder, deploys, and saves the index.
+//! Identify loose Plugins entries that can be migrated into the Store.
 
 use std::collections::BTreeSet;
-use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 
-use chrono::Utc;
-
-use crate::links::{LinkError, LinkIndex};
+use crate::links::LinkIndex;
 use crate::mods::InstalledMod;
 use crate::profiles::{self, Deployment};
-use crate::store::{self, Store, StoreError};
+use crate::store::{self, Store};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AdoptItem {
@@ -35,74 +30,6 @@ pub enum AdoptSkip {
     DuplicateTarget,
     BuiltIn,
     UnsafeFiles,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct AdoptPlan {
-    pub items: Vec<AdoptItem>,
-    pub skipped: Vec<(String, AdoptSkip)>,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct AdoptReport {
-    pub adopted: Vec<AdoptItem>,
-    pub remaining: Vec<AdoptItem>,
-    pub backup_dir: PathBuf,
-}
-
-#[derive(Debug)]
-pub enum AdoptError {
-    Store(StoreError),
-    Link(LinkError),
-    Io {
-        path: PathBuf,
-        source: io::Error,
-    },
-    Adopt {
-        report: Box<AdoptReport>,
-        source: Box<AdoptError>,
-    },
-}
-
-impl From<StoreError> for AdoptError {
-    fn from(error: StoreError) -> Self {
-        Self::Store(error)
-    }
-}
-
-impl From<LinkError> for AdoptError {
-    fn from(error: LinkError) -> Self {
-        Self::Link(error)
-    }
-}
-
-impl std::fmt::Display for AdoptError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Store(error) => write!(formatter, "store: {error}"),
-            Self::Link(error) => write!(formatter, "link: {error}"),
-            Self::Io { path, source } => write!(formatter, "{}: {source}", path.display()),
-            Self::Adopt { source, .. } => write!(formatter, "adopt stopped early: {source}"),
-        }
-    }
-}
-
-impl std::error::Error for AdoptError {}
-
-pub fn plan_adopt(
-    mods: &[InstalledMod],
-    plugins_root: &Path,
-    store: &Store,
-    links: &LinkIndex,
-) -> AdoptPlan {
-    let mut plan = AdoptPlan::default();
-    for (item, candidate) in classify_mods(mods, plugins_root, store, links) {
-        match candidate {
-            Ok(candidate) => plan.items.push(candidate),
-            Err(reason) => plan.skipped.push((item.name.clone(), reason)),
-        }
-    }
-    plan
 }
 
 pub(crate) fn classify_mods<'a>(
@@ -193,74 +120,6 @@ pub(crate) fn classify_mods<'a>(
     })
 }
 
-pub fn apply_adopt(
-    plan: &AdoptPlan,
-    store: &Store,
-    links: &mut LinkIndex,
-    game_root: &Path,
-    backup_root: &Path,
-) -> Result<AdoptReport, AdoptError> {
-    links.save_if_changed().map_err(|source| AdoptError::Io {
-        path: links.path().to_path_buf(),
-        source,
-    })?;
-    let mut report = AdoptReport {
-        backup_dir: unique_backup_dir(backup_root),
-        ..AdoptReport::default()
-    };
-    for (position, item) in plan.items.iter().enumerate() {
-        if let Err(error) = adopt_one(item, store, links, game_root, &report.backup_dir) {
-            report.remaining = plan.items[position..].to_vec();
-            return Err(AdoptError::Adopt {
-                report: Box::new(report),
-                source: Box::new(error),
-            });
-        }
-        report.adopted.push(item.clone());
-        links.save().map_err(|source| AdoptError::Io {
-            path: links.path().to_path_buf(),
-            source,
-        })?;
-    }
-    Ok(report)
-}
-
-fn adopt_one(
-    item: &AdoptItem,
-    store: &Store,
-    links: &mut LinkIndex,
-    game_root: &Path,
-    backup_dir: &Path,
-) -> Result<(), AdoptError> {
-    let stored = if item.directory {
-        store.import_dir(&item.source, &item.mod_id, &item.version, "adopt")?
-    } else {
-        store.import_file(&item.source, &item.mod_id, &item.version, "adopt")?
-    };
-    let payload = match &item.file {
-        Some(file) => stored.path.join(file),
-        None => stored.path.clone(),
-    };
-    let backup = backup_dir.join(match item.target.file_name() {
-        Some(file_name) => file_name,
-        None => {
-            return Err(AdoptError::Io {
-                path: item.target.clone(),
-                source: io::Error::new(io::ErrorKind::InvalidInput, "target has no file name"),
-            });
-        }
-    });
-    move_path(&item.source, &backup)?;
-    links.deploy(
-        game_root,
-        &item.target,
-        &payload,
-        &item.mod_id,
-        &item.version,
-    )?;
-    Ok(())
-}
-
 fn mod_id_for(name: &str) -> Option<String> {
     let mut id = String::new();
     for character in name.chars() {
@@ -287,70 +146,6 @@ fn version_for(version: &str) -> Option<String> {
 
 fn is_direct_child(path: &Path, parent: &Path) -> bool {
     path.parent() == Some(parent) && path.file_name().is_some()
-}
-
-fn unique_backup_dir(root: &Path) -> PathBuf {
-    let stamp = Utc::now().format("Adopt-%Y%m%d-%H%M%S").to_string();
-    let mut candidate = root.join(&stamp);
-    let mut counter = 2;
-    while candidate.symlink_metadata().is_ok() {
-        candidate = root.join(format!("{stamp}-{counter}"));
-        counter += 1;
-    }
-    candidate
-}
-
-fn move_path(source: &Path, destination: &Path) -> Result<(), AdoptError> {
-    if let Some(parent) = destination.parent() {
-        fs::create_dir_all(parent).map_err(|error| io_error(parent, error))?;
-    }
-    match fs::rename(source, destination) {
-        Ok(()) => Ok(()),
-        Err(_) => {
-            copy_tree(source, destination)?;
-            remove_path(source)
-        }
-    }
-}
-
-fn copy_tree(source: &Path, destination: &Path) -> Result<(), AdoptError> {
-    let metadata = fs::symlink_metadata(source).map_err(|error| io_error(source, error))?;
-    if metadata.is_dir() {
-        fs::create_dir_all(destination).map_err(|error| io_error(destination, error))?;
-        let entries = fs::read_dir(source).map_err(|error| io_error(source, error))?;
-        for entry in entries {
-            let entry = entry.map_err(|error| io_error(source, error))?;
-            copy_tree(&entry.path(), &destination.join(entry.file_name()))?;
-        }
-        return Ok(());
-    }
-    if metadata.is_file() {
-        fs::copy(source, destination).map_err(|error| io_error(destination, error))?;
-        return Ok(());
-    }
-    Err(AdoptError::Io {
-        path: source.to_path_buf(),
-        source: io::Error::new(
-            io::ErrorKind::Unsupported,
-            "not a regular file or directory",
-        ),
-    })
-}
-
-fn remove_path(path: &Path) -> Result<(), AdoptError> {
-    let metadata = fs::symlink_metadata(path).map_err(|error| io_error(path, error))?;
-    if metadata.is_dir() {
-        fs::remove_dir_all(path).map_err(|error| io_error(path, error))
-    } else {
-        fs::remove_file(path).map_err(|error| io_error(path, error))
-    }
-}
-
-fn io_error(path: &Path, source: io::Error) -> AdoptError {
-    AdoptError::Io {
-        path: path.to_path_buf(),
-        source,
-    }
 }
 
 #[cfg(test)]

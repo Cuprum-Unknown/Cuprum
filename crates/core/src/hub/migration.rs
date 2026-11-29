@@ -4,6 +4,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use chrono::Utc;
+
 use super::package_plan::PackageRequest;
 use super::{Hub, HubError};
 use crate::adopt::{self, AdoptItem, AdoptSkip};
@@ -64,6 +66,21 @@ impl MigrationPreview {
 }
 
 impl Hub {
+    fn adopt_profile_name(&self) -> String {
+        let stamp = Utc::now().format("adopt_%Y%m%d-%H%M%S").to_string();
+        if self.profiles.load(&stamp).is_none() {
+            return stamp;
+        }
+        let mut counter = 2u32;
+        loop {
+            let candidate = format!("{stamp}-{counter}");
+            if self.profiles.load(&candidate).is_none() {
+                return candidate;
+            }
+            counter += 1;
+        }
+    }
+
     pub fn scan_migration(&self) -> Result<(MigrationSession, Vec<MigrationRow>), HubError> {
         let (active, rows) = self.migration_rows()?;
         let session = MigrationSession {

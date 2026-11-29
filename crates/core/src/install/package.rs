@@ -4,9 +4,8 @@ use std::collections::BTreeSet;
 use std::path::{Component, PathBuf};
 
 use super::archive::{StagedArchive, StagedFile, is_dll_file};
-use super::plan::{
-    Layout, PlanError, common_root, detect_layout, has_plugins_prefix, relative_for, usable_files,
-};
+use super::layout::{common_root, detect_layout, has_plugins_prefix, relative_for, usable_files};
+use super::plan::{Layout, PlanError};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageFile {

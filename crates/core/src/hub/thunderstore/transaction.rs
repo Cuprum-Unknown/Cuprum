@@ -331,16 +331,12 @@ impl Hub {
         if entry.source.as_ref() != Some(&manifest.source) {
             return Err(changed());
         }
-        crate::store::verify_payload(&payload, &manifest)
+        let (layout, source) = profiles::verified_deployment_source(payload, &manifest)
             .map_err(|path| plan_error(format!("Store payload changed: {}", path.display())))?;
-        let layout = profiles::deployment(&manifest.files);
         let target = layout.target(&entry.mod_id, plugins);
-        let (source, files) = match layout {
-            Deployment::File(name) => (payload.join(name), Vec::new()),
-            Deployment::Directory => (
-                payload,
-                manifest.files.into_iter().map(|f| f.path).collect(),
-            ),
+        let files = match layout {
+            Deployment::File(_) => Vec::new(),
+            Deployment::Directory => manifest.files.into_iter().map(|file| file.path).collect(),
         };
         Ok((
             target,

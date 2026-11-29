@@ -8,11 +8,19 @@ use chrono::Utc;
 use super::{Hub, HubError};
 use crate::catalogs::DependencyRequirement;
 use crate::install;
-use crate::mods::{self, InstalledMod};
+use crate::mods::{self, DependencyIssue, InstalledMod};
 use crate::packages::{self, PackageContext, PackagePlan, PackageReport};
 use crate::sources::SourceEntry;
 use crate::version::HubVersion;
 use crate::{paths, profiles};
+
+#[derive(Debug, Clone)]
+pub struct RemoteInstall {
+    pub name: String,
+    pub staging: PathBuf,
+    pub plan: install::UpgradePlan,
+    pub package: PackagePlan,
+}
 
 pub(super) struct PackageRequest<'a> {
     pub installed: Option<&'a InstalledMod>,
@@ -23,6 +31,74 @@ pub(super) struct PackageRequest<'a> {
 }
 
 impl Hub {
+    fn package_dependency_issues(
+        &self,
+        mut requirements: Vec<DependencyRequirement>,
+        staged_dlls: &[PathBuf],
+        installed: &[InstalledMod],
+    ) -> Vec<DependencyIssue> {
+        let provided: Vec<(String, Option<String>)> = staged_dlls
+            .iter()
+            .filter_map(|path| mods::read_identity(path))
+            .collect();
+        requirements.retain(|requirement| {
+            !provided
+                .iter()
+                .any(|(name, guid)| requirement.matches(name, guid.as_deref()))
+        });
+        mods::check_requirements(&requirements, installed, self.sources.as_ref())
+    }
+
+    pub fn remote_install_issues(
+        &self,
+        entry: &SourceEntry,
+    ) -> Result<Vec<DependencyIssue>, HubError> {
+        let installed = self.scan_mods()?;
+        let requirements = mods::requirements_for(entry, &self.catalogs);
+        Ok(mods::check_requirements(
+            &requirements,
+            &installed,
+            self.sources.as_ref(),
+        ))
+    }
+
+    pub fn prepare_remote_install(&self, entry: &SourceEntry) -> Result<RemoteInstall, HubError> {
+        self.ensure_game_closed()?;
+        let game = self.game_folder().ok_or(HubError::NoGameFolder)?;
+        install::ensure_plugins(&game).map_err(HubError::Io)?;
+        let installed = self.scan_mods()?;
+        let requirements = mods::requirements_for(entry, &self.catalogs);
+        let issues = mods::check_requirements(&requirements, &installed, self.sources.as_ref());
+        if !issues.is_empty() {
+            return Err(HubError::Dependencies(issues));
+        }
+        let downloads = self.download_cache();
+        let archive =
+            self.download_github_asset(&entry.repo, entry.asset.as_deref(), &downloads)?;
+        let staging = self.staging_root();
+        let staged = self.stage_download(&archive, &staging)?;
+        let source = format!("github:{}", entry.repo.slug());
+        let package =
+            match self.finish_package(&staged, None, Some(&entry.name), &source, Vec::new()) {
+                Ok(package) => package,
+                Err(error) => {
+                    self.discard_staging(&staged.staging_root);
+                    return Err(error);
+                }
+            };
+        let plan = package.preview();
+        self.logs.activity(
+            "Install",
+            &format!("Prepared remote install {}", entry.name),
+        );
+        Ok(RemoteInstall {
+            name: entry.name.clone(),
+            staging: staged.staging_root,
+            plan,
+            package,
+        })
+    }
+
     pub(super) fn stage_download(
         &self,
         download: &Path,
@@ -353,7 +429,9 @@ impl Hub {
 
     pub fn apply_package(&mut self, plan: &PackagePlan) -> Result<PackageReport, HubError> {
         let thunderstore = plan.source.starts_with(crate::thunderstore::SOURCE_PREFIX);
-        let _lock = thunderstore.then(|| self.thunderstore_apply_lock()).transpose()?;
+        let _lock = thunderstore
+            .then(|| self.thunderstore_apply_lock())
+            .transpose()?;
         self.ensure_game_closed()?;
         let game = self.game_folder().ok_or(HubError::NoGameFolder)?;
         let plugins = self.plugins_dir()?;

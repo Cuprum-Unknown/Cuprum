@@ -37,110 +37,33 @@ fn game(directory: &Path) -> (PathBuf, PathBuf) {
 }
 
 #[test]
-fn adopts_a_folder_mod_into_the_store_and_links_it() {
-    let directory = temp_dir("adopt-folder");
-    let (game_root, plugins) = game(&directory);
-    let source = plugins.join("Better Mod");
-    fs::create_dir_all(&source).unwrap();
-    fs::write(source.join("BetterMod.dll"), b"MZ plugin").unwrap();
-    fs::write(source.join("readme.txt"), b"docs").unwrap();
-    let mods = [installed(
-        "Better Mod",
-        source.clone(),
-        Some("1.2.3"),
-        false,
-    )];
+fn classifies_directories_and_single_files_by_deployment_shape() {
+    let directory = temp_dir("adopt-shapes");
+    let (_, plugins) = game(&directory);
+    let bare = plugins.join("Bare.dll");
+    let single = plugins.join("One DLL");
+    let folder = plugins.join("Multi File");
+    fs::create_dir_all(&single).unwrap();
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(&bare, b"MZ").unwrap();
+    fs::write(single.join("Single.dll"), b"MZ").unwrap();
+    fs::write(folder.join("Plugin.dll"), b"MZ").unwrap();
+    fs::write(folder.join("data.txt"), b"asset").unwrap();
+    let mods = [
+        installed("Bare", bare.clone(), Some("1.0"), false),
+        installed("Single", single, Some("2.0"), false),
+        installed("Multi", folder, Some("3.0"), false),
+    ];
     let store = Store::new(directory.join("Store"));
-    let mut links = LinkIndex::load(&directory);
-    let plan = plan_adopt(&mods, &plugins, &store, &links);
-    assert_eq!(plan.items.len(), 1, "{plan:?}");
-    let report = apply_adopt(
-        &plan,
-        &store,
-        &mut links,
-        &game_root,
-        &directory.join("Backups"),
-    )
-    .unwrap();
-    assert_eq!(report.adopted.len(), 1);
-    let item = &report.adopted[0];
-    assert_eq!(item.mod_id, "better-mod");
-    assert_eq!(item.version, "1.2.3");
-    let entry = store.read_entry("better-mod", "1.2.3").unwrap();
-    assert_eq!(entry.files.len(), 2);
-    assert!(links.get(&plugins.join("better-mod")).is_some());
-    assert!(plugins.join("better-mod/BetterMod.dll").exists());
-    assert!(report.backup_dir.join("better-mod/BetterMod.dll").exists());
-    assert_eq!(item.target, plugins.join("better-mod"));
-    let _ = fs::remove_dir_all(directory);
-}
-
-#[test]
-fn adopts_a_single_dll_as_a_file_unit() {
-    let directory = temp_dir("adopt-file");
-    let (game_root, plugins) = game(&directory);
-    let source = plugins.join("Solo.dll");
-    fs::write(&source, b"MZ solo").unwrap();
-    let mods = [installed("Solo", source.clone(), Some("1.0"), false)];
-    let mut links = LinkIndex::load(&directory);
-    let store = Store::new(directory.join("Store"));
-    let plan = plan_adopt(&mods, &plugins, &store, &links);
-    assert_eq!(plan.items.len(), 1, "{plan:?}");
-    let report = apply_adopt(
-        &plan,
-        &store,
-        &mut links,
-        &game_root,
-        &directory.join("Backups"),
-    )
-    .unwrap();
-    let item = &report.adopted[0];
-    assert_eq!(item.mod_id, "solo");
-    let entry = store.read_entry("solo", "1.0").unwrap();
-    assert_eq!(entry.files.len(), 1);
-    assert_eq!(entry.files[0].path, "Solo.dll");
-    let target = plugins.join("Solo.dll");
-    assert!(target.exists());
-    assert!(links.get(&target).is_some());
-    assert!(report.backup_dir.join("Solo.dll").exists());
-    assert_eq!(item.source, item.target);
-    let _ = fs::remove_dir_all(directory);
-}
-
-#[test]
-fn adopts_a_folder_with_one_dll_as_a_file_unit() {
-    let directory = temp_dir("adopt-folder-single-dll");
-    let (game_root, plugins) = game(&directory);
-    let source = plugins.join("Solo Folder");
-    fs::create_dir_all(&source).unwrap();
-    fs::write(source.join("Solo.dll"), b"MZ solo").unwrap();
-    let mods = [installed("Solo", source.clone(), Some("2.0"), false)];
-    let store = Store::new(directory.join("Store"));
-    let mut links = LinkIndex::load(&directory);
-    let plan = plan_adopt(&mods, &plugins, &store, &links);
-    assert_eq!(plan.items.len(), 1, "{plan:?}");
-    let target = plugins.join("Solo.dll");
-    assert_eq!(plan.items[0].target, target);
-    assert_eq!(plan.items[0].file.as_deref(), Some("Solo.dll"));
-    let report = apply_adopt(
-        &plan,
-        &store,
-        &mut links,
-        &game_root,
-        &directory.join("Backups"),
-    )
-    .unwrap();
-    let item = &report.adopted[0];
-    assert_eq!(item.mod_id, "solo-folder");
-    assert_eq!(item.version, "2.0");
-    assert_eq!(item.target, target);
-    let entry = store.read_entry("solo-folder", "2.0").unwrap();
-    assert_eq!(entry.files.len(), 1);
-    assert_eq!(entry.files[0].path, "Solo.dll");
-    assert!(target.exists());
-    assert!(links.get(&target).is_some());
-    assert!(!plugins.join("solo-folder").exists());
-    assert!(report.backup_dir.join("Solo.dll").exists());
+    let links = LinkIndex::load(&directory);
+    let candidates = classify_mods(&mods, &plugins, &store, &links)
+        .map(|(_, candidate)| candidate.unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(candidates[0].target, bare);
+    assert_eq!(candidates[1].target, plugins.join("Single.dll"));
+    assert_eq!(candidates[1].file.as_deref(), Some("Single.dll"));
+    assert_eq!(candidates[2].target, plugins.join("multi-file"));
+    assert!(candidates[2].file.is_none());
     let _ = fs::remove_dir_all(directory);
 }
 
@@ -160,14 +83,15 @@ fn skips_a_second_mod_that_targets_the_same_file() {
     ];
     let store = Store::new(directory.join("Store"));
     let links = LinkIndex::load(&directory);
-    let plan = plan_adopt(&mods, &plugins, &store, &links);
-    assert_eq!(plan.items.len(), 1, "{plan:?}");
-    assert_eq!(plan.items[0].target, plugins.join("Shared.dll"));
-    assert!(
-        plan.skipped
-            .iter()
-            .any(|(_, reason)| *reason == AdoptSkip::DuplicateTarget)
+    let candidates = classify_mods(&mods, &plugins, &store, &links)
+        .map(|(_, candidate)| candidate)
+        .collect::<Vec<_>>();
+    assert_eq!(candidates.len(), 2);
+    assert_eq!(
+        candidates[0].as_ref().unwrap().target,
+        plugins.join("Shared.dll")
     );
+    assert_eq!(candidates[1], Err(AdoptSkip::DuplicateTarget));
     let _ = fs::remove_dir_all(directory);
 }
 
@@ -187,14 +111,12 @@ fn a_skipped_mod_does_not_reserve_its_target() {
     ];
     let store = Store::new(directory.join("Store"));
     let links = LinkIndex::load(&directory);
-    let plan = plan_adopt(&mods, &plugins, &store, &links);
-    assert_eq!(plan.items.len(), 1, "{plan:?}");
-    assert_eq!(plan.items[0].mod_id, "second");
-    assert!(
-        plan.skipped
-            .iter()
-            .any(|(_, reason)| *reason == AdoptSkip::MissingVersion)
-    );
+    let candidates = classify_mods(&mods, &plugins, &store, &links)
+        .map(|(_, candidate)| candidate)
+        .collect::<Vec<_>>();
+    assert_eq!(candidates.len(), 2);
+    assert_eq!(candidates[0], Err(AdoptSkip::MissingVersion));
+    assert_eq!(candidates[1].as_ref().unwrap().mod_id, "second");
     let _ = fs::remove_dir_all(directory);
 }
 
@@ -212,11 +134,13 @@ fn skips_disabled_and_unversioned_mods() {
     ];
     let store = Store::new(directory.join("Store"));
     let links = LinkIndex::load(&directory);
-    let plan = plan_adopt(&mods, &plugins, &store, &links);
-    assert!(plan.items.is_empty());
-    let reasons: Vec<AdoptSkip> = plan.skipped.iter().map(|(_, reason)| *reason).collect();
-    assert!(reasons.contains(&AdoptSkip::Disabled));
-    assert!(reasons.contains(&AdoptSkip::MissingVersion));
+    let candidates = classify_mods(&mods, &plugins, &store, &links)
+        .map(|(_, candidate)| candidate)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        candidates,
+        [Err(AdoptSkip::Disabled), Err(AdoptSkip::MissingVersion)]
+    );
     let _ = fs::remove_dir_all(directory);
 }
 
@@ -231,9 +155,10 @@ fn skips_the_bundled_bridge_directory() {
     let mods = [installed("CuprumBridge", source, Some("0.1.0"), false)];
     let store = Store::new(directory.join("Store"));
     let links = LinkIndex::load(&directory);
-    let plan = plan_adopt(&mods, &plugins, &store, &links);
-    assert!(plan.items.is_empty());
-    assert_eq!(plan.skipped[0].1, AdoptSkip::BuiltIn);
+    let candidates = classify_mods(&mods, &plugins, &store, &links)
+        .map(|(_, candidate)| candidate)
+        .collect::<Vec<_>>();
+    assert_eq!(candidates, [Err(AdoptSkip::BuiltIn)]);
     let _ = fs::remove_dir_all(directory);
 }
 
@@ -252,9 +177,10 @@ fn skips_mods_that_already_have_a_link() {
         .deploy(&game_root, &source, &stored.path, "mine", "1.0")
         .unwrap();
     let mods = [installed("Mine", source, Some("1.0"), false)];
-    let plan = plan_adopt(&mods, &plugins, &store, &links);
-    assert!(plan.items.is_empty());
-    assert_eq!(plan.skipped[0].1, AdoptSkip::AlreadyManaged);
+    let candidates = classify_mods(&mods, &plugins, &store, &links)
+        .map(|(_, candidate)| candidate)
+        .collect::<Vec<_>>();
+    assert_eq!(candidates, [Err(AdoptSkip::AlreadyManaged)]);
     let _ = fs::remove_dir_all(directory);
 }
 
@@ -273,8 +199,9 @@ fn skips_a_linked_mod_whose_store_id_keeps_mixed_case() {
         .deploy(&game_root, &source, &stored.path, "Bark", "2.4.3")
         .unwrap();
     let mods = [installed("Bark", source, Some("2.4.3"), false)];
-    let plan = plan_adopt(&mods, &plugins, &store, &links);
-    assert!(plan.items.is_empty(), "{plan:?}");
-    assert_eq!(plan.skipped[0].1, AdoptSkip::AlreadyManaged, "{plan:?}");
+    let candidates = classify_mods(&mods, &plugins, &store, &links)
+        .map(|(_, candidate)| candidate)
+        .collect::<Vec<_>>();
+    assert_eq!(candidates, [Err(AdoptSkip::AlreadyManaged)]);
     let _ = fs::remove_dir_all(directory);
 }
