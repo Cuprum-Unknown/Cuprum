@@ -21,6 +21,7 @@ pub struct NexusModRow {
     pub unique_downloads: i64,
     pub description: String,
     pub description_source: std::sync::Arc<str>,
+    pub dependencies: Vec<String>,
     pub cover: Option<String>,
     pub page_url: Option<String>,
     pub adult: bool,
@@ -361,6 +362,7 @@ pub(super) fn build_nexus_rows(
                 unique_downloads: entry.statistics.unique_downloads,
                 description: super::nexus::description_text(&entry.description),
                 description_source: entry.description.as_str().into(),
+                dependencies: Vec::new(),
                 cover: entry.image_url().map(str::to_owned),
                 page_url: entry
                     .nexus_url()

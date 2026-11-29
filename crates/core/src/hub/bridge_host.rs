@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
@@ -97,6 +98,40 @@ impl Hub {
     }
 
     pub fn bridge_snapshot(&mut self) -> BridgeSnapshot {
+        let mut snapshot = self.refresh_bridge_lifecycle();
+        if snapshot.status.running && snapshot.status.session.is_some() {
+            snapshot.mp = self.poll_mp_state();
+        }
+        snapshot
+    }
+
+    pub fn poll_bridge(hub: &Mutex<Self>) -> BridgeSnapshot {
+        let (mut snapshot, probe) = {
+            let mut hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let snapshot = hub.refresh_bridge_lifecycle();
+            let probe = hub.bridge.as_ref().and_then(BridgeServer::session_probe);
+            (snapshot, probe)
+        };
+        let Some(probe) = probe else {
+            return snapshot;
+        };
+        let mp = probe
+            .invoke("mp.state", json!({}))
+            .ok()
+            .and_then(|value| MpState::from_value(&value));
+        let hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (status, current) = hub
+            .bridge
+            .as_ref()
+            .map(|server| server.status_for_probe(Some(&probe)))
+            .unwrap_or_default();
+        snapshot.status = status;
+        snapshot.control = hub.bridge_control_enabled();
+        snapshot.mp = if current { mp } else { None };
+        snapshot
+    }
+
+    fn refresh_bridge_lifecycle(&mut self) -> BridgeSnapshot {
         // No consumer yet; drain so the channel cannot grow without bound.
         let _ = self.take_events();
         let game_running = self.game_running().unwrap_or(false);
@@ -116,15 +151,10 @@ impl Hub {
             self.bridge_seen_game = false;
             status = self.bridge_status();
         }
-        let mp = if status.running && status.session.is_some() {
-            self.poll_mp_state()
-        } else {
-            None
-        };
         BridgeSnapshot {
             game_running,
             status,
-            mp,
+            mp: None,
             control: control_enabled(&self.settings.bridge),
             start_error,
         }

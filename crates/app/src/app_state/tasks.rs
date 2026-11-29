@@ -190,7 +190,11 @@ pub fn attention_count(ui: &Ui) -> usize {
 pub fn cards(ui: &Ui) -> Vec<TaskCard> {
     let mut cards = blocker_cards(ui);
     if let Some(plan) = ui.thunderstore_dependency_plan.get() {
-        cards.push(thunderstore::card(plan, ui.install_preparing(), ui.thunderstore_recovery.get()));
+        cards.push(thunderstore::card(
+            plan,
+            ui.install_preparing(),
+            ui.thunderstore_recovery.get(),
+        ));
     }
     if let Some(prompt) = ui.dependency_prompt.get() {
         cards.push(dependency_card(ui, &prompt));
@@ -294,13 +298,14 @@ fn dependency_card(ui: &Ui, prompt: &DependencyPrompt) -> TaskCard {
 }
 
 fn install_card(ui: &Ui, pending: &PendingInstall) -> TaskCard {
-    let replaced = pending
-        .plan
+    let plan = pending.package.preview();
+    let can_apply = plan.can_apply();
+    let replaced = plan
         .files
         .iter()
         .filter(|file| file.action == FileAction::Replace)
         .count();
-    let created = pending.plan.files.len().saturating_sub(replaced);
+    let created = plan.files.len().saturating_sub(replaced);
     let files = file_summary(replaced, created);
     let source = if pending.is_local() {
         t!("local.import_source")
@@ -323,13 +328,12 @@ fn install_card(ui: &Ui, pending: &PendingInstall) -> TaskCard {
         .iter()
         .map(|note| note.text())
         .collect::<Vec<_>>();
-    notes.extend(pending.plan.warnings.clone());
+    notes.extend(plan.warnings);
     if !notes.is_empty() {
         lines.push((notes.join(" "), WARN));
     }
-    if !pending.plan.conflicts.is_empty() {
-        let list = pending
-            .plan
+    if !plan.conflicts.is_empty() {
+        let list = plan
             .conflicts
             .iter()
             .map(|path| path.display().to_string())
@@ -358,7 +362,7 @@ fn install_card(ui: &Ui, pending: &PendingInstall) -> TaskCard {
                 } else {
                     t!("common.apply")
                 },
-                enabled: !running && !game_running && pending.plan.can_apply(),
+                enabled: !running && !game_running && can_apply,
             },
             TaskButton {
                 action: TaskAction::Discard,
@@ -373,7 +377,7 @@ fn install_card(ui: &Ui, pending: &PendingInstall) -> TaskCard {
                 t!("task.issue_install"),
                 t!("task.game_running")
             ))
-        } else if !pending.plan.conflicts.is_empty() {
+        } else if !plan.conflicts.is_empty() {
             Some(format!(
                 "{}\n{}",
                 t!("task.issue_install"),

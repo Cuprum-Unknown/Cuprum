@@ -6,7 +6,7 @@
 
 ## 输入与输出
 
-- `PackagePlan` 由 Hub 根据 GUID 去重后的载荷生成。最终目标与档案按清单计算的目标使用同一条规则。计划同时记录已确认的旧目标，区分需要备份的散装条目和可按账本解链的托管条目。
+- `PackagePlan` 由 Hub 根据 GUID 去重后的载荷生成。最终目标与档案按清单计算的目标使用同一条规则。计划记录旧目标与准备时目标是否存在，预览从这份快照生成，提交前再验证磁盘上的目标与归属。
 - `PackageContext { store, links, profiles, game_root, plugins_root, backup_root }`：一次 apply 所需的全部外部状态。
 - `PackageReport { stored, files, backup, profile, applied }`：入库版本、文件数、备份目录、写入的档案名与实际部署操作。
 - `PackageError`：Store、Profile、Link、载荷路径、档案读写、同版本载荷冲突（`PayloadConflict`）与 IO 错误；部分完成由 `ProfileError::Apply` 透传。

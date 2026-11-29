@@ -256,10 +256,6 @@ impl Ui {
                 .set(t!("notice.save_settings_failed", error = error)),
         }
     }
-
-    pub fn nexus_dependencies(&self, name: &str) -> Vec<String> {
-        self.hub().nexus_dependencies(name)
-    }
 }
 
 pub(super) fn description_text(input: &str) -> String {

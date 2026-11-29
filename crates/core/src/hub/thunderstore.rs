@@ -169,6 +169,7 @@ impl Hub {
             version: version.version_number.clone(),
             source: package.source(),
             dependencies: version.dependencies.clone(),
+            target_existed: target.exists(),
             target,
             previous: None,
             managed_previous: None,

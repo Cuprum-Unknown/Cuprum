@@ -83,7 +83,8 @@ impl Ui {
                 if managed {
                     hub.set_managed_mod_enabled(&item, enabled)
                 } else {
-                    hub.set_mod_enabled(&item, enabled).map(|count| (count, None))
+                    hub.set_mod_enabled(&item, enabled)
+                        .map(|count| (count, None))
                 }
             })
             .await;
@@ -306,7 +307,7 @@ impl Ui {
             match result {
                 Ok(Ok(RemoteAttempt::Ready(pending))) => {
                     let name = pending.mod_name.clone();
-                    let files = pending.plan.files.len();
+                    let files = pending.package.files.len();
                     if accept_pending(&ui, *pending) {
                         ui.notice
                             .set(t!("notice.update_ready", name = name, files = files));

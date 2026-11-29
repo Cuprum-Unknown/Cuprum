@@ -396,8 +396,6 @@ impl Ui {
                 }
                 Ok(RemoteAttempt::Ready(Box::new(PendingInstall {
                     mod_name: name,
-                    plan: package.preview(),
-                    staging: package.staging.clone(),
                     package,
                     notes: Vec::new(),
                     game_running,
@@ -534,7 +532,7 @@ impl Ui {
                 Ok(Ok(RemoteAttempt::Ready(pending))) => {
                     ui.clear_task_failure("task.issue_install");
                     let name = pending.mod_name.clone();
-                    let files = pending.plan.files.len();
+                    let files = pending.package.files.len();
                     if accept_pending(&ui, *pending) {
                         ui.notice
                             .set(t!("notice.update_ready", name = name, files = files));

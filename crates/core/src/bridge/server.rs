@@ -151,6 +151,18 @@ pub struct BridgeServer {
     events: Receiver<BridgeEvent>,
 }
 
+pub(crate) struct SessionProbe {
+    shared: Arc<ServerShared>,
+    session: Arc<Session>,
+}
+
+impl SessionProbe {
+    pub(crate) fn invoke(&self, command: &str, params: Value) -> Result<Value, BridgeError> {
+        self.shared
+            .invoke_with(command, params, false, Some(&self.session))
+    }
+}
+
 impl BridgeServer {
     pub fn start(
         permissions: Permissions,
@@ -199,15 +211,36 @@ impl BridgeServer {
     }
 
     pub fn status(&self) -> BridgeStatus {
-        let session = lock(&self.shared.session)
-            .as_ref()
-            .map(|session| session.info.clone());
-        BridgeStatus {
+        self.status_for_probe(None).0
+    }
+
+    pub(crate) fn session_probe(&self) -> Option<SessionProbe> {
+        let session = lock(&self.shared.session).clone()?;
+        Some(SessionProbe {
+            shared: self.shared.clone(),
+            session,
+        })
+    }
+
+    pub(crate) fn status_for_probe(&self, probe: Option<&SessionProbe>) -> (BridgeStatus, bool) {
+        let (session, current) = {
+            let session = lock(&self.shared.session);
+            let current = probe.zip(session.as_ref()).is_some_and(|(probe, session)| {
+                Arc::ptr_eq(&self.shared, &probe.shared) && Arc::ptr_eq(session, &probe.session)
+            });
+            (
+                session.as_ref().map(|session| session.info.clone()),
+                current,
+            )
+        };
+        let status = BridgeStatus {
             running: !self.shared.stop.load(Ordering::Relaxed),
             endpoint: Some(self.shared.endpoint.to_string()),
             session,
             last_error: lock(&self.shared.last_error).clone(),
-        }
+        };
+        let current = current && status.running;
+        (status, current)
     }
 
     pub fn set_permissions(&self, permissions: Permissions) {
@@ -215,41 +248,11 @@ impl BridgeServer {
     }
 
     pub fn invoke(&self, command: &str, params: Value) -> Result<Value, BridgeError> {
-        self.invoke_with(command, params, true)
+        self.shared.invoke_with(command, params, true, None)
     }
 
     pub(crate) fn invoke_silent(&self, command: &str, params: Value) -> Result<Value, BridgeError> {
-        self.invoke_with(command, params, false)
-    }
-
-    fn invoke_with(&self, command: &str, params: Value, log: bool) -> Result<Value, BridgeError> {
-        if self.shared.stop.load(Ordering::Relaxed) {
-            return Err(BridgeError::Unavailable);
-        }
-        let spec = command::find(command)
-            .ok_or_else(|| BridgeError::UnknownCommand(command.to_owned()))?;
-        let session = lock(&self.shared.session)
-            .clone()
-            .ok_or(BridgeError::NotConnected)?;
-        let mods = session.info.mod_guids();
-        if !read(&self.shared.permissions).allows(spec, &mods) {
-            return Err(BridgeError::Denied(command.to_owned()));
-        }
-        let started = Instant::now();
-        let outcome = session.invoke(spec.id, params, self.shared.options.request_timeout);
-        if log {
-            match &outcome {
-                Ok(_) => self.shared.logs.activity(
-                    "Bridge",
-                    &format!("Command {} completed in {:?}.", spec.id, started.elapsed()),
-                ),
-                Err(error) => self
-                    .shared
-                    .logs
-                    .activity("Bridge", &format!("Command {} failed: {error}", spec.id)),
-            }
-        }
-        outcome
+        self.shared.invoke_with(command, params, false, None)
     }
 
     pub fn try_recv(&self) -> Option<BridgeEvent> {
@@ -271,6 +274,44 @@ impl BridgeServer {
             let _ = worker.join();
         }
         self.shared.logs.activity("Bridge", "Stopped.");
+    }
+}
+
+impl ServerShared {
+    fn invoke_with(
+        &self,
+        command: &str,
+        params: Value,
+        log: bool,
+        pinned: Option<&Arc<Session>>,
+    ) -> Result<Value, BridgeError> {
+        if self.stop.load(Ordering::Relaxed) {
+            return Err(BridgeError::Unavailable);
+        }
+        let spec = command::find(command)
+            .ok_or_else(|| BridgeError::UnknownCommand(command.to_owned()))?;
+        let session = pinned
+            .cloned()
+            .or_else(|| lock(&self.session).clone())
+            .ok_or(BridgeError::NotConnected)?;
+        let mods = session.info.mod_guids();
+        if !read(&self.permissions).allows(spec, &mods) {
+            return Err(BridgeError::Denied(command.to_owned()));
+        }
+        let started = Instant::now();
+        let outcome = session.invoke(spec.id, params, self.options.request_timeout);
+        if log {
+            match &outcome {
+                Ok(_) => self.logs.activity(
+                    "Bridge",
+                    &format!("Command {} completed in {:?}.", spec.id, started.elapsed()),
+                ),
+                Err(error) => self
+                    .logs
+                    .activity("Bridge", &format!("Command {} failed: {error}", spec.id)),
+            }
+        }
+        outcome
     }
 }
 
@@ -408,6 +449,49 @@ mod tests {
     fn the_fixed_endpoint_uses_the_shared_loopback_port() {
         assert_eq!(PORT, 41297);
         assert!(HOST.is_loopback());
+    }
+
+    #[test]
+    fn a_probe_is_stale_after_the_same_game_reconnects() {
+        let app_data = crate::test_support::temp_dir("bridge-probe");
+        let logs = Arc::new(Logs::start(&app_data));
+        let server = BridgeServer::start_at(
+            0,
+            Permissions::default(),
+            BridgeOptions::default(),
+            logs.clone(),
+        )
+        .unwrap();
+        let listener = TcpListener::bind((HOST, 0)).unwrap();
+        let connect = || {
+            let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let (stream, _) = listener.accept().unwrap();
+            let info = BridgeSessionInfo {
+                pid: 42,
+                unity_version: None,
+                bepinex_version: None,
+                mods: Vec::new(),
+            };
+            (client, Session::new(&stream, info, logs.clone()).unwrap())
+        };
+        let (_old_client, old) = connect();
+        *lock(&server.shared.session) = Some(old.clone());
+        let probe = server.session_probe().unwrap();
+        assert!(server.status_for_probe(Some(&probe)).1);
+
+        close_session(&server.shared, &old, "test reconnect");
+        let (_new_client, new) = connect();
+        *lock(&server.shared.session) = Some(new);
+
+        let (status, current) = server.status_for_probe(Some(&probe));
+        assert_eq!(status.session, Some(old.info.clone()));
+        assert!(!current);
+        assert_eq!(
+            probe.invoke("mp.state", Value::Null),
+            Err(BridgeError::NotConnected)
+        );
+        drop(server);
+        let _ = std::fs::remove_dir_all(app_data);
     }
 
     #[test]

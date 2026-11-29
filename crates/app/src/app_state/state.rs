@@ -139,6 +139,9 @@ impl Ui {
         let checks = BTreeMap::new();
         let local_rows = build_local_rows(&hub, &mods, &checks, &BTreeSet::new());
         let mut nexus_rows = build_nexus_rows(hub.metadata(), &mods);
+        for row in &mut nexus_rows {
+            row.dependencies = hub.nexus_dependencies(&row.name);
+        }
         let nexus_total = nexus_rows.len();
         let entries = hub
             .sources()
@@ -152,7 +155,9 @@ impl Ui {
         );
         let visible = remote_all
             .iter()
-            .filter(|row| row.thunderstore.is_some() && (settings.dashboard_show_adult_mods || !row.adult()))
+            .filter(|row| {
+                row.thunderstore.is_some() && (settings.dashboard_show_adult_mods || !row.adult())
+            })
             .cloned()
             .collect::<Vec<_>>();
         let remote_total = visible.len();
@@ -348,6 +353,9 @@ impl Ui {
         let mut rows = build_nexus_rows(metadata, &mods);
         let remote = {
             let hub = self.hub();
+            for row in &mut rows {
+                row.dependencies = hub.nexus_dependencies(&row.name);
+            }
             let entries = hub
                 .sources()
                 .map_or(&[][..], |manifest| manifest.entries.as_slice());

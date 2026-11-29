@@ -66,6 +66,7 @@ impl Case {
             version: version.to_owned(),
             source: "test".to_owned(),
             dependencies: Vec::new(),
+            target_existed: target.exists(),
             target,
             previous,
             managed_previous: None,
@@ -81,6 +82,34 @@ impl Drop for Case {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.root);
     }
+}
+
+#[test]
+fn package_preview_uses_the_prepared_target_state() {
+    let case = Case::new("preview-target");
+    let target = case.plugins.join("Sample.dll");
+    let plan = case.plan(
+        "sample",
+        "1.0",
+        target.clone(),
+        None,
+        vec![("Sample.dll", b"dll")],
+        true,
+    );
+    assert_eq!(plan.preview().files[0].action, FileAction::Create);
+
+    fs::write(&target, b"other").unwrap();
+
+    assert_eq!(plan.preview().files[0].action, FileAction::Create);
+    let replacement = case.plan(
+        "sample",
+        "1.0",
+        target,
+        None,
+        vec![("Sample.dll", b"dll")],
+        true,
+    );
+    assert_eq!(replacement.preview().files[0].action, FileAction::Replace);
 }
 
 fn run_apply(case: &Case, plan: &PackagePlan) -> Result<PackageReport, PackageError> {

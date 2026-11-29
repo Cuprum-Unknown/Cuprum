@@ -22,6 +22,7 @@ pub struct PackagePlan {
     pub version: String,
     pub source: String,
     pub target: PathBuf,
+    pub(crate) target_existed: bool,
     pub previous: Option<PathBuf>,
     pub managed_previous: Option<PathBuf>,
     pub staging: PathBuf,
@@ -33,7 +34,7 @@ pub struct PackagePlan {
 
 impl PackagePlan {
     pub fn preview(&self) -> UpgradePlan {
-        let replacing = self.previous.is_some() || self.target.exists();
+        let replacing = self.previous.is_some() || self.target_existed;
         let action = if replacing {
             FileAction::Replace
         } else {

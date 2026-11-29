@@ -162,8 +162,6 @@ impl Ui {
                 })?;
                 Ok::<_, HubError>(Prepared::Single(Box::new(PendingInstall {
                     mod_name: name,
-                    plan: package.preview(),
-                    staging: package.staging.clone(),
                     package,
                     notes: dependencies
                         .entries

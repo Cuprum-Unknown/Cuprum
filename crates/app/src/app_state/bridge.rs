@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use cuprum_core::bridge::handshake::HandshakeError;
 use cuprum_core::bridge::server::BridgeError;
-use cuprum_core::hub::BridgeSnapshot;
+use cuprum_core::hub::{BridgeSnapshot, Hub};
 use nsh_core::prelude::*;
 
 use super::state::Ui;
@@ -22,13 +22,7 @@ impl Ui {
             let mut loaded = BTreeSet::new();
             loop {
                 let probe = hub.clone();
-                let snapshot = blocking(move || {
-                    let mut hub = probe
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    hub.bridge_snapshot()
-                })
-                .await;
+                let snapshot = blocking(move || Hub::poll_bridge(&probe)).await;
                 if let Ok(snapshot) = snapshot {
                     let current: BTreeSet<String> = snapshot
                         .status

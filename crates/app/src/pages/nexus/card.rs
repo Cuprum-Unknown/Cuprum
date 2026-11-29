@@ -367,8 +367,6 @@ pub(super) fn detail_sheet(ui: &Ui, browse: Browse) -> impl IntoElement {
 
 fn detail_body(ui: &Ui, row: ReadSignal<NexusModRow>, inline: bool) -> View {
     let z = ui.zoom;
-    let name = row.get_untracked().name;
-    let dependencies = ui.nexus_dependencies(&name);
     view()
         .flex_col()
         .min_w(px(0.0))
@@ -431,6 +429,7 @@ fn detail_body(ui: &Ui, row: ReadSignal<NexusModRow>, inline: bool) -> View {
         .child(detail_actions(ui, row))
         .child(pix(
             move || {
+                let dependencies = row.get().dependencies;
                 if dependencies.is_empty() {
                     t!("nexus.no_dependencies")
                 } else {

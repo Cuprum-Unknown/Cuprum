@@ -329,6 +329,7 @@ mod tests {
             unique_downloads: 0,
             description: "Searchable description".into(),
             description_source: "".into(),
+            dependencies: Vec::new(),
             cover: None,
             page_url: None,
             adult,

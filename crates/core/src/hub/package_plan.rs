@@ -17,8 +17,6 @@ use crate::{paths, profiles};
 #[derive(Debug, Clone)]
 pub struct RemoteInstall {
     pub name: String,
-    pub staging: PathBuf,
-    pub plan: install::UpgradePlan,
     pub package: PackagePlan,
 }
 
@@ -86,15 +84,12 @@ impl Hub {
                     return Err(error);
                 }
             };
-        let plan = package.preview();
         self.logs.activity(
             "Install",
             &format!("Prepared remote install {}", entry.name),
         );
         Ok(RemoteInstall {
             name: entry.name.clone(),
-            staging: staged.staging_root,
-            plan,
             package,
         })
     }
@@ -271,6 +266,7 @@ impl Hub {
             version,
             source: source.to_string(),
             dependencies: Vec::new(),
+            target_existed: target.exists(),
             target,
             previous,
             managed_previous,

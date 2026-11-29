@@ -10,6 +10,6 @@
 | 安装确认、依赖和任务卡 | [安装状态](../../crates/app/src/app_state/install.rs)、[任务卡数据](../../crates/app/src/app_state/tasks.rs)、[部署语义](../core/profiles/overview.md#部署与提交) |
 | 联机与桥控制 | [桥轮询](../../crates/app/src/app_state/bridge.rs)、[联机控制](../../crates/app/src/app_state/multiplayer_bridge.rs)、[协议](../bridge/protocol.md) |
 
-页面展示 signal 数据。耗时操作放进 `blocking`，由 app 级 `spawn_worker` 持有任务，避免触发控件被替换时取消工作。涉及确认范围的执行由 core 复核。当前部分读取仍通过共享的 `Hub` 锁，涉及渲染与 Bridge 的调整见[待审提案](../ROADMAP.md#待审提案)。
+页面展示 signal 数据。耗时操作放进 `blocking`，由 app 级 `spawn_worker` 持有任务，避免触发控件被替换时取消工作。Nexus 详情从目录行读取依赖标签，Bridge 轮询在释放共享 `Hub` 锁后等待游戏回包。安装任务卡的预览和取消时使用的暂存目录均来自待确认的 `PackagePlan`。涉及确认范围的执行由 core 复核。
 
 新增文案使用 `locales/app.yml` 的本地化键。开发、测试和打包入口见[验证指南](../TEST-PLAN.md)。

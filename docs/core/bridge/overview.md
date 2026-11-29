@@ -6,7 +6,7 @@
 
 Rust 宿主已落地：`proto.rs`（帧编解码）、`command.rs`（命令表与权限）、`session.rs`（连接读写、心跳、请求等待）、`handshake.rs`（hello 校验、共享 token）、`server.rs`（回环端口监听、`start_at` 可注入端口、单会话、最近握手失败、事件、审计）、`mp.rs`（`mp.state` 回包解析，含主机监听端口 `port`），以及 `hub/bridge_host.rs` 上的生命周期、状态快照、联机控制开关与游戏房间端口查询。
 
-app 已接线（W2/W3）：`Ui::watch_bridge` 每 2 秒取一次 `Hub::bridge_snapshot`；检测到游戏进程才启动桥、退出后停止；状态栏显示未运行 / 未连接 / 已连接（pid）与最近一次握手失败；Local Mods 按 hello 的 guid 快照标“运行中已加载”；Multiplayer 页顶部卡片显示 `mp.state`。W4 接线：桥卡片可开关 `mp.host` / `mp.join` 授权；房间卡显示游戏内房间状态与地址，手动命令走两段式确认；`app_state::multiplayer_bridge` 负责自动状态机（房主一次、客人 3 次退避、`denied` / `invalid_params` 即停）。
+app 已接线（W2/W3）：`Ui::watch_bridge` 每 2 秒通过 `Hub::poll_bridge` 取一次快照。检测到游戏进程才启动桥、退出后停止。轮询在 Hub 锁外向采样时的连接请求 `mp.state`，回包只归入仍属同一连接的快照。状态栏显示未运行 / 未连接 / 已连接（pid）与最近一次握手失败；Local Mods 按 hello 的 guid 快照标“运行中已加载”；Multiplayer 页顶部卡片显示 `mp.state`。W4 接线：桥卡片可开关 `mp.host` / `mp.join` 授权；房间卡显示游戏内房间状态与地址，手动命令走两段式确认；`app_state::multiplayer_bridge` 负责自动状态机（房主一次、客人 3 次退避、`denied` / `invalid_params` 即停）。
 
 客机用 `connected` 区别正在连接与已入房。成功启动连接后等游戏返回状态，游戏仍在连接时不会重复发加入命令。玩家手动加入或重试后，本次隧道由玩家接管加入操作。房主离开或更换地址后，如游戏仍保留旧会话，先在游戏内退出再重试。
 
@@ -25,13 +25,13 @@ app 已接线（W2/W3）：`Ui::watch_bridge` 每 2 秒取一次 `Hub::bridge_sn
 | `bridge/mp.rs` | `mp.state` 回包的 `MpState` 解析；`port` 宽容解析、`room_port()` 只在主机运行时给值 |
 | `bridge/server.rs` | 监听回环端口（生产固定 `41297`，测试可用 `start_at` 注入）、单会话、最近握手失败、事件、审计 |
 | `bridge/install.rs` | 固定目标 `Plugins/CuprumBridge`、`PLUGIN_FILE` / `CORE_FILE`、payload 校验 |
-| `hub/bridge_host.rs` | 启停状态机、`bridge_snapshot`、`invoke_bridge`、`take_events`、桥安装与只读状态 |
+| `hub/bridge_host.rs` | 启停状态机、`poll_bridge`、`invoke_bridge`、`take_events`、桥安装与只读状态 |
 
 ## 职责
 
 - 生产入口 `BridgeServer::start` 固定监听 `127.0.0.1:41297`；`start_at(port)` 只给测试注入端口（传 0 由系统分配，`endpoint` 取 `listener.local_addr()` 的实际端口），生产调用方与默认端口不受影响。token 是编译进两端的共享常量，不再生成、不落盘。
 - 握手、心跳、帧编解码、命令表与权限判定。
-- 由 app 的 `bridge_snapshot` 按游戏进程状态启停；端口被占用时只报状态，不 panic。
+- 由 app 的轮询按游戏进程状态启停。端口被占用时只报状态。
 - 把游戏侧上行事件翻成 `HubEvent::Bridge`，其余一概经 `Hub`。
 - 把宿主侧的 `cmd.invoke` 编码、发送、超时、审计；`mp.state` 走静默调用，不刷日志。
 

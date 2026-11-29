@@ -22,6 +22,8 @@ use identity::{github_matches, local_version};
 
 const LOCAL_SOURCE: &str = "adopt";
 
+type MigrationRows = Vec<(MigrationRow, InstalledMod)>;
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct MigrationSession {
     name: String,
@@ -91,9 +93,7 @@ impl Hub {
         Ok((session, rows.into_iter().map(|(row, _)| row).collect()))
     }
 
-    fn migration_rows(
-        &self,
-    ) -> Result<(Option<Profile>, Vec<(MigrationRow, InstalledMod)>), HubError> {
+    fn migration_rows(&self) -> Result<(Option<Profile>, MigrationRows), HubError> {
         self.check_link_index()?;
         let plugins = self.plugins_dir()?;
         let mut installed = mods::scan(&plugins, &self.metadata, &self.catalogs, &[])?;
@@ -285,6 +285,7 @@ impl Hub {
             version: item.version.clone(),
             source: LOCAL_SOURCE.into(),
             dependencies: Vec::new(),
+            target_existed: item.target.exists(),
             target: item.target.clone(),
             previous: Some(item.source.clone()),
             managed_previous: None,

@@ -192,20 +192,20 @@ fn apply_target(
     if let Some(entry) = target.entry.as_ref() {
         match hub.remote_install_issues(entry) {
             Ok(issues) if !issues.is_empty() => {
-                hub.discard_staging(&pending.staging);
+                hub.discard_staging(&pending.package.staging);
                 log_failure(hub, &target.name, &issues_summary(&issues));
                 return ItemOutcome::Blocked(issues);
             }
             Ok(_) => {}
             Err(error) => {
-                hub.discard_staging(&pending.staging);
+                hub.discard_staging(&pending.package.staging);
                 log_failure(hub, &target.name, &error.to_string());
                 return ItemOutcome::Failed;
             }
         }
     }
     let applied = hub.apply_package(&pending.package);
-    hub.discard_staging(&pending.staging);
+    hub.discard_staging(&pending.package.staging);
     match applied {
         Ok(report) => {
             hub.logs().activity(
@@ -230,7 +230,7 @@ async fn discard_prepared(hub: &Arc<Mutex<Hub>>, prepared: Vec<Option<PendingIns
     let _ = blocking(move || {
         let hub = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         for pending in &pendings {
-            hub.discard_staging(&pending.staging);
+            hub.discard_staging(&pending.package.staging);
         }
     })
     .await;

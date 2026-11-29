@@ -3,7 +3,6 @@
 use super::state::Ui;
 use super::tasks::DownloadTracker;
 use cuprum_core::hub::{Hub, HubError, RemoteInstall};
-use cuprum_core::install::UpgradePlan;
 use cuprum_core::mods::{DependencyIssue, InstalledMod, IssueKind};
 use cuprum_core::network::DownloadProgress;
 use cuprum_core::packages::PackagePlan;
@@ -20,7 +19,9 @@ pub enum PendingNote {
 impl PendingNote {
     pub fn text(&self) -> String {
         match self {
-            Self::ThunderstoreDependency(entry) => super::tasks::thunderstore_dependency_line(entry).0,
+            Self::ThunderstoreDependency(entry) => {
+                super::tasks::thunderstore_dependency_line(entry).0
+            }
             Self::NexusFallback { error } => {
                 t!("pending.nexus_fallback", error = error.clone())
             }
@@ -30,7 +31,7 @@ impl PendingNote {
 
 pub(super) fn accept_pending(ui: &Ui, pending: PendingInstall) -> bool {
     if ui.pending_install.get().is_some() {
-        ui.hub().discard_staging(&pending.staging);
+        ui.hub().discard_staging(&pending.package.staging);
         ui.notice.set(t!("notice.pending_first"));
         return false;
     }
@@ -42,9 +43,7 @@ pub(super) fn accept_pending(ui: &Ui, pending: PendingInstall) -> bool {
 #[derive(Clone, PartialEq, Eq)]
 pub struct PendingInstall {
     pub mod_name: String,
-    pub plan: UpgradePlan,
     pub package: PackagePlan,
-    pub staging: PathBuf,
     pub notes: Vec<PendingNote>,
     pub game_running: bool,
 }
@@ -92,18 +91,11 @@ pub(super) fn prepare_remote_pending(
     entry: SourceEntry,
 ) -> Result<RemoteAttempt, HubError> {
     match hub.prepare_remote_install(&entry) {
-        Ok(RemoteInstall {
-            name,
-            staging,
-            plan,
-            package,
-        }) => {
+        Ok(RemoteInstall { name, package }) => {
             let game_running = hub.game_running()?;
             Ok(RemoteAttempt::Ready(Box::new(PendingInstall {
                 mod_name: name,
-                plan,
                 package,
-                staging,
                 notes: Vec::new(),
                 game_running,
             })))
@@ -161,13 +153,10 @@ pub(super) fn prepare_update(
         Err(HubError::Dependencies(issues)) => return Ok(RemoteAttempt::Blocked(issues)),
         Err(error) => return Err(error),
     };
-    let plan = package.preview();
     let game_running = hub.game_running()?;
     Ok(RemoteAttempt::Ready(Box::new(PendingInstall {
         mod_name: item.name.clone(),
-        plan,
         package,
-        staging,
         notes,
         game_running,
     })))
@@ -216,11 +205,9 @@ fn choose_update_source(
 }
 
 fn install_one_dependency(hub: &mut Hub, entry: &SourceEntry) -> Result<(), HubError> {
-    let RemoteInstall {
-        staging, package, ..
-    } = hub.prepare_remote_install(entry)?;
+    let RemoteInstall { package, .. } = hub.prepare_remote_install(entry)?;
     let applied = hub.apply_package(&package);
-    hub.discard_staging(&staging);
+    hub.discard_staging(&package.staging);
     applied.map(|_| ())
 }
 
@@ -256,7 +243,7 @@ impl Ui {
         self.spawn_worker(async move {
             loop {
                 if ui.apply_cancel.get() {
-                    let staging = pending.staging.clone();
+                    let staging = pending.package.staging.clone();
                     let hub_for_cleanup = hub.clone();
                     let _ = blocking(move || {
                         let hub = hub_for_cleanup
@@ -287,7 +274,7 @@ impl Ui {
                 match result {
                     Ok(Ok(report)) => {
                         ui.clear_task_failure(operation);
-                        let staging = pending.staging.clone();
+                        let staging = pending.package.staging.clone();
                         let cleanup_hub = hub.clone();
                         let _ = blocking(move || {
                             let hub = cleanup_hub
@@ -368,7 +355,7 @@ impl Ui {
         };
         {
             let hub = self.hub();
-            hub.discard_staging(&pending.staging);
+            hub.discard_staging(&pending.package.staging);
         }
         self.pending_install.set(None);
         self.apply_status.set(String::new());
