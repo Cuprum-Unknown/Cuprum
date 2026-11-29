@@ -104,7 +104,7 @@ V 的清单只定义文件与校验，界面里没有入口，用户看不到清
 - **Z5 (P0)** 扫描迁移：列出 Plugins 模组的名称、本地版本、GitHub 来源候选、默认动作与跳过原因。默认导入原文件，允许逐项选择 GitHub 重装。扫描只读，已禁用、已托管、内置 Bridge、缺版本和目标冲突等条目列明原因。
 - **Z6 (P0)** 执行迁移：本地导入保留原版本与文件。GitHub 重装先校验插件身份与依赖，显示旧版本、包内版本、整体备份范围和新目标，明确确认后允许同版本重装或升级。降级和无法可靠判定版本时可选本地导入。游戏关闭后核对确认范围，复用 Store、Links 和 Profiles 部署。逐项报告结果与备份位置，所有成功项进入同一新建并激活的 `adopt_*` 档案。
 - **Z7 (P1)** 语言与实现词：新增文案全部走 `nav.profiles` / `profiles.*`（en / zh-CN / ja），界面不出现 plan、staging、manifest 等实现词；破坏性操作的范围写在确认框里。
-- **Z8 (P1)** 线程与一致性：档案操作在 worker（`spawn_worker` + `blocking`）里执行，UI 线程读取信号。档案切换更新 Plugins 根层部署、`Links.json` 和激活状态。`configOverrides` 只持久化，BepInEx 本体与 `config` 不参与档案部署。
+- **Z8 (P1)** 线程与一致性：档案操作在 worker（`spawn_worker` + `blocking`）里执行，UI 线程读取信号。档案切换更新 Plugins 根层部署、`Links.json` 和激活标记，执行后界面重新读取档案状态。`configOverrides` 只持久化，BepInEx 本体与 `config` 不参与档案部署。
 - **Z9 (P1)** 重命名：档案行内「重命名」展开输入框，预填原名；提交时 core 校验名称字符集、目标不存在与原名不变，成功后就地刷新列表。重命名不改变激活状态：激活档案改名后 `active.txt` 跟随新名，已部署文件不受影响；不做同名覆盖确认，目标重名直接报错。
 
 当前接线：`crates/app/src/app_state/profiles.rs` 负责行模型、worker 与错误映射，`crates/app/src/pages/profiles.rs` 负责视图与内联确认。更新未迁移的散装模组时会备份旧件，再部署 Store 版本。整合包（CUPK1）、档案页的配置覆盖编辑及条目级编辑、迁移撤销和内容库删除入口仍未接入。 [档案与部署](../core/profiles/overview.md) · [迁移](../core/adopt/overview.md)

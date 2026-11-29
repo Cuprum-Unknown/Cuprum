@@ -21,7 +21,7 @@
 
 ## 关键决定
 
-- `Profiles/active.txt` 决定哪个档案处于激活状态。切换时先写激活标记，再重写各档案的 `active` 镜像。向已经激活的档案提交部署结果时，只更新该档案的 JSON。读取时始终用激活标记计算 `Profile::active`。
+- `Profiles/active.txt` 决定哪个档案处于激活状态。切换时先提交激活标记，再尝试同步有变化的 JSON `active` 镜像。镜像失败会记诊断日志，切换结果以标记写入为准。向已经激活的档案提交部署结果时，只更新该档案的 JSON。读取时始终用激活标记计算 `Profile::active`。
 - 部署单元看 Store 的 manifest：恰好一个单段 `.dll` → 文件单元（`Plugins/<文件名>`），否则目录单元（`Plugins/<mod_id>`）。source 在 apply 时从 Store 重算，`ApplyOp` 只带目标。
 - `plan_apply` 只处理 `Links.json` 里位于 Plugins 下一层的条目；BepInEx/config 等部署不受 profile 切换影响。
 - 托管模组单项启停只生成该条目的部署或移除操作。仍检查目标路径、归属、启用条目的目标冲突和同 ID 冲突。其余模组的部署内容由档案切换校验。界面只重读目标模组的 DLL，并从已加载的条目重算依赖和兼容提示。

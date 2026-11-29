@@ -4,10 +4,12 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
 use crate::links::{LinkError, LinkIndex, LinkKind};
+use crate::logs::Logs;
 
 mod deployment;
 
@@ -132,16 +134,32 @@ impl Default for ProfileEntry {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ProfileStore {
     root: PathBuf,
+    logs: Option<Arc<Logs>>,
+}
+
+impl std::fmt::Debug for ProfileStore {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ProfileStore")
+            .field("root", &self.root)
+            .finish()
+    }
 }
 
 impl ProfileStore {
     pub fn new(app_data: impl Into<PathBuf>) -> Self {
         Self {
             root: app_data.into(),
+            logs: None,
         }
+    }
+
+    pub(crate) fn with_logs(mut self, logs: Arc<Logs>) -> Self {
+        self.logs = Some(logs);
+        self
     }
 
     pub fn list(&self) -> Vec<String> {
@@ -173,13 +191,18 @@ impl ProfileStore {
     }
 
     pub fn load(&self, name: &str) -> Option<Profile> {
+        let mut profile = self.load_file(name)?;
+        profile.active = self.active().as_deref() == Some(name);
+        Some(profile)
+    }
+
+    fn load_file(&self, name: &str) -> Option<Profile> {
         if !is_valid_name(name) {
             return None;
         }
         let raw = fs::read_to_string(self.profile_file(name)).ok()?;
         let mut profile: Profile = serde_json::from_str(&raw).ok()?;
         profile.name = name.to_owned();
-        profile.active = self.active().as_deref() == Some(name);
         Some(profile)
     }
 
@@ -187,7 +210,7 @@ impl ProfileStore {
         self.write_file(profile)?;
         if profile.active {
             self.write_active(Some(&profile.name))?;
-            self.rewrite_flags(Some(&profile.name))?;
+            self.rewrite_flags(Some(&profile.name), Some(&profile.name));
         } else if self.active_marker().as_deref() == Some(profile.name.as_str()) {
             self.write_active(None)?;
         }
@@ -223,16 +246,27 @@ impl ProfileStore {
         )
     }
 
-    fn rewrite_flags(&self, skip: Option<&str>) -> io::Result<()> {
+    fn rewrite_flags(&self, active: Option<&str>, skip: Option<&str>) {
         for name in self.list() {
             if skip == Some(name.as_str()) {
                 continue;
             }
-            if let Some(profile) = self.load(&name) {
-                self.write_file(&profile)?;
+            let Some(mut profile) = self.load_file(&name) else {
+                continue;
+            };
+            let is_active = active == Some(name.as_str());
+            if profile.active != is_active {
+                profile.active = is_active;
+                if let Err(error) = self.write_file(&profile)
+                    && let Some(logs) = &self.logs
+                {
+                    logs.error(
+                        &format!("Profiles: sync active flag in {name}.json"),
+                        &error,
+                    );
+                }
             }
         }
-        Ok(())
     }
 
     pub fn remove(&self, name: &str) -> io::Result<()> {
@@ -288,7 +322,8 @@ impl ProfileStore {
             }
         }
         self.write_active(name)?;
-        self.rewrite_flags(None)
+        self.rewrite_flags(name, None);
+        Ok(())
     }
 
     fn directory(&self) -> PathBuf {

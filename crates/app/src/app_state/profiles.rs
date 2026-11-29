@@ -420,24 +420,25 @@ impl Ui {
             let worker_name = name.clone();
             let result = blocking(move || {
                 let mut hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                hub.apply_confirmed_profile(&worker_name, &confirmed)
+                let outcome = hub
+                    .apply_confirmed_profile(&worker_name, &confirmed)
                     .map(|report| report.applied.len())
-                    .map_err(profile_apply_error)
+                    .map_err(profile_apply_error);
+                (outcome, profile_rows(&hub))
             })
             .await;
-            ui.profiles.busy.set(ProfilesBusy::None);
             match result {
-                Ok(Ok(applied)) => {
+                Ok((outcome, rows)) => {
+                    ui.profiles.rows.set(rows);
                     ui.profiles.apply_name.set(String::new());
-                    ui.notice.set(t!("profiles.applied", count = applied));
-                    ui.profiles_refresh();
-                }
-                Ok(Err(error)) => {
-                    ui.profiles.apply_name.set(String::new());
-                    ui.profiles.error.set(error);
+                    match outcome {
+                        Ok(applied) => ui.notice.set(t!("profiles.applied", count = applied)),
+                        Err(error) => ui.profiles.error.set(error),
+                    }
                 }
                 Err(_) => ui.profiles.set_error("profiles.error_generic"),
             }
+            ui.profiles.busy.set(ProfilesBusy::None);
         });
     }
 

@@ -158,7 +158,7 @@ impl Hub {
         let github_tokens = GithubTokenStore::new(app_data.clone());
         let store = Store::new(loaded.settings.store_dir(&app_data));
         let links = LinkIndex::load(&app_data);
-        let profiles = ProfileStore::new(app_data.clone());
+        let profiles = ProfileStore::new(app_data.clone()).with_logs(logs.clone());
         let multiplayer = MultiplayerState::load(&app_data);
 
         Self {

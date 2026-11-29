@@ -169,6 +169,33 @@ fn set_active_rewrites_the_flag_in_every_file() {
 }
 
 #[test]
+fn set_active_commits_even_if_another_profiles_flag_cannot_be_updated() {
+    let dir = temp_dir("profiles-unsynced-flag");
+    let logs = Arc::new(Logs::start(&dir));
+    let profiles = ProfileStore::new(dir.clone()).with_logs(logs.clone());
+    profiles.save(&Profile::new("First")).unwrap();
+    profiles.save(&Profile::new("Second")).unwrap();
+    profiles.set_active(Some("First")).unwrap();
+    let first = dir.join("Profiles/First.json");
+    let invalid =
+        r#"{"name":"First","active":true,"entries":[{"modId":"invalid id","version":"1.0"}]}"#;
+    fs::write(&first, invalid).unwrap();
+
+    profiles.set_active(Some("Second")).unwrap();
+
+    assert_eq!(profiles.active().as_deref(), Some("Second"));
+    assert!(!profiles.load("First").unwrap().active);
+    assert!(raw_active(&dir.join("Profiles/Second.json")));
+    assert_eq!(fs::read_to_string(&first).unwrap(), invalid);
+    assert!(
+        logs.entries()
+            .iter()
+            .any(|line| line.contains("First.json"))
+    );
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
 fn renames_profiles_and_keeps_the_active_marker() {
     let dir = temp_dir("profiles-rename");
     let profiles = ProfileStore::new(dir.clone());
