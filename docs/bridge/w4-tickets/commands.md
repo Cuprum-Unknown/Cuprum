@@ -8,7 +8,7 @@ A、B 各准备一次，结果贴进 `$EVID/versions.txt`：
 
 1. 游戏：Steam「Casualties Unknown」能正常启动到主菜单。
 2. Cuprum：同一构建（记录版本与 commit）；`nsh dev` 或发布包均可，但两端必须一致。
-3. 桥插件：Cuprum「本地」页显示已安装；游戏目录存在 `BepInEx/plugins/CuprumBridge/`（`docs/bridge/plan.md:28`）。
+3. 桥插件：Cuprum「本地」页显示已安装，游戏目录存在 `BepInEx/plugins/CuprumBridge/`。 [安装链路](../../core/bridge/overview.md#安装链路)
 4. CUCoreLib 与 CasualtiesMP/Together 已装好；游戏内「打开多人联机模组菜单」能打开。
 5. EasyTier 核心由 Cuprum 管理（`$CUPRUM_DATA/Tools/easytier/`），两端版本一致。
 6. 两端网络能互通：同一公共服务器或同一局域网；Linux 防火墙放行 UDP（至少游戏端口段），`CAP_NET_ADMIN` 已授予（否则隧道直接显示「需要管理员权限」）。

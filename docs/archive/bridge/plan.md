@@ -1,8 +1,10 @@
+> 已归档 · 2026-11-29。本文保留原有记录。现行入口见[路线图](../../ROADMAP.md)。
+
 # CU Bridge 实施方案
 
-这一段解决的是「EasyTier 把双方放进同一虚拟网段之后」的事：谁在游戏里开房间、客人连哪个 IP、状态怎么回到 Cuprum。线协议见 [protocol.md](protocol.md)，C# 侧 API 研究见 [csharp-plugin.md](csharp-plugin.md)，Rust 侧现状见 [core/bridge/overview.md](../core/bridge/overview.md)。
+这一段解决的是「EasyTier 把双方放进同一虚拟网段之后」的事：谁在游戏里开房间、客人连哪个 IP、状态怎么回到 Cuprum。线协议见 [protocol.md](../../bridge/protocol.md)，C# 侧 API 研究见 [csharp-plugin.md](../../bridge/csharp-plugin.md)，Rust 侧现状见 [core/bridge/overview.md](../../core/bridge/overview.md)。
 
-> 变更（2026-11-20）：下文关于 rendezvous 发现文件与临时端口的方案已被固定端口 `127.0.0.1:41297` + 两端共享 token 取代，以实现与 [protocol.md](protocol.md) 为准；这里保留原始决策记录。
+> 变更（2026-11-20）：下文关于 rendezvous 发现文件与临时端口的方案已被固定端口 `127.0.0.1:41297` + 两端共享 token 取代，以实现与 [protocol.md](../../bridge/protocol.md) 为准；这里保留原始决策记录。
 
 ## 0. 结论
 
@@ -43,7 +45,7 @@ B 的形态：Cuprum 把 `10.144.144.1:7790` 显示出来，供玩家复制。
 
 ## 3. 命令落点
 
-沿用 [protocol.md](protocol.md#L110-L127) 的命令表，不另立 id。
+沿用 [protocol.md](../../bridge/protocol.md#L110-L127) 的命令表，不另立 id。
 
 | 命令 | 落点 | 备注 |
 |---|---|---|

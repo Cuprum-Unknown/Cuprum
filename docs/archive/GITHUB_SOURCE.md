@@ -1,3 +1,5 @@
+> 已归档 · 2026-11-29。本文保留原有记录。现行入口见[路线图](../ROADMAP.md)。
+
 # GitHub 源（交接给下一会话）
 
 状态：**离线层、Check 与 pin 按钮已实现（2026-11-15）；远程清单拉取已接（2026-11-19）**，见 `docs/core/sources/overview.md`。清单仓库为 `https://github.com/naroxeno/Cuprum-Store`（默认分支 `main`），客户端读根 `manifest.json`，缓存 6 小时，启动时后台刷新，缓存缺失才回退本地清单；2026-11-19 已上传 26 条清单并验证 raw 可读（`main` 根 `manifest.json`）；本机 `<appdata>/Sources/manifest.json` 仍只有 2 条，作为离线兜底。2026-11-14 Naro 决定在 Nexus 之外增加一个 GitHub 源，清单由单独仓库维护（仓库里放一批模组的 GitHub 链接）。

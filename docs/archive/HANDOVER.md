@@ -1,3 +1,5 @@
+> 已归档 · 2026-11-29。本文保留原有记录。现行入口见[路线图](../ROADMAP.md)。
+
 # 交接说明
 
 截至 2026-11-21。`main` 在 `1d0f4361`，工作副本是本波 W4 端口自动检测与四类交接的未提交改动（以 `jj st` 为准）；接手前先读本文与 [ARCHITECTURE.md](ARCHITECTURE.md)，再按模块看 [FEATURES.md](FEATURES.md) 与对应 `docs/core/` 说明，真机回归看 `docs/bridge/w4-tickets/README.md`。
@@ -48,7 +50,7 @@
 - Rust 宿主：`crates/core/src/bridge/{proto,mp,command,session,handshake,server}.rs` 加 `hub/bridge_host.rs`；固定监听 `127.0.0.1:41297`、两端共享 token、单会话、命令表、三档权限、最近握手失败、审计；`crates/core/tests/bridge_server.rs` 14 个回环集成测试；测试用 `start_at(0)` 绑临时回环端口、不占 41297，可与真实游戏并行；`close_session` 先取会话槽位并发 `SessionEnded` 再 shutdown，关闭/心跳竞态已消除（`crates/core/src/bridge/server.rs`）。
 - C# 游戏侧：`mods/cuprum-bridge/` 的 `CuprumBridge.Core` + `CuprumBridge.Plugin`，`dotnet build -c Release` 通过、无警告；插件 0.1.1，直连 `127.0.0.1:41297`，实现 hello、10 秒心跳、`mp.state`（含主机监听端口）、`mp.host` / `mp.join`（反射 CUCoreLib），其余命令回 `unavailable`。尚未真机加载。
 - W2/W3 已接线：状态栏三态 + 最近握手失败、Local Mods“运行中已加载”、Multiplayer 顶部只读 `mp.state` 卡与端口来源；`game.state` / `mods.loaded`、权限确认、`mp.leave` / `mp.kick` / `save.*` / `skin.*` 未做。桥没有打进 Cuprum 安装包，需 `just package-bridge` 生成 zip。
-- 详细边界见 [bridge 模块说明](core/bridge/overview.md)、[协议](bridge/protocol.md)、[实施方案](bridge/plan.md)、[C# 研究](bridge/csharp-plugin.md)。
+- 详细边界见 [bridge 模块说明](../core/bridge/overview.md)、[协议](../bridge/protocol.md)、[实施方案](bridge/plan.md)、[C# 研究](../bridge/csharp-plugin.md)。
 
 ## 3. 当前结构
 

@@ -1,23 +1,5 @@
-# logs
+# 日志与崩溃报告
 
-## 职责
+`Logs::start` 在应用数据根下维护 `Logs/` 和 `Crash Reports/`。每个会话有独立日志，内存保留最近 500 条，每类目录启动时保留最多 5 份旧报告。崩溃报告组合调用方提供的快照、错误信息与会话日志。
 
-每会话日志文件、内存尾部（新→旧 500 条）与崩溃报告。句柄由调用方持有，不是全局单例。
-
-## 输入输出
-
-- Logs::start(app_data)：在 app_data/Logs 下建 Log yyyy-MM-dd_HH-mm-ss.log，在 app_data/Crash Reports 下建目录，并各自保留最新 5 个文件。
-- info / activity(area, message) / error(message, error)：行格式 [HH:mm:ss] LEVEL  两个空格 + 正文；ACTIVITY 正文前缀 [area]。
-- entries()：新→旧，供诊断页读取。
-- create_crash_report(game_snapshot, panic)：写版本、OS、调用方给的游戏与模组快照、本会话日志正序、异常文本。
-
-## 边界与失败模式
-
-- 所有写盘错误一律吞掉，日志失败不影响主流程，也不 panic。
-- 内存上限 500，超出丢最旧；时间戳用本地时区。
-- 不采集敏感信息；快照由调用方生成，logs 不知道密钥与配置内容。
-- 崩溃报告的触发（panic hook）由 app 注入，logs 只负责落盘。
-
-## 常量出处
-
-文件名、级别与保留策略沿用上游 Services/DebugLogService.cs，见 docs/FEATURES.md §3 与 Q1–Q4。
+日志为尽力写入，IO 失败不改变业务操作的结果。调用方负责脱敏快照和错误，凭据与私有配置不得传入。 [实现](../../../crates/core/src/logs.rs)

@@ -4,7 +4,7 @@
 
 ## 实现状态（2026-11-20，实验性，不发布）
 
-Rust 宿主已落地：`proto.rs`（帧编解码）、`command.rs`（命令表与权限）、`session.rs`（连接读写、心跳、请求等待）、`handshake.rs`（hello 校验、共享 token）、`server.rs`（回环端口监听、`start_at` 可注入端口、单会话、最近握手失败、事件、审计）、`mp.rs`（`mp.state` 回包解析，含主机监听端口 `port`），以及 `hub/bridge_host.rs` 上的生命周期、状态快照、联机控制开关与游戏房间端口查询。`crates/core/tests/bridge_server.rs` 用回环 TCP 假客户端跑 14 个集成测试；`cargo test -p cuprum-core` 全绿。
+Rust 宿主已落地：`proto.rs`（帧编解码）、`command.rs`（命令表与权限）、`session.rs`（连接读写、心跳、请求等待）、`handshake.rs`（hello 校验、共享 token）、`server.rs`（回环端口监听、`start_at` 可注入端口、单会话、最近握手失败、事件、审计）、`mp.rs`（`mp.state` 回包解析，含主机监听端口 `port`），以及 `hub/bridge_host.rs` 上的生命周期、状态快照、联机控制开关与游戏房间端口查询。
 
 app 已接线（W2/W3）：`Ui::watch_bridge` 每 2 秒取一次 `Hub::bridge_snapshot`；检测到游戏进程才启动桥、退出后停止；状态栏显示未运行 / 未连接 / 已连接（pid）与最近一次握手失败；Local Mods 按 hello 的 guid 快照标“运行中已加载”；Multiplayer 页顶部卡片显示 `mp.state`。W4 接线：桥卡片可开关 `mp.host` / `mp.join` 授权；房间卡显示游戏内房间状态与地址，手动命令走两段式确认；`app_state::multiplayer_bridge` 负责自动状态机（房主一次、客人 3 次退避、`denied` / `invalid_params` 即停）。
 
@@ -124,7 +124,7 @@ app 已接线（W2/W3）：`Ui::watch_bridge` 每 2 秒取一次 `Hub::bridge_sn
 - 半截帧、超大帧、超时、心跳丢失、断线重连；
 - 未知命令、默认权限拒绝、显式授权允许；运行中改权限对已连会话当场生效。
 
-`cargo test -p cuprum-core` 全绿（377 单测 + 14 集成）。`cargo check --workspace --all-targets` 无警告。
+集成用例通过 `cargo test -p cuprum-core --test bridge_server` 运行，需要测试进程能绑定本机回环端口。
 
 ## 未做
 

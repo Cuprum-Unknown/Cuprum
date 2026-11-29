@@ -1,3 +1,5 @@
+> 已归档 · 2026-11-29。本文保留原有记录。现行入口见[路线图](../../ROADMAP.md)。
+
 # W4 回归：技术事实与端口检测机制
 
 2026-11-21。本文件是 W4「游戏房间端口自动检测」的调研底稿，只写**已核实的事实**与**机制结论**，不写实现计划、不写代码改动。范围限定在两件事：游戏内联机端口（Together / QuickTest）到底在哪、以及 Cuprum 怎么在不改 Together、不读 `/proc` 的前提下把它读出来。
@@ -260,26 +262,26 @@ pid 只保留「桥会话识别」用途（`status.session.pid`，用于重启�
 
 ## 3. 真机回归工单（索引）
 
-本波工单已按体量拆到 [docs/bridge/w4-tickets/](w4-tickets/README.md)。本文件只保留 §1 技术事实与 §2 端口机制，§3 只做索引。
+本波工单已按体量拆到 [docs/bridge/w4-tickets/](../../bridge/w4-tickets/README.md)。本文件只保留 §1 技术事实与 §2 端口机制，§3 只做索引。
 
-- 总览（使用约定、覆盖矩阵、记录模板）：[README.md](w4-tickets/README.md)
-- 环境与硬前置、取证命令、注入与恢复：[commands.md](w4-tickets/commands.md)
-- 偏差原文与队长裁决：[decisions.md](w4-tickets/decisions.md)
+- 总览（使用约定、覆盖矩阵、记录模板）：[README.md](../../bridge/w4-tickets/README.md)
+- 环境与硬前置、取证命令、注入与恢复：[commands.md](../../bridge/w4-tickets/commands.md)
+- 偏差原文与队长裁决：[decisions.md](../../bridge/w4-tickets/decisions.md)
 
 用例：
-- [R1](w4-tickets/R1.md) 房主先开房、客人后进
-- [R2](w4-tickets/R2.md) 客人先进隧道、房主后开房
-- [R3](w4-tickets/R3.md) 桥卡片开关（默认关）
-- [R4](w4-tickets/R4.md) QuickTest 失败注入（4 组，各一次）
-- [R5](w4-tickets/R5.md) 游戏退出
-- [R6](w4-tickets/R6.md) 桥断开
-- [R7](w4-tickets/R7.md) 端口自动检测
-- [R8](w4-tickets/R8.md) 游戏内直接开房
-- [R9](w4-tickets/R9.md) 换房 / 重进
-- [R10](w4-tickets/R10.md) 房主退出后客人侧
-- [R11](w4-tickets/R11.md) 房主换端口后的客人侧
+- [R1](../../bridge/w4-tickets/R1.md) 房主先开房、客人后进
+- [R2](../../bridge/w4-tickets/R2.md) 客人先进隧道、房主后开房
+- [R3](../../bridge/w4-tickets/R3.md) 桥卡片开关（默认关）
+- [R4](../../bridge/w4-tickets/R4.md) QuickTest 失败注入（4 组，各一次）
+- [R5](../../bridge/w4-tickets/R5.md) 游戏退出
+- [R6](../../bridge/w4-tickets/R6.md) 桥断开
+- [R7](../../bridge/w4-tickets/R7.md) 端口自动检测
+- [R8](../../bridge/w4-tickets/R8.md) 游戏内直接开房
+- [R9](../../bridge/w4-tickets/R9.md) 换房 / 重进
+- [R10](../../bridge/w4-tickets/R10.md) 房主退出后客人侧
+- [R11](../../bridge/w4-tickets/R11.md) 房主换端口后的客人侧
 
-裁决摘要：D1/D2/D3/D4/D6/D7 接受；D5 为改进项（不阻塞本轮）；D8 为产品缺口（不阻塞本轮）。执行口径见 [decisions.md](w4-tickets/decisions.md)。
+裁决摘要：D1/D2/D3/D4/D6/D7 接受；D5 为改进项（不阻塞本轮）；D8 为产品缺口（不阻塞本轮）。执行口径见 [decisions.md](../../bridge/w4-tickets/decisions.md)。
 
 
 ## 附：一句话摘要

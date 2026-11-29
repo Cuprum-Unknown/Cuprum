@@ -16,7 +16,7 @@ Settings.json 的模型、默认值、容错加载与原子保存。UI 只读写
 - 解析失败：返回默认值并保留原文件，绝不覆盖；warning 带路径与解析错误。
 - 未知字段（含上游 PascalCase 旧字段）读时忽略，保存时丢弃。
 - uiScale 在读写两端夹到 1..=3，越界时 load 给 warning。
-- 保存先写 Settings.json.tmp 再 rename 覆盖，避免半截文件。
+- 保存通过 `core::atomic::replace` 在同目录创建唯一临时文件，刷盘后重命名覆盖 `Settings.json`。
 - `Theme.toml` 从设置文件同目录只读加载。缺失时返回空，文件最多 32 KiB，格式校验由 app 负责。
 - 不持有 UI 状态，不做文件监听。
 

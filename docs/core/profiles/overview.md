@@ -6,12 +6,22 @@
 
 ## 结构
 
-- `profiles.rs`：模型、`ProfileStore`（list/load/save/remove/active/set_active/rename）、`plan_apply`/`apply_plan`、错误类型。
+- `profiles.rs` 管理档案存储和激活标记，定义部署操作与错误类型。`profiles/deployment.rs` 负责部署差异、目标预检、Store 载荷校验和普通部署的账本更新。
 - `profiles/tests.rs`：临时目录上的真实文件测试，无 mock。
+
+## 部署与提交
+
+| 入口 | 确认后的复核 | 写入及失败处理 |
+| --- | --- | --- |
+| 普通单包、更新、迁移 | Hub 执行适用的来源检查，`packages` 核对部署差异是否落在已确认的包和旧目标范围内 | 先入 Store，有确认过的散装旧件时先备份。部署并保存 `Links.json` 后保存档案。失败报告已完成的操作和适用的备份恢复结果。 |
+| 档案切换 | Hub 重算部署差异并与用户确认的操作列表比较 | `profiles` 应用并保存 `Links.json`，Hub 随后切换活动档案。部署阶段失败报告已完成的操作，档案提交阶段失败单独报告。 |
+| Thunderstore 多包 | Thunderstore 重新核对依赖、版本、目标和本地复用证据 | 先入 Store，准备部署副本并保存续装记录，再发布副本。全部发布后保存 `Links.json` 和档案，最后清理续装记录。中断后核对记录、档案和磁盘状态，校验通过才继续。 |
+
+普通部署和 Thunderstore 续装使用同一套 Store 清单、载荷校验和文件或目录部署规则。跨进程的档案切换恢复仍是待审核提案。 [单包安装](../packages/overview.md) · [Thunderstore](../thunderstore/overview.md) · [路线图](../../ROADMAP.md#待审提案)
 
 ## 关键决定
 
-- `Profiles/active.txt` 是「当前激活」的唯一权威，`Profile::active` 只是镜像；保存激活档案与切换激活时，会把所有档案文件的 `active` 标记重写成一致状态，保证全库最多一个 `true`。
+- `Profiles/active.txt` 决定哪个档案处于激活状态。切换时先写激活标记，再重写各档案的 `active` 镜像。向已经激活的档案提交部署结果时，只更新该档案的 JSON。读取时始终用激活标记计算 `Profile::active`。
 - 部署单元看 Store 的 manifest：恰好一个单段 `.dll` → 文件单元（`Plugins/<文件名>`），否则目录单元（`Plugins/<mod_id>`）。source 在 apply 时从 Store 重算，`ApplyOp` 只带目标。
 - `plan_apply` 只处理 `Links.json` 里位于 Plugins 下一层的条目；BepInEx/config 等部署不受 profile 切换影响。
 - 托管模组单项启停只生成该条目的部署或移除操作。仍检查目标路径、归属、启用条目的目标冲突和同 ID 冲突。其余模组的部署内容由档案切换校验。界面只重读目标模组的 DLL，并从已加载的条目重算依赖和兼容提示。

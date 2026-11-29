@@ -2,6 +2,8 @@
 
 ## 职责
 
+`mods/scan.rs` 负责发现已装模组、读取版本证据和匹配目录元数据。`mods/mutations.rs` 负责散装条目的启停、删除预览和删除。两者共用 Plugins 顶层枚举和 DLL 后缀规则。
+
 扫描 `<game>/BepInEx/Plugins` 下一级条目，把目录或 `.dll` / `.dll.disabled` 文件视为一个模组；用已缓存的社区目录匹配 DLL 名，产出只读的 `InstalledMod` 快照。另提供禁用/启用（把该模组所有 DLL 在 `.dll` 与 `.dll.disabled` 间改名）与删除（移除 Plugins 下一级条目）。不做安装或网络请求。
 
 ## 输入输出
@@ -35,7 +37,7 @@
 - 依赖来源分三类：DLL 里的 `BepInDependency`（随扫描得到，写进 `declared_dependencies`）、`DependencyCatalog.json`（按模组名索引）、远程清单条目的 `depends`（只对这次要安装的条目生效）。
 - `dependencies::check_requirements` 只对启用中的已装模组匹配：optional 直接跳过；没有匹配项记 `Missing`；有匹配项但版本低于 `minimumVersion` 记 `Outdated` 并带上已装版本。版本比较复用 `HubVersion`：两段与三段走 `parse_external`，四段先截成三段再比，解析失败不阻断。
 - 找不到来源时 `entry` 为空，界面只能给 Nexus 搜索；清单能匹配到条目时带上 `SourceEntry`，界面可以一键安装。已知依赖名仍可经 `ignored_dependency_names` 忽略，忽略只作用于行内标注，不解除安装门禁。
-- `missing_labels` 把检查结果格式化成 `名称 最低版本+` 供 `annotate_dependencies` 写进 `InstalledMod.missing_dependencies`；安装前门禁在 `Hub::prepare_remote_install` 与 `Hub::plan_download`，本模块不下载、不写盘。
+- `missing_labels` 把检查结果格式化成 `名称 最低版本+`，供 `annotate_dependencies` 写进 `InstalledMod.missing_dependencies`。安装前门禁由 Hub 的 `prepare_remote_install` 与包计划负责。
 - 安装前检查看的是完整 `InstalledMod` 表，包括刚下载但尚未 Apply 的 staging DLL（按 `read_dependencies` 读取），因此补丁包里新带的依赖也会被拦下。staging 内 DLL 自身的 identity（文件名 + `BepInPlugin` GUID）同时被当作包内已提供项，避免把随包附带的依赖误判为缺失。
 
 ## 常量与格式出处

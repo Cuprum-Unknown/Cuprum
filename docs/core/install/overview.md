@@ -2,7 +2,9 @@
 
 ## 职责
 
-负责解包到 staging、归档布局与归属规则、BepInEx 本体的检测与安装计划（pin 死的发行版 + 白名单，见下）。普通模组的安装/更新已改由 `packages` 落 Store 并按档案部署；本模块的 `plan_download` / `apply_install` 只保留给 BepInEx 与回退。不决定来源、不碰界面。
+负责解包到 staging、归档布局与归属规则、BepInEx 本体的检测与安装计划。普通模组由 `packages` 入 Store 并按档案部署。`install/layout.rs` 持有普通包载荷和 `UpgradePlan` 共用的归档布局规则，`install/plan.rs` 处理目标和归属冲突。
+
+BepInEx 本体使用专用的 `plan_install` 生成计划，经 `Hub::apply_install` 执行。Bridge 用 `plan_payload` 生成计划并调用 `apply_upgrade`。
 
 ## 输入与输出
 
@@ -10,7 +12,6 @@
 - `stage_dll(dll, staging_root)`：release 只发裸 DLL 时使用；校验 `.dll` 扩展与 PE 头（`MZ`）后复制成只有一个文件的 `StagedArchive`。
 - `plan_payload(staged, PlanTarget)`：可安装文件只有一个 DLL 时按裸 DLL 规则规划（名字优先；该模组只有一个已装 DLL 时，release 改名也替换它），否则交给 `plan_upgrade`。
 - `plan_upgrade(staged, PlanTarget)`：根据归档布局、目标根与当前模组的归属范围生成 `UpgradePlan`；计划里同时列出冲突与警告。
-- `plan_first_install(staged, plugins, name)`：旧链路的首次安装计划，规则见「首次安装（旧链路）」；正常远程安装已改走 `packages`。
 - `normalize_install_name(name)`：把清单显示名变成可用作目录名的字符串。
 - `detect(game_root)`：读 BepInEx 本体的安装状态（是否安装、是否完整、5 或 6、是否 IL2CPP）。
 - `plan_install(game_root, staged, Mode)`：按白名单为本体生成计划；Fresh 把既有目标全部记为冲突，Repair 只替换白名单内的普通文件。
@@ -31,16 +32,6 @@
 ## 归属
 
 已存在的目标文件只有在当前模组的 `source_path`（目录或文件）或 `dll_paths` 内才允许替换。其他已存在文件一律记为 conflict，计划不可执行。新增文件允许，但父链必须是目录或尚不存在；父链遇到 symlink 或普通文件时拒绝。
-
-## 首次安装（旧链路）
-
-远程模组页现在生成 `PackagePlan`。这里的 `plan_first_install(staged, plugins, name)` 只保留给旧链路与测试，复用同一套 `UpgradePlan` 与 `apply_upgrade`；首次安装没有归属信息，规则比更新更严。
-
-- 裸 DLL：落到 `BepInEx/plugins/<DLL 文件名>`，布局记 `Dll`，动作只有 `Create`；文件名沿用 release 资产名，不按清单显示名改名。
-- 归档：落到 `BepInEx/plugins/<规范化显示名>`。布局判定与 wrapper 剥离同 `plan_upgrade`；归档带 `plugins/` 前缀或含 `BepInEx/plugins/...` 时目标根会升到 `BepInEx/plugins`，与更新路径一致。
-- 规范化名字：只保留 `[A-Za-z0-9._-]`，其余字符换成 `-`，去掉首尾的 `.`/`-`/空格；结果为空时用 `mod`。Windows 保留设备名（`CON`、`PRN`、`AUX`、`NUL`、`COM1–9`、`LPT1–9`，不区分大小写，按第一个点之前的部分判断，因此 `con.dll` 也会被处理）末尾加 `-`。
-- 已存在即拒绝：目标 DLL 或目标目录已存在时返回 `PlanError::AlreadyExists`，不合并进已有目录。
-- 不覆盖他人文件：首次安装没有 `source_path`，`owned_files` 为空且目标根尚不存在，所以任何已存在的目标都记为 conflict、计划不可执行；只有目标根升到 `BepInEx/plugins` 时才会出现这种冲突。每个目标仍必须解析在 plugins 之内，越界是 `Outside`。
 
 ## 限制
 
@@ -74,16 +65,16 @@
 
 本地模组页的手选文件入口调用 `Hub::prepare_local_import`。它按同样的规则准备 ZIP、7z、RAR 或裸 DLL，并通过任务中心预览和确认。文件名去扩展后按现有规则规范化为模组 ID，版本沿用载荷检测与回退规则。原文件由用户保管，准备失败或取消时只清理 staging。
 
-普通模组的统一链路：GitHub 自动下载走 `download_github_asset`，Nexus 自动安装走 `download_nexus_latest_cached`，归档都落到 `<AppData>/Cache/Downloads/<stamp>-<pid>` 并保留上游原名；Nexus 页面的手动下载仍落用户的 `download_path`，不参与缓存。`Hub::prepare_package_update` / `prepare_remote_install` 解包或复制到 `<AppData>/Staging/<nanos>-<pid>`，调用 `packages::plan_package` 生成 `PackagePlan`；UI 的 pending 面板展示文件数、目标与警告，用户点 Apply 后 `Hub::apply_package` 入库、写活动档案、按档案部署。取消或计划失败时删 staging。`finish_package` 在生成最终 `files` 前按插件 GUID 去重：包内 DLL 若与已安装的另一个模组同 GUID、且目标不是该模组自身目录，就跳过并在计划警告里说明，避免 CT 这类整包自带的 CUCoreLib 与独立安装重复。
+GitHub 自动下载和 Nexus 自动安装使用 `<AppData>/Cache/Downloads/<stamp>-<pid>`，保留资产文件名。Nexus 页面的手动下载使用设置中的下载目录。Hub 把已下载资产解包或复制到 `<AppData>/Staging/<nanos>-<pid>`。`install::plan_package` 提取可部署载荷，Hub 据此生成 `PackagePlan`。属于其他已装模组的同 GUID DLL 会从计划剔除，并在预览里列为警告。取消或准备失败时清理 staging。
 
-旧的 `plan_download` + `apply_install` 链路只用于 BepInEx 与回退：`plan_download` 解包后生成 `UpgradePlan`，`apply_install` 在游戏未运行时备份并逐文件替换。两者不再处理普通模组的远程安装/更新。
+任务中心展示确认范围。用户确认后，`Hub::apply_package` 入库、复核已确认目标、部署到 Plugins 并保存账本，最后提交档案。 [普通包部署](../packages/overview.md#流程) · [各入口的提交顺序](../profiles/overview.md#部署与提交)
 
-来源选择在 UI 层：pin 优先；未 pin 时有 Nexus Premium 走 Nexus，否则 GitHub；Nexus 下载失败且未 pin 时回退 GitHub，并在面板注明。GitHub 资产先按清单 `asset` 精确名选择；精确名缺失时，按版本号数字段归一化后的形状唯一匹配回退，同形多资产不猜；未填时取 release 里第一个 zip/7z/rar 或裸 DLL；裸 DLL 下载后同样走 `stage_dll` 与 `plan_payload`。
+Local Mods 更新入口由 app 选择来源，远程模组页的 GitHub 行沿用该行的仓库与资产。GitHub 资产优先精确匹配清单 `asset`，精确名缺失时只接受唯一同形的可安装资产。清单未指定资产时取 release 里第一个 ZIP、7z、RAR 或裸 DLL。裸 DLL 先经 `stage_dll`，再进入对应的包计划。
 
-`apply_install` 先查游戏进程：运行中返回 `GameRunning`，UI 每 3 秒重试，最多 60 次（约 3 分钟）；超时后停止重试并提示游戏仍在运行。取消只在下一次重试前生效，已经开始的写入会完成；不会留下半套文件。写入前把所有 Replace 备份到 `<AppData>/Backups/<UTC 时间戳>`，逐文件临时文件 + rename，失败按逆序回滚。备份目录保留供手工恢复；本版没有恢复界面。
+`apply_install` 先查游戏进程。BepInEx 确认执行若遇到 `GameRunning`，本次执行结束并提示游戏仍在运行，保留计划供再次确认。`apply_upgrade` 在写入前备份全部替换目标，逐文件提交，失败时按逆序尝试回滚，并报告回滚失败。备份保留在配置的备份目录。
 
-BepInEx 本体复用同一条链路：`Hub::prepare_bepinex` 下载到 `<AppData>/Cache/Downloads/<stamp>-<pid>`、按 pin 的 sha256 校验、解包到 staging 再生成计划；用户确认后 `apply_install`，最后 `finish_bepinex` 建 `BepInEx/plugins`。取消删除 staging，备份同样落在 `<AppData>/Backups`。
+BepInEx 本体由 `Hub::prepare_bepinex` 下载并校验固定发行版的 SHA-256，解包后按本体白名单生成专用计划。确认后经 `apply_install` 执行，再由 `finish_bepinex` 确保 `BepInEx/plugins` 存在。取消时清理 staging。
 
-远程首次安装走 `Hub::prepare_remote_install(entry)`：先查游戏进程并确认 plugins 存在，按清单的 `repo`/`asset` 下载（asset 精确名缺失时按同一版本形状唯一回退）到 `<AppData>/Cache/Downloads/<stamp>-<pid>`，再 staging 并生成 `PackagePlan`。返回的 `RemoteInstall { name, staging, package }` 交给 pending 面板，确认后 `Hub::apply_package`；下载之后的任何失败都会删掉 staging。`plan_first_install` 仅供旧链路与测试使用。
+GitHub 首次安装由 `Hub::prepare_remote_install` 检查游戏进程并确保 Plugins 目录存在。依赖预检通过后才下载和暂存，包内声明的依赖在生成计划时复查。准备时可以创建缺失的目录，载荷要等确认后才写入 Plugins。 [Hub 接口](../hub/overview.md#调用边界)
 
 不做：一键升级、后台自动安装、release 页链接、把归档送进收件箱再确认。Update 在 `OutOfDate`、或生效源为 GitHub 且 release 版本高于已装版本时出现；禁用模组与无法确定来源的行不给，Nexus Standard 的 403 仍按失败展示。

@@ -1,3 +1,5 @@
+> 已归档 · 2026-11-29。本文保留原有记录。现行入口见[路线图](../ROADMAP.md)。
+
 # Casualties: Unknown GitHub 模组表
 
 生成日期：2026-11-19。数据来自 GitHub API 与各仓库 release；筛选条件是仓库在 2026-10-19 之后有推送（`pushed:>2026-10-19`），且能找到可安装的 release 资产。共 26 条、25 个仓库（New Firearms 的 release 里有两个独立插件）。

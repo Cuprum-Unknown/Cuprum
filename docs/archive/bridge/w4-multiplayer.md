@@ -1,3 +1,5 @@
+> 已归档 · 2026-11-29。本文保留原有记录。现行入口见[路线图](../../ROADMAP.md)。
+
 # 桥接入联机（W4）实现方案
 
 2026-11-20。范围：把桥已有的 `mp.state` / `mp.host` / `mp.join` 接进 Multiplayer 页，完成 W4。W2/W3 已接线，见 `docs/FEATURES.md`。

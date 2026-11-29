@@ -1,3 +1,5 @@
+> 已归档 · 2026-11-29。本文保留原有记录。现行入口见[路线图](../../ROADMAP.md)。
+
 # core 自查表
 
 2026-11-16 生成。配合 [ARCHITECTURE.md](../ARCHITECTURE.md) 读：先看 A 组（安全边界），D 组只决定要不要动结构，最后才谈改法。
@@ -45,7 +47,7 @@
 **A7 桥的监听面（W2/W3 已接线）**
 位置：`bridge/server.rs`（固定端口监听）、`bridge/handshake.rs`（token 与握手）、`bridge/session.rs`（帧与心跳）。
 要看：只听 `127.0.0.1:41297`、token 常量时间校验、帧上限 1 MiB、未知字段忽略。
-合格：协议文档 [protocol.md](../bridge/protocol.md) 的约束在代码里都有对应校验。
+合格：协议文档 [protocol.md](../../bridge/protocol.md) 的约束在代码里都有对应校验。
 初判：过（固定端口、2 秒握手超时、1 MiB 帧上限、单会话均有校验）。
 
 **A8 删除作用域**
@@ -162,7 +164,7 @@
 初判：不过。
 
 **D8 bridge 与 CUCoreLib 撞名**
-位置：`bridge/`、[protocol.md](../bridge/protocol.md)。
+位置：`bridge/`、[protocol.md](../../bridge/protocol.md)。
 要看：CUCoreLib 文档里 "bridge" 指它自己的 KrokMP 集成。
 初判：不过（文档歧义）。
 
