@@ -152,6 +152,7 @@ impl ModStatus {
 pub struct InstalledMod {
     pub name: String,
     pub installed_version: Option<String>,
+    pub thunderstore_package: Option<String>,
     pub assembly_version: Option<String>,
     pub bepinex_version: Option<String>,
     pub expected_version: Option<String>,

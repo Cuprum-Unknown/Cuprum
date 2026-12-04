@@ -316,6 +316,7 @@ fn install_status(z: &Signal<u8>, item: ReadSignal<RemoteRow>) -> Text {
         move || {
             item.with(|row| match &row.thunderstore_version {
                 Some(version) => t!("nexus.installed", version = version),
+                None if row.installed.is_some() => t!("remote.thunderstore_other_source"),
                 None => t!("browser.not_installed"),
             })
         },

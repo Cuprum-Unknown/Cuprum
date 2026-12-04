@@ -296,6 +296,10 @@ fn press_action(ui: &Ui, action: TaskAction) {
             ui.thunderstore_dependency_plan.set(None);
             ui.task_focus.set(None);
         }
+        TaskAction::DismissJointPreview => {
+            ui.joint_preview.set(None);
+            ui.task_focus.set(None);
+        }
         TaskAction::ApplyBepInEx => ui.apply_bepinex(),
         TaskAction::CancelBepInEx => ui.cancel_bepinex(),
         TaskAction::UpdateSelected => ui.start_batch(BatchMode::Selected),

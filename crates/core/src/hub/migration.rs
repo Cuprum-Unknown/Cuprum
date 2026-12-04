@@ -289,6 +289,7 @@ impl Hub {
             target: item.target.clone(),
             previous: Some(item.source.clone()),
             managed_previous: None,
+            replacement: None,
             staging: self.staging_root(),
             files: files.into_iter().map(|file| file.package).collect(),
             single: item.file.is_some(),

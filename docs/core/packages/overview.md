@@ -44,3 +44,5 @@
 ## 测试
 
 `packages/tests.rs` 覆盖：单 DLL 入 Store 并落到 Plugins、替换未托管目录先备份、同版本重复 apply 复用 Store、托管条目更新替换档案、同版本不同内容被拒绝。
+
+Thunderstore 显式迁移计划绑定原 ProfileEntry，只允许验证后的同路径替换；新包使用自己的来源限定 ID，旧 Store 内容不删除。

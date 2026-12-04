@@ -29,6 +29,7 @@ impl Hub {
         self.apply_profile_identity(&plugins, &mut mods);
         let disabled = self.disabled_profile_mods(&plugins, &mods);
         mods.extend(disabled);
+        self.annotate_thunderstore_versions(&plugins, &mut mods);
         mods::annotate(
             &mut mods,
             &self.catalogs,

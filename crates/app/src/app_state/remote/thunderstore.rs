@@ -11,17 +11,28 @@ pub(in crate::app_state) fn append_thunderstore(
     rows: &mut Vec<RemoteRow>,
     packages: &[Package],
     installed: &[(String, String)],
+    hub: &cuprum_core::hub::Hub,
+    mods: &[cuprum_core::mods::InstalledMod],
 ) {
-    rows.extend(packages.iter().map(|package| RemoteRow {
-        key: format!("thunderstore:{}", package.full_name.to_ascii_lowercase()),
-        github: None,
-        nexus: None,
-        installed: None,
-        thunderstore: Some(package.clone()),
-        thunderstore_version: installed.iter().find_map(|(name, version)| {
-            name.eq_ignore_ascii_case(&package.full_name)
-                .then(|| version.clone())
-        }),
+    rows.extend(packages.iter().map(|package| {
+        RemoteRow {
+            key: format!("thunderstore:{}", package.full_name.to_ascii_lowercase()),
+            github: None,
+            nexus: None,
+            installed: if installed
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case(&package.full_name))
+            {
+                None
+            } else {
+                hub.thunderstore_migration_candidate(&package.full_name, mods)
+            },
+            thunderstore: Some(package.clone()),
+            thunderstore_version: installed.iter().find_map(|(name, version)| {
+                name.eq_ignore_ascii_case(&package.full_name)
+                    .then(|| version.clone())
+            }),
+        }
     }));
 }
 
@@ -31,6 +42,33 @@ enum Prepared {
 }
 
 impl Ui {
+    pub fn preview_joint_upgrade(&self, id: String, version: String) {
+        if self.mod_files_busy() || self.profiles.is_busy() || self.thunderstore_recovery.get() {
+            self.notice.set(t!("notice.busy"));
+            return;
+        }
+        self.joint_preview.set(None);
+        self.remote_busy.set(Some(format!("preview:{id}")));
+        self.notice.set(t!("remote.joint_preview_working"));
+        let hub = self.hub.clone();
+        let ui = self.clone();
+        self.spawn_worker(async move {
+            let result = blocking(move || {
+                hub.lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .preview_thunderstore_transaction(&id, &version)
+                    .map_err(|error| error.to_string())
+            })
+            .await;
+            ui.remote_busy.set(None);
+            ui.joint_preview
+                .set(Some(result.unwrap_or_else(|error| Err(error.to_string()))));
+            ui.task_focus.set(Some("joint-preview"));
+            ui.task_open.set(true);
+            ui.notice.set(t!("remote.joint_preview"));
+        });
+    }
+
     pub fn apply_thunderstore_dependencies(&self, confirm_local: bool) {
         if self.mod_files_busy()
             || self.profiles.is_busy()
@@ -111,6 +149,7 @@ impl Ui {
                 Ok(Ok(packages)) => {
                     ui.thunderstore_packages.set(packages);
                     ui.thunderstore_error.set(None);
+                    ui.refresh_mods();
                     ui.rebuild_remote();
                 }
                 Ok(Err(error)) => ui.thunderstore_error.set(Some(error.to_string())),
@@ -121,6 +160,18 @@ impl Ui {
     }
 
     pub fn install_thunderstore(&self, id: String, name: String, version: String) {
+        self.prepare_thunderstore_action(id, name, version, false);
+    }
+    pub fn migrate_thunderstore(&self, id: String, name: String, version: String) {
+        self.prepare_thunderstore_action(id, name, version, true);
+    }
+    fn prepare_thunderstore_action(
+        &self,
+        id: String,
+        name: String,
+        version: String,
+        migrate: bool,
+    ) {
         if self.install_preparing() || self.profiles.is_busy() {
             self.notice.set(t!("notice.busy"));
             return;
@@ -150,6 +201,29 @@ impl Ui {
                 let hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                 if let Some(receipt) = hub.interrupted_thunderstore_plan()? {
                     return Ok(Prepared::Preview(receipt));
+                }
+                if migrate
+                    || hub
+                        .thunderstore_installed()
+                        .iter()
+                        .any(|(name, _)| name.eq_ignore_ascii_case(&id))
+                {
+                    let game_running = hub.game_running()?;
+                    let package = if migrate {
+                        hub.prepare_thunderstore_migration(&id, &version, &mut |progress| {
+                            tracker.report(progress)
+                        })?
+                    } else {
+                        hub.prepare_thunderstore(&id, &version, &mut |progress| {
+                            tracker.report(progress)
+                        })?
+                    };
+                    return Ok(Prepared::Single(Box::new(PendingInstall {
+                        mod_name: name,
+                        package,
+                        notes: Vec::new(),
+                        game_running,
+                    })));
                 }
                 let mut dependencies = hub.plan_thunderstore_dependencies(&id, &version)?;
                 if !dependencies.ready_for_single_install() {

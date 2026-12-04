@@ -1,0 +1,13 @@
+{
+  "packages": [
+    {
+      "id": "Jimmyking-CUCoreLib",
+      "aliases": ["github:Jimmyking9999999/CUCoreLib", "nexus:341"],
+      "guid": "net.cucorelib",
+      "dll": "CUCoreLib.dll",
+      "provides": [{"packageVersion":"1.1.0","pluginVersions":["1.1","1.1.0"]}],
+      "conflicts": [],
+      "replaces": ["github:Jimmyking9999999/CUCoreLib", "nexus:341"]
+    }
+  ]
+}

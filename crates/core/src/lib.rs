@@ -31,6 +31,7 @@ pub mod sources;
 pub mod steam;
 pub mod store;
 pub mod thunderstore;
+pub mod transactions;
 pub mod version;
 
 #[cfg(test)]

@@ -15,7 +15,7 @@ pub(super) fn detail(ui: &Ui, item: ReadSignal<RemoteRow>) -> View {
     let version = computed(move || {
         item.with(|row| {
             let versions = &row.thunderstore.as_ref()?.versions;
-            let wanted = chosen.get().or_else(|| row.thunderstore_version.clone());
+            let wanted = chosen.get();
             versions
                 .iter()
                 .find(|version| wanted.as_ref() == Some(&version.version_number))
@@ -73,13 +73,43 @@ fn version_actions(
 ) -> View {
     let z = ui.zoom;
     let install_ui = ui.clone();
+    let preview_ui = ui.clone();
     view()
         .flex_row()
         .flex_wrap()
         .gap(scaled(&z, 6.0))
         .child(version_menu(&z, item, chosen, version))
+        .child(dynamic(move || {
+            let busy = preview_ui.remote_busy.get().is_some()
+                || preview_ui.pending_install.get().is_some();
+            let ui = preview_ui.clone();
+            button(
+                &z,
+                move || t!("remote.joint_preview"),
+                !busy && version.with(Option::is_some),
+                move || {
+                    if let Some((package, release)) =
+                        item.with(|row| row.thunderstore.clone()).zip(version.get())
+                    {
+                        ui.preview_joint_upgrade(package.full_name, release.version_number);
+                    }
+                },
+            )
+        }))
         .child(when(
-            move || !item.with(RemoteRow::is_installed),
+            move || {
+                item.with(|row| {
+                    row.thunderstore_version.as_ref().is_none_or(|installed| {
+                        version.with(|selected| {
+                            selected.as_ref().is_some_and(|selected| {
+                                cuprum_core::version::HubVersion::parse(&selected.version_number)
+                                    .zip(cuprum_core::version::HubVersion::parse(installed))
+                                    .is_some_and(|(new, old)| new > old)
+                            })
+                        })
+                    })
+                })
+            },
             move || {
                 let ui = install_ui.clone();
                 dynamic(move || {
@@ -87,17 +117,37 @@ fn version_actions(
                     let ui = ui.clone();
                     button(
                         &z,
-                        move || t!("browser.install"),
+                        move || {
+                            if item.with(|row| {
+                                row.installed.is_some() && row.thunderstore_version.is_none()
+                            }) {
+                                t!("remote.thunderstore_switch_source")
+                            } else if item.with(RemoteRow::is_installed) {
+                                t!("remote.update")
+                            } else {
+                                t!("browser.install")
+                            }
+                        },
                         !busy && version.with(Option::is_some),
                         move || {
                             if let Some((package, version)) =
                                 item.with(|row| row.thunderstore.clone()).zip(version.get())
                             {
-                                ui.install_thunderstore(
-                                    package.full_name,
-                                    package.name,
-                                    version.version_number,
-                                );
+                                if item.with(|row| {
+                                    row.installed.is_some() && row.thunderstore_version.is_none()
+                                }) {
+                                    ui.migrate_thunderstore(
+                                        package.full_name,
+                                        package.name,
+                                        version.version_number,
+                                    );
+                                } else {
+                                    ui.install_thunderstore(
+                                        package.full_name,
+                                        package.name,
+                                        version.version_number,
+                                    );
+                                }
                             }
                         },
                     )

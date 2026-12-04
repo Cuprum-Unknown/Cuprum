@@ -28,7 +28,7 @@ impl Ui {
         };
         let valid: BTreeSet<String> = rows
             .iter()
-            .filter(|row| row.can_update())
+            .filter(|row| row.item.thunderstore_package.is_none() && row.can_update())
             .map(|row| row.source_key.clone())
             .collect();
         let selection = self.batch_selection.get();
@@ -280,6 +280,12 @@ impl Ui {
             return;
         }
         let item = row.item.clone();
+        if let Some(id) = &item.thunderstore_package {
+            if let Some(version) = &item.expected_version {
+                self.install_thunderstore(id.clone(), item.name.clone(), version.clone());
+            }
+            return;
+        }
         let pinned = row.source.pinned;
         let effective = row.source.effective;
         let repo = row.source.repo.clone();

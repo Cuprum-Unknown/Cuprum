@@ -233,7 +233,11 @@ impl Hub {
                     .files
                     .iter()
                     .filter(|f| install::is_dll_file(&f.relative))
-                    .filter_map(|f| crate::mods::build_mod(&f.staged, &[])),
+                    .filter_map(|f| crate::mods::build_mod(&f.staged, &[]))
+                    .map(|mut item| {
+                        item.thunderstore_package = Some(entry.package.clone());
+                        item
+                    }),
             );
             after.entries.push(ProfileEntry {
                 mod_id: package.mod_id.clone(),

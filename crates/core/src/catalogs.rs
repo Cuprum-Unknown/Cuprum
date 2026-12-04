@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+mod identities;
+pub use identities::{PackageIdentities, PackageIdentity};
+
 const DEPENDENCY_FILE: &str = "DependencyCatalog.json";
 const INCOMPATIBILITY_FILE: &str = "IncompatibilityCatalog.json";
 
@@ -96,6 +99,7 @@ pub struct Catalogs {
     pub dependencies: DependencyCatalog,
     pub incompatibilities: IncompatibilityCatalog,
     pub errors: Vec<CatalogError>,
+    pub identities: PackageIdentities,
 }
 
 impl Catalogs {
@@ -110,6 +114,12 @@ impl Catalogs {
         if let Some(path) = resolve_catalog(app_dir, INCOMPATIBILITY_FILE) {
             match IncompatibilityCatalog::load(&path) {
                 Ok(catalog) => catalogs.incompatibilities = catalog,
+                Err(error) => catalogs.errors.push(error),
+            }
+        }
+        if let Some(path) = resolve_catalog(app_dir, "PackageIdentities.json") {
+            match PackageIdentities::load(&path) {
+                Ok(identities) => catalogs.identities = identities,
                 Err(error) => catalogs.errors.push(error),
             }
         }

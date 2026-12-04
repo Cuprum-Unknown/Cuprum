@@ -16,8 +16,11 @@ use crate::thunderstore::{self, Catalogue, Package, SOURCE_PREFIX, Version};
 
 mod dependencies;
 mod local_dependency;
+mod migration;
+mod solve;
 mod publish;
 mod transaction;
+mod update;
 pub use dependencies::{DependencyPlan, DependencyState, PlannedDependency};
 
 const BEPINEX_PACK: &str = "BepInEx-BepInExPack";
@@ -57,6 +60,25 @@ impl Hub {
         number: &str,
         progress: &mut dyn FnMut(DownloadProgress),
     ) -> Result<PackagePlan, HubError> {
+        self.prepare_thunderstore_action(package_id, number, false, progress)
+    }
+
+    pub fn prepare_thunderstore_migration(
+        &self,
+        package_id: &str,
+        number: &str,
+        progress: &mut dyn FnMut(DownloadProgress),
+    ) -> Result<PackagePlan, HubError> {
+        self.prepare_thunderstore_action(package_id, number, true, progress)
+    }
+
+    fn prepare_thunderstore_action(
+        &self,
+        package_id: &str,
+        number: &str,
+        migrate: bool,
+        progress: &mut dyn FnMut(DownloadProgress),
+    ) -> Result<PackagePlan, HubError> {
         let catalogue = self
             .thunderstore_catalogue()
             .cached()
@@ -78,21 +100,21 @@ impl Hub {
             })?;
         let plugins = self.plugins_dir()?;
         let profile = packages::active_or_default(&self.profiles, &self.links)?;
-        if profile
-            .entries
-            .iter()
-            .any(|entry| entry.mod_id.eq_ignore_ascii_case(&package.mod_id()))
-        {
-            return Err(plan_error(format!(
-                "{} is already in the {} profile",
-                package.full_name, profile.name
-            )));
-        }
+        self.thunderstore_update_entry(package, number, &profile, &plugins)?;
         self.check_thunderstore_dependencies(&version.dependencies, &profile, &plugins)?;
         let download = unique_download_dir(&self.download_cache())?;
         let result = self
             .stage_thunderstore(package, version, &download, progress)
-            .and_then(|plan| {
+            .and_then(|mut plan| {
+                let binding = if migrate {
+                    self.bind_thunderstore_migration(&mut plan, &profile, &plugins)
+                } else {
+                    self.bind_thunderstore_update(&mut plan, &profile, &plugins)
+                };
+                if let Err(error) = binding {
+                    self.discard_staging(&plan.staging);
+                    return Err(error);
+                }
                 if let Err(error) = self.check_thunderstore_plan(&plan, &plugins, false) {
                     self.discard_staging(&plan.staging);
                     return Err(error);
@@ -173,6 +195,7 @@ impl Hub {
             target,
             previous: None,
             managed_previous: None,
+            replacement: None,
             staging: staged.staging_root.clone(),
             files,
             single: matches!(deployment, profiles::Deployment::File(_)),
@@ -187,10 +210,16 @@ impl Hub {
         plugins: &Path,
         applying: bool,
     ) -> Result<(), HubError> {
-        if plan.previous.is_some() || plan.managed_previous.is_some() {
+        if plan.previous.is_some() {
             return Err(profiles::ProfileError::PlanChanged.into());
         }
-        self.check_local_import(plan, plugins, applying)?;
+        if plan.replacement.is_some() {
+            self.check_thunderstore_migration(plan, plugins)?;
+        } else if plan.managed_previous.is_some() {
+            self.check_thunderstore_update(plan, plugins)?;
+        } else {
+            self.check_local_import(plan, plugins, applying)?;
+        }
         if self
             .store
             .read_entry(&plan.mod_id, &plan.version)
@@ -243,10 +272,14 @@ impl Hub {
         }
         let mut installed = self.scan_mods()?;
         installed.extend_from_slice(prior);
-        for plugin in installed
-            .iter()
-            .filter(|item| !crate::paths::same_target(&item.source_path, &plan.target))
-        {
+        self.check_identity_conflicts(plan, &installed)?;
+        for plugin in installed.iter().filter(|item| {
+            !crate::paths::same_target(&item.source_path, &plan.target)
+                && !plan
+                    .managed_previous
+                    .as_ref()
+                    .is_some_and(|previous| crate::paths::same_target(&item.source_path, previous))
+        }) {
             if let Some(guid) = plugin
                 .dll_paths
                 .iter()
@@ -268,7 +301,19 @@ impl Hub {
             .iter()
             .filter_map(|path| crate::mods::build_mod(path, &[]))
             .collect();
-        available.extend(installed);
+        available.extend(
+            installed
+                .iter()
+                .filter(|item| {
+                    !plan.managed_previous.as_ref().is_some_and(|previous| {
+                        crate::paths::same_target(&item.source_path, previous)
+                    })
+                })
+                .cloned(),
+        );
+        if let Some(previous) = &plan.managed_previous {
+            self.check_reverse_plugin_dependencies(previous, &installed, &available)?;
+        }
         let issues =
             crate::mods::check_requirements(&requirements, &available, self.sources.as_ref());
         if !issues.is_empty() {

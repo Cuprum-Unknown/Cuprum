@@ -35,6 +35,9 @@ pub struct MetadataMod {
     pub dll_version: Option<String>,
     pub dll_names: Vec<String>,
     pub dll_versions: BTreeMap<String, String>,
+    pub bepinex_plugins: BTreeMap<String, String>,
+    pub dll_sha256s: BTreeMap<String, String>,
+    pub archive_sha256: Option<String>,
     pub author: String,
     pub description: String,
     pub links: MetadataLinks,
@@ -57,6 +60,35 @@ pub struct MetadataStatistics {
 }
 
 impl MetadataMod {
+    /// Candidate primary plugins, not a proof of package identity.
+    pub fn own_plugin_candidates(&self) -> Vec<(&str, &str)> {
+        const SHARED: &[&str] = &[
+            "net.cucorelib",
+            "com.rushellxyz.rshlib",
+            "com.vertigo.traplib",
+            "com.deltash.craftingframework",
+            "kef.casualtiesunknown.pluginruntime",
+            "ICEneco.ICEnecoCustomItemAPI",
+            "com.kanisuko.scavsetlib",
+            "lite.npclib",
+        ];
+        let entries: Vec<_> = self
+            .bepinex_plugins
+            .iter()
+            .map(|(guid, version)| (guid.as_str(), version.as_str()))
+            .collect();
+        let primary: Vec<_> = entries
+            .iter()
+            .copied()
+            .filter(|(guid, _)| {
+                !SHARED
+                    .iter()
+                    .any(|shared| shared.eq_ignore_ascii_case(guid))
+            })
+            .collect();
+        if primary.is_empty() { entries } else { primary }
+    }
+
     pub fn image_url(&self) -> Option<&str> {
         self.links.icon.as_deref()
     }
@@ -209,6 +241,15 @@ impl<'de> Deserialize<'de> for MetadataMod {
             dll_version: string_field(&object, "DllVersion"),
             dll_names: string_list(&object, "DllNames"),
             dll_versions: string_map(&object, "DllVersions"),
+            bepinex_plugins: string_map(&object, "BepinexPlugins")
+                .into_iter()
+                .filter(|(guid, version)| !guid.trim().is_empty() && !version.trim().is_empty())
+                .collect(),
+            dll_sha256s: string_map(&object, "DllSHA256s")
+                .into_iter()
+                .filter_map(|(name, value)| valid_sha256(value).map(|digest| (name, digest)))
+                .collect(),
+            archive_sha256: string_field(&object, "SHA256").and_then(valid_sha256),
             author: string_or(&object, "Author", DEFAULT_AUTHOR),
             description: string_or(&object, "Description", DEFAULT_DESCRIPTION),
             links,
@@ -368,6 +409,9 @@ fn is_known_key(key: &str) -> bool {
         "DllVersion",
         "DllNames",
         "DllVersions",
+        "BepinexPlugins",
+        "DllSHA256s",
+        "SHA256",
         "Author",
         "Description",
         "Links",
@@ -428,6 +472,11 @@ fn string_map(object: &Map<String, Value>, name: &str) -> BTreeMap<String, Strin
         .iter()
         .filter_map(|(key, value)| value.as_str().map(|text| (key.clone(), text.to_string())))
         .collect()
+}
+
+fn valid_sha256(value: String) -> Option<String> {
+    (value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| value.to_ascii_lowercase())
 }
 
 fn parse_timestamp(text: &str) -> Option<DateTime<Utc>> {
@@ -652,5 +701,24 @@ mod tests {
         fs::write(cache.state_path(), "[]").unwrap();
         assert_eq!(cache.load_state(), HttpState::default());
         let _ = fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(test)]
+mod identity_evidence_tests {
+    use super::*;
+    #[test]
+    fn parses_plugin_maps_and_validates_hashes_without_guessing_primary_identity() {
+        let hash = "A".repeat(64);
+        let input = serde_json::json!([{"Id":"nexus-1","bepinexPlugins":{"net.cucorelib":"1.1","main.plugin":"4.0.8.3"}, "dllSHA256s":{"main.dll":hash,"bad.dll":"bad"},"SHA256":"invalid"}]);
+        let items = parse_mods(&input.to_string()).unwrap();
+        assert_eq!(
+            items[0].own_plugin_candidates(),
+            vec![("main.plugin", "4.0.8.3")]
+        );
+        assert_eq!(items[0].dll_sha256s["main.dll"], "a".repeat(64));
+        assert_eq!(items[0].dll_sha256s.len(), 1);
+        assert!(items[0].archive_sha256.is_none());
+        assert_eq!(items[0].bepinex_plugins.len(), 2);
     }
 }

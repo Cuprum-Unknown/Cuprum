@@ -25,6 +25,7 @@ pub struct PackagePlan {
     pub(crate) target_existed: bool,
     pub previous: Option<PathBuf>,
     pub managed_previous: Option<PathBuf>,
+    pub replacement: Option<ProfileEntry>,
     pub staging: PathBuf,
     pub files: Vec<PackageFile>,
     pub single: bool,
@@ -206,11 +207,22 @@ pub(crate) fn apply_to_profile(
 ) -> Result<PackageReport, PackageError> {
     let stored = import_package(plan, context.store)?;
     profile.active = true;
-    profile.entries.retain(|entry| entry.mod_id != plan.mod_id);
+    let previous_entry = profile
+        .entries
+        .iter()
+        .find(|entry| entry.mod_id == plan.mod_id || plan.replacement.as_ref() == Some(*entry))
+        .cloned();
+    let thunderstore_update = plan.source.starts_with(crate::thunderstore::SOURCE_PREFIX)
+        && plan.managed_previous.is_some();
+    profile
+        .entries
+        .retain(|entry| entry.mod_id != plan.mod_id && plan.replacement.as_ref() != Some(entry));
     profile.entries.push(ProfileEntry {
         mod_id: plan.mod_id.clone(),
         version: plan.version.clone(),
-        enabled: true,
+        enabled: !thunderstore_update || previous_entry.as_ref().is_none_or(|entry| entry.enabled),
+        automatic: thunderstore_update
+            && previous_entry.as_ref().is_some_and(|entry| entry.automatic),
         source: profile_source.map(str::to_owned),
         dependencies: plan.dependencies.clone(),
         link: None,
@@ -278,10 +290,13 @@ fn check_scope(
         .read_entry(&plan.mod_id, &plan.version)
         .ok_or_else(|| PackageError::MissingPayload(plan.target.clone()))?;
     if deployment_target(&manifest.files, &plan.mod_id, context.plugins_root) != plan.target
-        || context
-            .links
-            .get(&plan.target)
-            .is_some_and(|entry| entry.mod_id != plan.mod_id)
+        || context.links.get(&plan.target).is_some_and(|entry| {
+            entry.mod_id != plan.mod_id
+                && !plan
+                    .replacement
+                    .as_ref()
+                    .is_some_and(|old| old.mod_id == entry.mod_id && old.version == entry.version)
+        })
     {
         return Err(ProfileError::PlanChanged.into());
     }

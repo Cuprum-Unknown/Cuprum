@@ -46,7 +46,12 @@ pub struct RemoteRow {
 impl RemoteRow {
     pub fn row_key(&self) -> String {
         if let Some(package) = &self.thunderstore {
-            return format!("{}|{package:?}|{:?}", self.key, self.thunderstore_version);
+            return format!(
+                "{}|{package:?}|{:?}|{:?}",
+                self.key,
+                self.thunderstore_version,
+                self.installed.as_ref().map(|item| item.row_key())
+            );
         }
         format!(
             "{}|{:?}|{:?}|{:?}|{:?}",
@@ -126,10 +131,20 @@ pub(super) fn merge_catalogues(
                     .find(|item| item.metadata_id.as_deref() == Some(row.id.as_str()))
                     .cloned()
                     .or(installed.take());
-                row.status = installed.as_ref().map(|item| item.status);
-                row.installed_version = installed
-                    .as_ref()
-                    .and_then(|item| item.installed_version.clone());
+                row.status = installed.as_ref().map(|item| {
+                    if item.thunderstore_package.is_some() && !item.disabled {
+                        cuprum_core::mods::ModStatus::Unknown
+                    } else {
+                        item.status
+                    }
+                });
+                row.installed_version = installed.as_ref().and_then(|item| {
+                    if item.thunderstore_package.is_some() {
+                        item.bepinex_version.clone()
+                    } else {
+                        item.installed_version.clone()
+                    }
+                });
                 row.clone()
             });
             RemoteRow {

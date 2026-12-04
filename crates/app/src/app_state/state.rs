@@ -75,6 +75,7 @@ pub struct Ui {
     pub local_import_busy: Signal<bool>,
     pub pending_install: Signal<Option<PendingInstall>>,
     pub thunderstore_recovery: Signal<bool>,
+    pub joint_preview: Signal<Option<Result<cuprum_core::transactions::TransactionPlan, String>>>,
     pub thunderstore_dependency_plan: Signal<Option<cuprum_core::hub::DependencyPlan>>,
     pub dependency_prompt: Signal<Option<DependencyPrompt>>,
     pub update_busy: Signal<Option<String>>,
@@ -153,6 +154,8 @@ impl Ui {
             &mut remote_all,
             &thunderstore_packages,
             &hub.thunderstore_installed(),
+            &hub,
+            &mods,
         );
         let visible = remote_all
             .iter()
@@ -245,6 +248,7 @@ impl Ui {
             local_import_busy: signal(false),
             pending_install: signal(None::<PendingInstall>),
             thunderstore_recovery: signal(matches!(interrupted, Ok(Some(_)))),
+            joint_preview: signal(None),
             thunderstore_dependency_plan: signal(interrupted.ok().flatten()),
             dependency_prompt: signal(None::<DependencyPrompt>),
             update_busy: signal(None::<String>),
@@ -364,6 +368,8 @@ impl Ui {
                 &mut remote,
                 &self.thunderstore_packages.get(),
                 &hub.thunderstore_installed(),
+                &hub,
+                &mods,
             );
             remote
         };

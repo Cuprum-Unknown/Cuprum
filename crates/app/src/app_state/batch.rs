@@ -76,7 +76,7 @@ pub fn updatable_count(ui: &Ui) -> usize {
     ui.local_rows
         .get()
         .iter()
-        .filter(|row| row.can_update())
+        .filter(|row| row.item.thunderstore_package.is_none() && row.can_update())
         .count()
 }
 
@@ -88,7 +88,10 @@ pub fn all_updatable_selected(ui: &Ui) -> bool {
     let rows = ui.local_rows.get();
     let selection = ui.batch_selection.get();
     let mut any = false;
-    for row in rows.iter().filter(|row| row.can_update()) {
+    for row in rows
+        .iter()
+        .filter(|row| row.item.thunderstore_package.is_none() && row.can_update())
+    {
         any = true;
         if !selection.contains(&row.source_key) {
             return false;
@@ -355,7 +358,7 @@ impl Ui {
             .local_rows
             .get()
             .iter()
-            .filter(|row| row.can_update())
+            .filter(|row| row.item.thunderstore_package.is_none() && row.can_update())
             .map(|row| row.source_key.clone())
             .collect();
         self.batch_selection.set(selection);
@@ -392,7 +395,7 @@ impl Ui {
         {
             let hub = self.hub();
             for row in rows.iter() {
-                if !row.can_update() {
+                if row.item.thunderstore_package.is_some() || !row.can_update() {
                     continue;
                 }
                 if mode == BatchMode::Selected && !selection.contains(&row.source_key) {

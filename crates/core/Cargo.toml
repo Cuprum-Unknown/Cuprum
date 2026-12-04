@@ -17,6 +17,7 @@ flate2 = "1"
 rars = "0.12"
 sevenz-rust = { version = "0.6", default-features = false }
 zip = "9"
+resolvo = "=0.12.2"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "gzip"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

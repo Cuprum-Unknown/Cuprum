@@ -33,7 +33,7 @@ impl Hub {
             .ok_or(HubError::ManagedByProfile)?;
         let entry = profile.entries[index].clone();
         let count = self.set_profile_entry_enabled(item, enabled, (profile, index))?;
-        let updated = if enabled {
+        let mut updated = if enabled {
             self.build_sourced_profile_mod(&entry, &item.source_path)
                 .or_else(|| mods::build_mod(&item.source_path, &self.metadata))
         } else {
@@ -49,6 +49,9 @@ impl Hub {
                     )
                 })
         };
+        if let (Some(item), Ok(plugins)) = (updated.as_mut(), self.plugins_dir()) {
+            self.annotate_thunderstore_versions(&plugins, std::slice::from_mut(item));
+        }
         Ok((count, updated))
     }
 

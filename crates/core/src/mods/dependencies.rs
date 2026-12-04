@@ -112,6 +112,13 @@ pub(crate) fn missing_labels(
 }
 
 fn installed_version(item: &InstalledMod) -> Option<&str> {
+    if item.thunderstore_package.is_some() {
+        return item
+            .bepinex_version
+            .as_deref()
+            .or(item.assembly_version.as_deref())
+            .filter(|value| !value.trim().is_empty());
+    }
     item.installed_version
         .as_deref()
         .or(item.bepinex_version.as_deref())
@@ -234,6 +241,7 @@ mod tests {
 
     fn installed(name: &str, version: Option<&str>, guid: Option<&str>) -> InstalledMod {
         InstalledMod {
+            thunderstore_package: None,
             name: name.to_owned(),
             installed_version: version.map(str::to_owned),
             assembly_version: None,

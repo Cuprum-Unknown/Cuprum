@@ -1,6 +1,6 @@
 # Cuprum 路线图
 
-更新于 2026-11-30。新任务先从[功能索引](FEATURES.md)进入，具体约束随模块文档维护。旧方案和回归记录可从[归档索引](archive/README.md)查阅。
+更新于 2026-12-05。新任务先从[功能索引](FEATURES.md)进入，具体约束随模块文档维护。旧方案和回归记录可从[归档索引](archive/README.md)查阅。
 
 ## 当前基线
 
@@ -8,7 +8,7 @@
 | --- | --- |
 | 模组管理 | 支持 GitHub、Nexus、本地文件与 Thunderstore。常规单包经暂存、Store、Plugins、Links、活动档案落地。档案切换会复核已确认的操作。见[安装](core/install/overview.md)、[档案部署](core/profiles/overview.md)。 |
 | GitHub 备用线路 | 服务设置可启用公开 Release 的 GH-Proxy 回退。独立处理版本查询和资产下载，代理资产在解包前核对可信摘要。见[GitHub Releases](core/github/overview.md)。 |
-| Thunderstore | 已接精确版本、依赖预览、多包写入与离线续装。新增包依赖安装有独立续装记录。见[Thunderstore](core/thunderstore/overview.md)。 |
+| Thunderstore | 已接精确版本、依赖预览、多包写入与离线续装。同源单包更新与已缓存完整载荷复用已接入，待实装验收。新增包依赖安装有独立续装记录。见[Thunderstore](core/thunderstore/overview.md)。 |
 | 内容库迁移 | 「模组档案 → 内容库迁移」支持保留原文件，或逐项确认后从 GitHub 重装。成功项汇入同一个 `adopt_*` 档案。见[迁移](core/adopt/overview.md)。 |
 | 联机 | EasyTier 2.6.4、C1 房间码、房主发现、客人回环转发和 Bridge 端口读数已接线。完整双机、实装插件与 QuickTest 的适用范围仍需验收。见[联机](core/multiplayer/overview.md)、[双机工单](bridge/w4-tickets/README.md)。 |
 | 游戏与加载器 | Steam 启动、游戏目录识别与 BepInEx 本体准备和安装各有入口。见[启动](core/launch/overview.md)、[BepInEx 安装](core/install/overview.md#bepinex-本体)。 |
@@ -26,7 +26,26 @@
 - **模组浏览、CUR 与已安装（E、Y）。** 三个独立侧栏入口已接线。模组浏览默认 Thunderstore，可切换 Nexus。详情在宽窗并排显示，窄窗独立显示。Thunderstore 缓存目录可用时可查看版本与依赖，说明和更新日志按需读取。
 - 核对搜索及平台位置保留、窄窗返回和焦点恢复、安装后状态同步、断网管理，以及 CUR 中原有清单条目的可达性。社区配方格式与发布流程继续单独评审。
 
+## Thunderstore 后续验收
+
+- 验证真实包的同源更新、禁用项、共享 Store、反向依赖、跨源完整载荷匹配及版本未知；确认失败时原部署不被误覆盖。
+- 独立身份目录与显式同路径单插件迁移已接入；仍需真实模组验收。未有可信缓存或显式映射的跨源识别、跨路径迁移、联合依赖更新及批量更新仍待后续评审。
+
+## 第三轮基础（已批准）
+
+- 不接入 Metadata-generator 的 Thunderstore JSON；读取已有 Nexus 元数据的插件 GUID、版本和摘要，仅作候选证据。
+- 先实现[只读事务模型](core/transactions/overview.md)与精确依赖图；后续求解器选型、任务中心接线和 Generation 部署衔接尚待评审。
+
 ## 待审提案
+
+
+- **只读联合求解器（已批准实验，预览已接入）。** 推荐先验证 Resolvo 0.12.2（BSD-3-Clause，Rust 1.85.1+），备选 PubGrub 0.4.0（MPL-2.0，Rust 1.92+），避免自行实现回溯求解。
+  Resolvo 的 union requirements、constrains、locked/favored 候选更直接表达跨源提供、冲突、固定版本；PubGrub 同样可表达，但需要虚拟包及额外编码。两者为 Rust 库，不需 C++ 求解器；实际二进制增量及平台构建尚未测量。
+  先用独立的内存适配器验证官方 Thunderstore 精确版本、已安装包强制保留、禁止降级及隐式换源、已验证本地提供者；求解输出转换为现有 TransactionPlan，不写磁盘。
+  已安装包为硬需求，当前版本是偏好而不是锁；明确选定版本才锁定。未知来源证据不自动生成等价关系；不保证全局最少变更。
+  已完成内存适配器和任务中心只读预览，锁文件增加 13 个包（含 Resolvo 本体），未更新已有包版本；release 体积和 Windows 尚未测量。
+  验收覆盖联合升级、无解链、多个提供者、禁用包、重复 GUID、未知版本、取消与确定性；先测依赖树、release 体积及 Linux/Windows 构建，再决定正式接入。参考 [Resolvo](https://github.com/prefix-dev/resolvo)、[PubGrub](https://github.com/pubgrub-rs/pubgrub)。
+
 
 - **档案切换恢复（Z3、Z8）。** 在写入 Plugins 前记录已确认操作与原状态，完成账本和活动档案提交后清理。恢复时核对记录、账本和磁盘，碰到确认范围变化或未知文件时保留现场供用户决定。
 - **档案写入边界。** 将从当前部署建档、改名、删除和应用的约束放在 core 用例中，界面负责确认与展示。实施前明确入口与错误报告，覆盖档案激活标记和现有持久化数据。
@@ -37,6 +56,12 @@
   首次启用须确认迁移范围并保留可恢复的原 Plugins。散装插件仅经显式选取纳入档案，Bridge 作为显式插件记录随快照部署。首版隔离插件集合，BepInEx 本体、patchers、可写配置和存档由游戏安装共享。
   验收先验证两个档案互切、关闭 Cuprum 后经 Steam 启动、回滚和首次迁移恢复。普通安装、更新、启停、Thunderstore 多包及 Bridge 统一接入快照流程后再开放迁移。临时目录覆盖提交前后强退、磁盘不足、并发写入、异卷 Store、大小写冲突和旧档案升级。
 - **GitHub 备用线路验收（Y5、Y6）。** 使用公开清单中的样本验证各阶段独立回退、代理请求无凭据、HTTP 与本地错误不触发回退、摘要缺失或不符时停止，以及正常安装和更新。若要覆盖 API 和资产均无法直连时的自动安装，另审由独立可信索引提供精确版本及摘要的方案。
+
+## 正式版前准备（不抢占核心稳定化）
+
+- **发布门槛。** 当前不急于正式发布；优先验证安装、更新、档案切换、事务恢复、联机及跨平台体验，待主要功能稳定后再安排正式版。预发布不等于免除第三方服务注册或其他合规义务。
+- **Nexus OAuth 与应用注册（调研完成，待审）。** 参考[UCU OAuth 调研](third-party/ucu-nexus-oauth.md)，现有 API Key 测试流程暂不改动。稳定测试构建就绪后按 Nexus 政策申请 Cuprum 自有应用身份，再评审 OAuth PKCE、回调、令牌刷新和跨平台凭据存储的库选型及安全边界。
+  不复用其他应用身份，不放宽 Premium 权限或绕过下载入口；真实授权和 Linux / Windows 验收通过后再纳入正式版。当前不实施、不申请注册、不增加依赖。
 
 ## 远期方向
 

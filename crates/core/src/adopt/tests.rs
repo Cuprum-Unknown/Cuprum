@@ -7,6 +7,7 @@ use std::fs;
 
 fn installed(name: &str, source: PathBuf, version: Option<&str>, disabled: bool) -> InstalledMod {
     InstalledMod {
+        thunderstore_package: None,
         name: name.to_owned(),
         installed_version: version.map(str::to_owned),
         assembly_version: None,

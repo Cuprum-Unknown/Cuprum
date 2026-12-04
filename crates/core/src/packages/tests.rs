@@ -70,6 +70,7 @@ impl Case {
             target,
             previous,
             managed_previous: None,
+            replacement: None,
             staging,
             files: packaged,
             single,

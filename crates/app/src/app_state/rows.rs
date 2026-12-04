@@ -101,6 +101,9 @@ impl LocalModRow {
         if self.item.disabled {
             return false;
         }
+        if self.item.thunderstore_package.is_some() {
+            return self.item.status == ModStatus::OutOfDate;
+        }
         let has_source = self.item.metadata_id.is_some() || self.source.repo.is_some();
         if !has_source {
             return false;
@@ -183,6 +186,19 @@ pub(super) fn build_local_rows(
 }
 
 fn build_source_row(input: SourceInput<'_>) -> SourceRow {
+    if let Some(id) = &input.item.thunderstore_package {
+        return SourceRow {
+            text: format!("Thunderstore · {id}"),
+            warning: false,
+            can_check: false,
+            repo: None,
+            options: Vec::new(),
+            pinned: None,
+            effective: None,
+            release_version: None,
+            asset: None,
+        };
+    }
     let stems = dll_stems(input.item);
     let local = LocalMod {
         guid: input.item.guid.as_deref(),
@@ -265,6 +281,9 @@ fn build_source_row(input: SourceInput<'_>) -> SourceRow {
 }
 
 pub(super) fn source_key(item: &InstalledMod) -> String {
+    if let Some(id) = &item.thunderstore_package {
+        return format!("thunderstore:{}", id.to_ascii_lowercase());
+    }
     let stems = dll_stems(item);
     mod_key(item.guid.as_deref(), &stems)
         .unwrap_or_else(|| format!("name:{}", item.name.to_lowercase()))
@@ -394,9 +413,20 @@ pub(super) fn build_nexus_rows(
                     .ok()
                     .filter(|id| *id > 0)
                     .map(|id| id.to_string()),
-                status: installed.map(|installed| installed.status),
-                installed_version: installed
-                    .and_then(|installed| installed.installed_version.clone()),
+                status: installed.map(|installed| {
+                    if installed.thunderstore_package.is_some() && !installed.disabled {
+                        ModStatus::Unknown
+                    } else {
+                        installed.status
+                    }
+                }),
+                installed_version: installed.and_then(|installed| {
+                    if installed.thunderstore_package.is_some() {
+                        installed.bepinex_version.clone()
+                    } else {
+                        installed.installed_version.clone()
+                    }
+                }),
             }
         })
         .collect()

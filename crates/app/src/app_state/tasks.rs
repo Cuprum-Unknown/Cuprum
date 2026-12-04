@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
+mod joint_preview;
 mod thunderstore;
 pub(super) use thunderstore::thunderstore_dependency_line;
 
@@ -46,6 +47,7 @@ pub enum TaskAction {
     DismissDependencies,
     ApplyThunderstoreDependencies { confirm_local: bool },
     DismissThunderstoreDependencies,
+    DismissJointPreview,
     ApplyBepInEx,
     CancelBepInEx,
     UpdateSelected,
@@ -180,6 +182,7 @@ pub fn bytes_label(bytes: u64) -> String {
 
 pub fn attention_count(ui: &Ui) -> usize {
     let mut count = blocker_cards(ui).len() + ui.task_failures.get().len();
+    count += usize::from(ui.joint_preview.get().is_some());
     count += usize::from(ui.thunderstore_dependency_plan.get().is_some());
     count += usize::from(ui.dependency_prompt.get().is_some() && ui.remote_busy.get().is_none());
     count += usize::from(ui.pending_install.get().is_some() && !ui.apply_running.get());
@@ -189,12 +192,12 @@ pub fn attention_count(ui: &Ui) -> usize {
 
 pub fn cards(ui: &Ui) -> Vec<TaskCard> {
     let mut cards = blocker_cards(ui);
+    if let Some(result) = ui.joint_preview.get() {
+        cards.push(joint_preview::card(result));
+    }
     if let Some(plan) = ui.thunderstore_dependency_plan.get() {
-        let mut card = thunderstore::card(
-            plan,
-            ui.install_preparing(),
-            ui.thunderstore_recovery.get(),
-        );
+        let mut card =
+            thunderstore::card(plan, ui.install_preparing(), ui.thunderstore_recovery.get());
         append_thunderstore_failure(ui, &mut card);
         cards.push(card);
     }

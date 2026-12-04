@@ -261,7 +261,7 @@ impl Hub {
                 installed.source_path.display()
             ));
         }
-        Ok(PackagePlan {
+        let plan = PackagePlan {
             mod_id,
             version,
             source: source.to_string(),
@@ -270,11 +270,16 @@ impl Hub {
             target,
             previous,
             managed_previous,
+            replacement: None,
             staging: staged.staging_root.clone(),
             files,
             single: matches!(deployment, profiles::Deployment::File(_)),
             warnings,
-        })
+        };
+        if self.catalogs.identities.for_alias(source).is_some() {
+            self.check_identity_conflicts(&plan, &self.scan_mods()?)?;
+        }
+        Ok(plan)
     }
 
     fn package_files_without_duplicates(
@@ -435,6 +440,9 @@ impl Hub {
             self.check_local_import(plan, &plugins, true)?;
         } else if thunderstore {
             self.check_thunderstore_plan(plan, &plugins, true)?;
+        }
+        if !thunderstore && self.catalogs.identities.for_alias(&plan.source).is_some() {
+            self.check_identity_conflicts(plan, &self.scan_mods()?)?;
         }
         let backup = self.backup_root();
         let report = packages::apply(

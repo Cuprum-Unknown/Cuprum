@@ -17,3 +17,15 @@
 约定来源：[Thunderstore 服务端](https://github.com/thunderstore-io/Thunderstore) · [包格式](https://wiki.thunderstore.io/mods/creating-a-package) · [BepInEx 目录](https://wiki.thunderstore.io/mods/packaging-your-mods)。
 
 模组浏览默认展示 Thunderstore，页内可切换到 Nexus。Cuprum 可把已部署的 CUCoreLib 识别为 `Jimmyking-CUCoreLib` 的本地提供者。匹配使用 DLL 中的 BepInEx GUID `net.cucorelib` 与插件版本，其中上游源码的 `1.1` 对应包版本 `1.1.0`。若 Store 已有同版本 Thunderstore 包，Cuprum 先校验 Store，再按完整部署文件清单和 SHA-256 比对本地内容。一致时可直接复用。仅 GUID 与插件版本吻合时，任务中心显示候选版本和路径，玩家须明确确认复用。确认绑定本次计划中的 DLL SHA-256。旧版中断记录里的本地路径须在续装时重新确认。版本不一致、无法确认身份或部署、以及同时检测到多个启用候选时报告路径。确认与续装时重新检查。
+
+同源更新按发布版本比较，复用单包确认与 Store 替换流程；不允许降级或隐式切换来源。更新前复核原部署及档案中的反向精确依赖，保留原 Store 版本、启停和自动安装标记。首版不联合更新其他包。插件依赖仍读取 DLL 的 BepInEx 版本而非发布版本。
+
+其他包在 Store 存在对应来源及精确版本时，可通过完整载荷比对识别已部署的等价提供者；同名文件不能单独作为证据，多个一致候选也拒绝自动选择。未缓存、未建立显式映射的跨源依赖仍不能自动复用。
+
+第二轮将跨源 GUID 与版本规则移入独立身份目录。无明确 provides 时只有完整载荷一致可验证复用；匹配 GUID 和显式版本仍须用户确认。
+
+身份目录允许对已知包声明双向 conflicts，安装和多包 staging 复核启用的插件实际 GUID 及来源包身份。显式迁移入口仅允许单 DLL、活动档案中唯一启用的受管来源、replaces 授权、GUID 与选中版本 provides 一致、相同部署路径。任务中心展示原来源、版本、路径和新来源，确认时重新验证旧档案条目，保留旧 Store 版本。其他布局、散装包和未知版本不自动迁移。
+
+已登记的 GitHub / Nexus aliases 在准备及应用时同样检查预期 GUID 与身份冲突；未登记来源不从名称推断身份。
+
+联合升级只读原型由 Hub::preview_thunderstore_transaction 生成目标档案和变更图，调用现有载荷验证及身份目录。已接入独立只读预览卡，仍未接入 apply；现行单包更新和多包续装行为不变。
