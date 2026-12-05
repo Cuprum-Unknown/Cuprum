@@ -270,6 +270,7 @@ impl Ui {
                     hub.apply_package(&package)
                 })
                 .await;
+                ui.joint_recovery.set(ui.hub().joint_recovery_pending());
                 let operation = if pending.is_local() {
                     "task.issue_import"
                 } else if pending.is_thunderstore() {

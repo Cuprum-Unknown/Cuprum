@@ -39,3 +39,5 @@ core 里唯一允许发起 HTTP 的模块。app 不联网，也不调用 nsh 的
 ## 常量出处
 
 超时与 UA 见 docs/FEATURES.md U8 与上游 UniversalMetadataService.cs / HubConfigService.cs；重定向上限与 https 校验见 docs/FEATURES.md U8。分块 32 KiB（`DOWNLOAD_CHUNK_BYTES`）只决定回调频率，不改变传输语义。
+
+联合升级可将取消标志传入下载，在读块边界停止并沿用现有临时下载清理；阻塞网络读仍受请求超时约束。未使用 HTTP Range。已完整验证入库的包由联合执行器维护独立验证记录，重试时核对完整 Store 清单后复用。

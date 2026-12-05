@@ -27,7 +27,9 @@ impl Hub {
         item: &InstalledMod,
         enabled: bool,
     ) -> Result<(usize, Option<InstalledMod>), HubError> {
-        self.check_link_index()?;
+        if !self.generation_active()? {
+            self.check_link_index()?;
+        }
         let (_, profile, index) = self
             .profile_entry_index(&item.source_path)
             .ok_or(HubError::ManagedByProfile)?;
@@ -190,6 +192,9 @@ impl Hub {
     }
 
     pub fn plan_profile(&self, name: &str) -> Result<Vec<ApplyOp>, HubError> {
+        if self.generation_active()? {
+            return self.plan_generation_profile(name);
+        }
         let profile = self
             .profiles
             .load(name)
@@ -225,6 +230,9 @@ impl Hub {
         name: &str,
         confirmed: &[ApplyOp],
     ) -> Result<ApplyReport, HubError> {
+        if self.generation_active()? {
+            return self.apply_generation_profile(name, confirmed);
+        }
         self.ensure_game_closed()?;
         let ops = self.plan_profile(name)?;
         if ops != confirmed {

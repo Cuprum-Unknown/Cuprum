@@ -14,6 +14,7 @@ mod scan;
 
 pub use dependencies::{DependencyIssue, IssueKind};
 pub(crate) use dependencies::{check_requirements, requirements_for};
+pub(crate) use dotnet::bridge_protocol;
 pub(crate) use dotnet::read_dll as read_dll_evidence;
 pub use mutations::{
     DeleteScope, delete_all, delete_all_scope, delete_mod, delete_scope, set_all_enabled,

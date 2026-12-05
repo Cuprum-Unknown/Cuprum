@@ -144,7 +144,11 @@ impl Hub {
         plan: &PackagePlan,
         plugins: &Path,
     ) -> Result<(), HubError> {
-        self.check_link_index()?;
+        if self.generation_active()? {
+            self.check_pending_install()?;
+        } else {
+            self.check_link_index()?;
+        }
         let profile = packages::active_or_default(&self.profiles, &self.links)?;
         let mut expected = plan.clone();
         expected.replacement = None;

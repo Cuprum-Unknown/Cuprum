@@ -32,6 +32,8 @@ pub struct StoreEntry {
     pub source: String,
     pub installed_at: String,
     pub files: Vec<StoreFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub directories: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,8 +116,8 @@ impl Store {
         version: &str,
         source: &str,
     ) -> Result<StoredMod, StoreError> {
-        let files = scan_source(src)?;
-        self.import_files(files, src, mod_id, version, source)
+        let (files, directories) = scan_tree(src)?;
+        self.import_files(files, Some(directories), src, mod_id, version, source)
     }
 
     pub fn import_file(
@@ -149,12 +151,13 @@ impl Store {
             relative: name.to_owned(),
             absolute: src.to_path_buf(),
         }];
-        self.import_files(files, src, mod_id, version, source)
+        self.import_files(files, None, src, mod_id, version, source)
     }
 
     fn import_files(
         &self,
         files: Vec<SourceFile>,
+        directories: Option<Vec<String>>,
         src: &Path,
         mod_id: &str,
         version: &str,
@@ -166,7 +169,8 @@ impl Store {
         if !is_valid_component(version) {
             return Err(StoreError::InvalidVersion(version.to_owned()));
         }
-        if files.is_empty() {
+        if files.is_empty() && !matches!(source, "legacy:directory" | "legacy:preserved-directory")
+        {
             return Err(StoreError::EmptySource(src.to_path_buf()));
         }
         let version_dir = self.version_dir(mod_id, version);
@@ -176,7 +180,14 @@ impl Store {
         }
         let temporary = version_dir.join(TEMPORARY_DIR);
         let payload = version_dir.join(PAYLOAD_DIR);
-        let manifest = match copy_manifest(&files, &temporary) {
+        let manifest = match (|| {
+            fs::create_dir_all(&temporary).map_err(|e| io_error(&temporary, e))?;
+            for directory in directories.iter().flatten() {
+                let dest = temporary.join(directory);
+                fs::create_dir_all(&dest).map_err(|e| io_error(&dest, e))?;
+            }
+            copy_manifest(&files, &temporary)
+        })() {
             Ok(manifest) => manifest,
             Err(error) => {
                 discard(&temporary);
@@ -191,6 +202,7 @@ impl Store {
             source: source.to_owned(),
             installed_at: Utc::now().to_rfc3339(),
             files: manifest,
+            directories,
         };
         if let Err(error) = write_entry(&version_dir, &entry) {
             discard(&version_dir);
@@ -292,6 +304,66 @@ impl Store {
         Ok(())
     }
 
+    pub(crate) fn verified_gc_entry(&self, item: &StoredMod) -> Result<StoreEntry, StoreError> {
+        let version = self.version_dir(&item.mod_id, &item.version);
+        for path in [
+            self.root.clone(),
+            self.mods_root(),
+            self.mods_root().join(&item.mod_id),
+            version.clone(),
+            version.join(PAYLOAD_DIR),
+        ] {
+            let metadata = fs::symlink_metadata(&path).map_err(|error| io_error(&path, error))?;
+            if crate::paths::is_link(&metadata) || !metadata.is_dir() {
+                return Err(io_error(
+                    &path,
+                    io::Error::other("not an ordinary Store directory"),
+                ));
+            }
+        }
+        let manifest = version.join(ENTRY_FILE);
+        let metadata =
+            fs::symlink_metadata(&manifest).map_err(|error| io_error(&manifest, error))?;
+        if crate::paths::is_link(&metadata)
+            || !metadata.is_file()
+            || item.path != version.join(PAYLOAD_DIR)
+        {
+            return Err(io_error(&version, io::Error::other("invalid Store entry")));
+        }
+        for child in fs::read_dir(&version).map_err(|error| io_error(&version, error))? {
+            let child = child.map_err(|error| io_error(&version, error))?;
+            if child.file_name() != ENTRY_FILE && child.file_name() != PAYLOAD_DIR {
+                return Err(io_error(
+                    &child.path(),
+                    io::Error::other("unexpected Store version contents"),
+                ));
+            }
+        }
+        let entry = self
+            .read_entry(&item.mod_id, &item.version)
+            .ok_or_else(|| io_error(&manifest, io::Error::other("unreadable Store entry")))?;
+        verify_payload(&item.path, &entry)
+            .map_err(|path| io_error(&path, io::Error::other("Store payload changed")))?;
+        if entry.directories.is_none() {
+            let (_, actual) = scan_tree(&item.path)?;
+            let mut expected = std::collections::BTreeSet::new();
+            for file in &entry.files {
+                let mut parent = Path::new(&file.path).parent();
+                while let Some(dir) = parent.filter(|dir| !dir.as_os_str().is_empty()) {
+                    expected.insert(dir.to_string_lossy().replace('\\', "/"));
+                    parent = dir.parent();
+                }
+            }
+            if expected.into_iter().collect::<Vec<_>>() != actual {
+                return Err(io_error(
+                    &item.path,
+                    io::Error::other("untracked Store directories"),
+                ));
+            }
+        }
+        Ok(entry)
+    }
+
     pub fn total_bytes(&self) -> u64 {
         self.list()
             .map(|mods| mods.iter().map(|stored| stored.size_bytes).sum())
@@ -332,7 +404,7 @@ fn is_plain_directory(entry: &fs::DirEntry) -> bool {
     entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false)
 }
 
-fn scan_source(src: &Path) -> Result<Vec<SourceFile>, StoreError> {
+fn scan_tree(src: &Path) -> Result<(Vec<SourceFile>, Vec<String>), StoreError> {
     let metadata = fs::symlink_metadata(src).map_err(|error| io_error(src, error))?;
     if crate::paths::is_link(&metadata) {
         return Err(StoreError::SourceSymlink(src.to_path_buf()));
@@ -344,6 +416,7 @@ fn scan_source(src: &Path) -> Result<Vec<SourceFile>, StoreError> {
         ));
     }
     let mut files = Vec::new();
+    let mut directories = Vec::new();
     let mut pending: Vec<(PathBuf, Vec<String>)> = vec![(src.to_path_buf(), Vec::new())];
     while let Some((directory, segments)) = pending.pop() {
         let entries = fs::read_dir(&directory).map_err(|error| io_error(&directory, error))?;
@@ -367,6 +440,10 @@ fn scan_source(src: &Path) -> Result<Vec<SourceFile>, StoreError> {
                 return Err(StoreError::SourceSymlink(path));
             }
             if metadata.is_dir() {
+                if directories.len() == MAX_ENTRIES {
+                    return Err(StoreError::TooManyFiles { path });
+                }
+                directories.push(child.join("/"));
                 pending.push((path, child));
                 continue;
             }
@@ -390,11 +467,13 @@ fn scan_source(src: &Path) -> Result<Vec<SourceFile>, StoreError> {
         }
     }
     files.sort_by(|left, right| left.relative.cmp(&right.relative));
-    Ok(files)
+    directories.sort();
+    Ok((files, directories))
 }
 
 pub(crate) fn scan_source_paths(src: &Path) -> Result<Vec<String>, StoreError> {
-    Ok(scan_source(src)?
+    Ok(scan_tree(src)?
+        .0
         .into_iter()
         .map(|file| file.relative)
         .collect())
@@ -460,16 +539,26 @@ fn write_entry(version_dir: &Path, entry: &StoreEntry) -> Result<(), StoreError>
 }
 
 pub(crate) fn verify_payload(root: &Path, entry: &StoreEntry) -> Result<(), PathBuf> {
-    let mut actual = scan_source_paths(root)
-        .map_err(|_| root.to_path_buf())?
+    let (files, directories) = scan_tree(root).map_err(|_| root.to_path_buf())?;
+    if entry
+        .directories
+        .as_ref()
+        .is_some_and(|expected| expected != &directories)
+    {
+        return Err(root.to_path_buf());
+    }
+    let mut actual = files
         .into_iter()
+        .map(|file| file.relative)
         .collect::<std::collections::BTreeSet<_>>();
     for file in &entry.files {
         if !actual.remove(&file.path) {
             return Err(root.to_path_buf());
         }
         let path = root.join(&file.path);
-        if hash_file(&path).as_ref().ok() != Some(&file.sha256) {
+        if fs::metadata(&path).ok().map(|metadata| metadata.len()) != Some(file.len)
+            || hash_file(&path).as_ref().ok() != Some(&file.sha256)
+        {
             return Err(path);
         }
     }

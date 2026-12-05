@@ -131,3 +131,5 @@ app 已接线（W2/W3）：`Ui::watch_bridge` 每 2 秒通过 `Hub::poll_bridge`
 - `perms.changed`、游戏侧上行 evt（C# 尚未发）、多会话并行、重试/取消。
 - 权限确认对话框与 W8 的设置界面。
 - C# 插件真机加载与命令语义验证；AF_UNIX 传输未采用，保持 TCP 回环。
+
+隔离部署模式下 Bridge 是来源 cuprum:bridge 的运行时包，固定目标 CuprumBridge。安装仍要求两 DLL 和匹配 GUID；部署前从 Core 程序集的 CuprumBridge.Protocol 常量读 Major/Minor，匹配宿主协议，运行时仍执行既有握手与能力校验。发行版本来自插件元数据而非协议版本；同版本异载荷拒绝覆盖，旧载荷保留供回滚。首次迁移保留现有 Bridge，不自动更新。

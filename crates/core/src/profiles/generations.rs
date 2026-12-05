@@ -14,7 +14,9 @@ use crate::store::{self, Store, StoreEntry, StoreFile};
 use crate::{links, mods, paths};
 
 mod activation;
+mod mutable;
 pub use activation::MigrationPreview;
+pub(crate) use activation::{OriginalEntry, collect_original};
 
 const DIRECTORY: &str = ".cuprum-deployments";
 const PLUGINS: &str = "plugins";
@@ -44,6 +46,10 @@ struct Unit {
     target: String,
     directory: bool,
     files: Vec<StoreFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    directories: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    mutable_link: bool,
 }
 
 impl Generation {
@@ -67,10 +73,14 @@ impl GenerationStore {
     pub fn build(&self, profile: &Profile, store: &Store) -> Result<Generation, ProfileError> {
         require_identity(profile)?;
         let _lock = self.lock()?;
+        let active = self.active_id()?;
+        if let Some(id) = &active {
+            self.ensure_mutable_saved(id)?;
+        }
         let id = new_id("generation");
         let staging = self.root().join(format!(".{id}.staging"));
         at(&staging, fs::create_dir(&staging))?;
-        let result = self.build_into(profile, store, &id, &staging);
+        let result = self.build_into(profile, store, &id, &staging, active.is_some());
         if result.is_err() {
             let _ = fs::remove_dir_all(&staging);
         }
@@ -83,6 +93,7 @@ impl GenerationStore {
         store: &Store,
         id: &str,
         staging: &Path,
+        shared_resources: bool,
     ) -> Result<Generation, ProfileError> {
         let plugins = staging.join(PLUGINS);
         at(&plugins, fs::create_dir(&plugins))?;
@@ -93,12 +104,24 @@ impl GenerationStore {
             if !mods.insert(entry.mod_id.to_ascii_lowercase()) {
                 return Err(ProfileError::DuplicateMod(entry.mod_id.clone()));
             }
-            let (unit, source) = deployment_unit(store, &entry.mod_id, &entry.version)?;
+            if let Some(source) = &entry.source
+                && !store
+                    .read_entry(&entry.mod_id, &entry.version)
+                    .is_some_and(|manifest| &manifest.source == source)
+            {
+                return Err(invalid(
+                    store.root(),
+                    "profile source differs from Store manifest",
+                ));
+            }
+            let (mut unit, source) = deployment_unit(store, &entry.mod_id, &entry.version)?;
             let target = plugins.join(&unit.target);
             if !targets.insert(unit.target.to_lowercase()) {
                 return Err(ProfileError::DuplicateTarget(target));
             }
-            if unit.directory {
+            if mutable::is_resource(entry) && shared_resources {
+                self.link_mutable(profile, &mut unit, &source, &target)?;
+            } else if unit.directory {
                 links::copy_tree(&source, &target)?;
             } else {
                 links::copy_file(&source, &target)?;
@@ -114,7 +137,7 @@ impl GenerationStore {
             profile,
             units,
         };
-        verify_plugins(&plugins, &generation.units)?;
+        verify_plugins(&plugins, &generation.units, &generation.profile)?;
         let file = staging.join(MANIFEST);
         let data = serde_json::to_vec_pretty(&generation).map_err(io::Error::other);
         at(&file, crate::atomic::replace(&file, &at(&file, data)?))?;
@@ -127,12 +150,29 @@ impl GenerationStore {
 
     pub fn verify(&self, id: &str) -> Result<Generation, ProfileError> {
         let value = self.read_generation(id)?;
-        verify_plugins(&self.generation_path(id)?.join(PLUGINS), &value.units)?;
+        verify_plugins(
+            &self.generation_path(id)?.join(PLUGINS),
+            &value.units,
+            &value.profile,
+        )?;
         Ok(value)
+    }
+
+    pub(crate) fn verified_plugins(&self, id: &str) -> Result<PathBuf, ProfileError> {
+        self.verify(id)?;
+        Ok(self.generation_path(id)?.join(PLUGINS))
     }
 
     pub fn history(&self, profile: &Profile) -> Result<Vec<Generation>, ProfileError> {
         require_identity(profile)?;
+        Ok(self
+            .all_generations()?
+            .into_iter()
+            .filter(|generation| generation.profile.id == profile.id)
+            .collect())
+    }
+
+    pub(crate) fn all_generations(&self) -> Result<Vec<Generation>, ProfileError> {
         let root = self.root();
         match fs::symlink_metadata(&root) {
             Ok(_) => require_directory(&root)?,
@@ -146,9 +186,7 @@ impl GenerationStore {
                 && valid_id(&id, "generation")
             {
                 let generation = self.read_generation(&id)?;
-                if generation.profile.id == profile.id {
-                    generations.push(generation);
-                }
+                generations.push(generation);
             }
         }
         generations.sort_by(|left, right| right.id.cmp(&left.id));
@@ -226,7 +264,7 @@ fn deployment_unit(
             "Store payload has escaped the content library",
         ));
     }
-    validate_file_paths(&payload, &manifest.files)?;
+    validate_file_paths(&payload, &manifest.files, manifest.directories.as_deref())?;
     let (layout, source) = verified_deployment_source(payload, &manifest)
         .map_err(|path| invalid(&path, "Store payload failed verification"))?;
     let (target, directory) = match layout {
@@ -243,17 +281,28 @@ fn deployment_unit(
             target,
             directory,
             files: manifest.files,
+            directories: manifest.directories,
+            mutable_link: false,
         },
         source,
     ))
 }
 
-fn validate_file_paths(root: &Path, files: &[StoreFile]) -> Result<(), ProfileError> {
+fn validate_file_paths(
+    root: &Path,
+    files: &[StoreFile],
+    directories: Option<&[String]>,
+) -> Result<(), ProfileError> {
     let mut entries = BTreeMap::new();
     let mut leaves = BTreeSet::new();
-    for file in files {
+    for path in files.iter().map(|file| (file.path.as_str(), true)).chain(
+        directories
+            .into_iter()
+            .flatten()
+            .map(|dir| (dir.as_str(), false)),
+    ) {
         let mut relative = String::new();
-        for part in file.path.split('/') {
+        for part in path.0.split('/') {
             if !crate::install::is_safe_component(part)
                 || part.contains('\\')
                 || part.chars().any(char::is_control)
@@ -270,14 +319,14 @@ fn validate_file_paths(root: &Path, files: &[StoreFile]) -> Result<(), ProfileEr
                 return Err(ProfileError::DuplicateTarget(root.join(&relative)));
             }
         }
-        if !leaves.insert(file.path.as_str()) {
-            return Err(ProfileError::DuplicateTarget(root.join(&file.path)));
+        if path.1 && !leaves.insert(path.0) {
+            return Err(ProfileError::DuplicateTarget(root.join(path.0)));
         }
     }
     Ok(())
 }
 
-fn verify_plugins(root: &Path, units: &[Unit]) -> Result<(), ProfileError> {
+fn verify_plugins(root: &Path, units: &[Unit], profile: &Profile) -> Result<(), ProfileError> {
     require_directory(root)?;
     let mut expected = BTreeSet::new();
     let mut folded = BTreeSet::new();
@@ -291,7 +340,19 @@ fn verify_plugins(root: &Path, units: &[Unit]) -> Result<(), ProfileError> {
         }
         expected.insert(std::ffi::OsString::from(&unit.target));
         let target = root.join(&unit.target);
-        validate_file_paths(&target, &unit.files)?;
+        validate_file_paths(&target, &unit.files, unit.directories.as_deref())?;
+        let resource = profile
+            .entries
+            .iter()
+            .find(|entry| entry.mod_id == unit.mod_id && entry.version == unit.version)
+            .is_some_and(mutable::is_resource);
+        if resource {
+            mutable::verify_resource(root, profile, unit, &target)?;
+            continue;
+        }
+        if unit.mutable_link {
+            return Err(invalid(&target, "unexpected mutable link"));
+        }
         verify_unit(&target, unit)?;
         for file in &unit.files {
             let path = if unit.directory {
@@ -329,6 +390,7 @@ fn verify_unit(target: &Path, unit: &Unit) -> Result<(), ProfileError> {
                 source: String::new(),
                 installed_at: String::new(),
                 files: unit.files.clone(),
+                directories: unit.directories.clone(),
             },
         )
         .map_err(|path| invalid(&path, "deployment has changed"));

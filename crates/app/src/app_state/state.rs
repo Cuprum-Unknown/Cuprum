@@ -71,10 +71,15 @@ pub struct Ui {
     pub sources_ready: Signal<bool>,
     pub sources_refreshing: Signal<bool>,
     pub announcement: Signal<Option<String>>,
+    pub joint_cancel: Arc<std::sync::atomic::AtomicBool>,
     pub remote_busy: Signal<Option<String>>,
     pub local_import_busy: Signal<bool>,
     pub pending_install: Signal<Option<PendingInstall>>,
     pub thunderstore_recovery: Signal<bool>,
+    pub store_gc: Signal<Option<Result<cuprum_core::hub::StoreGcPlan, String>>>,
+    pub legacy_migration: Signal<Option<Result<cuprum_core::hub::LegacyMigrationPlan, String>>>,
+    pub joint_rollback: Signal<Option<cuprum_core::profiles::generations::Generation>>,
+    pub joint_recovery: Signal<bool>,
     pub joint_preview: Signal<Option<Result<cuprum_core::transactions::TransactionPlan, String>>>,
     pub thunderstore_dependency_plan: Signal<Option<cuprum_core::hub::DependencyPlan>>,
     pub dependency_prompt: Signal<Option<DependencyPrompt>>,
@@ -195,6 +200,7 @@ impl Ui {
         let owner = Owner::current();
         let setup = Setup::new(&settings, setup_due);
         let interrupted = hub.interrupted_thunderstore_plan();
+        let joint_recovery = hub.joint_recovery_pending();
         let notice = if let Err(error) = &interrupted {
             error.to_string()
         } else if let Some(warning) = theme_warning {
@@ -244,10 +250,15 @@ impl Ui {
             sources_ready: signal(has_sources),
             sources_refreshing: signal(false),
             announcement: signal(announcement),
+            joint_cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             remote_busy: signal(None::<String>),
             local_import_busy: signal(false),
             pending_install: signal(None::<PendingInstall>),
             thunderstore_recovery: signal(matches!(interrupted, Ok(Some(_)))),
+            store_gc: signal(None),
+            legacy_migration: signal(None),
+            joint_rollback: signal(None),
+            joint_recovery: signal(joint_recovery),
             joint_preview: signal(None),
             thunderstore_dependency_plan: signal(interrupted.ok().flatten()),
             dependency_prompt: signal(None::<DependencyPrompt>),

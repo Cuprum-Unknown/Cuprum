@@ -18,11 +18,7 @@ pub(crate) fn entry_target(
     plugins_root: &Path,
 ) -> Option<PathBuf> {
     let manifest = store.read_entry(&entry.mod_id, &entry.version)?;
-    Some(deployment_target(
-        &manifest.files,
-        &entry.mod_id,
-        plugins_root,
-    ))
+    Some(manifest_deployment(&manifest).target(&entry.mod_id, plugins_root))
 }
 
 pub fn plan_apply(
@@ -225,12 +221,24 @@ pub(crate) fn deployment(files: &[StoreFile]) -> Deployment {
     deployment_from_paths(files.iter().map(|file| file.path.as_str()))
 }
 
+pub(crate) fn manifest_deployment(manifest: &StoreEntry) -> Deployment {
+    match manifest.source.as_str() {
+        "legacy:directory" | "legacy:preserved-directory" | "cuprum:bridge" => {
+            Deployment::Directory
+        }
+        "legacy:file" if manifest.files.len() == 1 && is_valid_name(&manifest.files[0].path) => {
+            Deployment::File(manifest.files[0].path.clone())
+        }
+        _ => deployment(&manifest.files),
+    }
+}
+
 pub(crate) fn verified_deployment_source(
     payload: PathBuf,
     manifest: &StoreEntry,
 ) -> Result<(Deployment, PathBuf), PathBuf> {
     crate::store::verify_payload(&payload, manifest)?;
-    let layout = deployment(&manifest.files);
+    let layout = manifest_deployment(manifest);
     let source = match &layout {
         Deployment::File(name) => payload.join(name),
         Deployment::Directory => payload,

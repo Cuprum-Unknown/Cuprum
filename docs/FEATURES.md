@@ -5,7 +5,7 @@ Cuprum 是 Casualties Unknown 的桌面模组管理器与 Steam 启动器。修�
 | 功能域 | 编号 | 当前范围 |
 | --- | --- | --- |
 | [应用壳、外观与设置](features/app.md) | A、O、P | 桌面导航、任务中心、主题、整数缩放、设置向导。 |
-| [游戏目录、模组浏览与安装](features/mods.md) | B、E、F、G、X、Y、Z | 游戏目录识别、模组扫描及启停、依赖检查、BepInEx、模组浏览、CUR、已安装和档案。Thunderstore 多包安装可续装，支持同源更新及受限的显式跨源迁移；联合升级只读预览已接入。 |
+| [游戏目录、模组浏览与安装](features/mods.md) | B、E、F、G、X、Y、Z | 游戏目录识别、模组扫描及启停、依赖检查、BepInEx、模组浏览、CUR、已安装和档案。Thunderstore 多包安装可续装，支持同源更新及受限的显式跨源迁移；联合升级实验性 Linux 执行、恢复、首次迁移、自定义资源保留与未使用版本清理已接入。 |
 | [Nexus、公告、启动与诊断](features/services.md) | C、L、M、N、Q | 社区目录、已授权的 Nexus 下载、主页公告、Steam 启动、日志与诊断。 |
 | [联机与 Bridge](features/multiplayer.md) | R、W | C1、EasyTier 和游戏桥已接线。完整双机、实装插件和 QuickTest 待验收。 |
 | [打包](features/packaging.md) | S | Linux、Windows、macOS 打包入口和发行验证目标。 |

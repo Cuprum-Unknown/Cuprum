@@ -36,6 +36,9 @@ use crate::bridge::server::BridgeServer;
 mod bepinex;
 mod bridge_host;
 mod catalogues;
+mod deployment_transaction;
+mod store_gc;
+pub use store_gc::{StoreGcCandidate, StoreGcPlan};
 mod error;
 mod github;
 mod local_import;
@@ -49,6 +52,7 @@ mod thunderstore;
 pub use bepinex::BepInExInstall;
 pub use bridge_host::{BridgeInstallReport, BridgeInstallStatus, BridgeSnapshot, HubEvent};
 pub use catalogues::{MetadataRefresh, SourcesRefresh};
+pub use deployment_transaction::LegacyMigrationPlan;
 pub use error::HubError;
 pub use github::CheckOutcome;
 pub use migration::{MigrationPreview, MigrationRow, MigrationSession};
@@ -161,7 +165,7 @@ impl Hub {
         let profiles = ProfileStore::new(app_data.clone()).with_logs(logs.clone());
         let multiplayer = MultiplayerState::load(&app_data);
 
-        Self {
+        let hub = Self {
             app_data,
             settings_store,
             settings: loaded.settings,
@@ -186,7 +190,11 @@ impl Hub {
             port_watch: PortWatch::new(),
             bridge: None,
             bridge_seen_game: false,
+        };
+        if let Err(error) = hub.recover_joint_transaction() {
+            hub.logs.error("Joint deployment", &error);
         }
+        hub
     }
 
     pub fn app_data(&self) -> &Path {
@@ -210,6 +218,22 @@ impl Hub {
     }
 
     pub fn save_settings(&mut self, settings: &Settings) -> io::Result<()> {
+        if self.joint_recovery_pending()
+            && (settings.game_path != self.settings.game_path
+                || settings.store_path != self.settings.store_path)
+        {
+            return Err(io::Error::other(
+                "Recover the interrupted deployment before changing game or Store paths",
+            ));
+        }
+        if settings.game_path != self.settings.game_path
+            && let Some(game) = self.game_folder()
+            && GenerationStore::managed_installation(&game).map_err(io::Error::other)?
+        {
+            let _lock = self.thunderstore_apply_lock().map_err(io::Error::other)?;
+            self.remember_deployment_root(&game)
+                .map_err(io::Error::other)?;
+        }
         let mut normalized = settings.clone();
         normalized.clamp_ui_scale();
         self.settings_store.save(&normalized)?;
@@ -314,6 +338,11 @@ impl Hub {
     }
 
     fn check_pending_install(&self) -> Result<(), HubError> {
+        if self.joint_recovery_pending() {
+            return Err(HubError::Plan(
+                "Recover the interrupted joint deployment first".into(),
+            ));
+        }
         if self.interrupted_thunderstore_plan()?.is_some() {
             return Err(HubError::Plan(String::from(
                 "Resume the pending Thunderstore installation in the Task Center first",

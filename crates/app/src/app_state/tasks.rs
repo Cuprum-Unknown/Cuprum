@@ -48,6 +48,14 @@ pub enum TaskAction {
     ApplyThunderstoreDependencies { confirm_local: bool },
     DismissThunderstoreDependencies,
     DismissJointPreview,
+    ApplyLegacyMigration,
+    ApplyStoreGc,
+    DismissStoreGc,
+    DismissLegacyMigration,
+    ApplyJointPreview,
+    CancelJointPreparation,
+    ApplyJointRollback,
+    RecoverJointDeployment,
     ApplyBepInEx,
     CancelBepInEx,
     UpdateSelected,
@@ -183,6 +191,9 @@ pub fn bytes_label(bytes: u64) -> String {
 pub fn attention_count(ui: &Ui) -> usize {
     let mut count = blocker_cards(ui).len() + ui.task_failures.get().len();
     count += usize::from(ui.joint_preview.get().is_some());
+    count += usize::from(ui.legacy_migration.get().is_some());
+    count += usize::from(ui.store_gc.get().is_some());
+    count += usize::from(ui.joint_recovery.get());
     count += usize::from(ui.thunderstore_dependency_plan.get().is_some());
     count += usize::from(ui.dependency_prompt.get().is_some() && ui.remote_busy.get().is_none());
     count += usize::from(ui.pending_install.get().is_some() && !ui.apply_running.get());
@@ -192,8 +203,41 @@ pub fn attention_count(ui: &Ui) -> usize {
 
 pub fn cards(ui: &Ui) -> Vec<TaskCard> {
     let mut cards = blocker_cards(ui);
+    if ui.joint_recovery.get() {
+        cards.push(joint_preview::recovery_card(
+            ui.install_preparing()
+                || ui.profiles.is_busy()
+                || ui.toggle_busy.get().is_some()
+                || ui.bulk_busy.get()
+                || ui.delete_busy.get(),
+        ));
+    }
+    if let Some(result) = ui.store_gc.get() {
+        cards.push(joint_preview::gc_card(
+            result,
+            ui.mod_files_busy() || ui.profiles.is_busy(),
+        ));
+    }
+    if let Some(result) = ui.legacy_migration.get() {
+        cards.push(joint_preview::legacy_card(
+            result,
+            ui.mod_files_busy() || ui.profiles.is_busy(),
+        ));
+    }
     if let Some(result) = ui.joint_preview.get() {
-        cards.push(joint_preview::card(result));
+        let mut card = joint_preview::card(
+            result,
+            ui.mod_files_busy(),
+            ui.joint_rollback.get().is_some(),
+        );
+        if ui.remote_busy.get().as_deref() == Some("joint-upgrade") {
+            card.buttons.push(TaskButton {
+                action: TaskAction::CancelJointPreparation,
+                label: t!("remote.joint_cancel"),
+                enabled: true,
+            });
+        }
+        cards.push(card);
     }
     if let Some(plan) = ui.thunderstore_dependency_plan.get() {
         let mut card =

@@ -30,6 +30,9 @@ fn profile_panel(ui: &Ui) -> View {
     let error_watch = ui.clone();
     let error_ui = ui.clone();
     let refresh_ui = ui.clone();
+    let rollback_ui = ui.clone();
+    let legacy_ui = ui.clone();
+    let gc_ui = ui.clone();
     let create_ui = ui.clone();
     panel(
         &z,
@@ -55,6 +58,24 @@ fn profile_panel(ui: &Ui) -> View {
                         move || refresh_ui.profiles_refresh(),
                     )),
             )
+            .child(button(
+                &z,
+                move || t!("remote.gc_preview"),
+                true,
+                move || gc_ui.preview_store_gc(),
+            ))
+            .child(button(
+                &z,
+                move || t!("remote.legacy_preview"),
+                cfg!(target_os = "linux"),
+                move || legacy_ui.preview_legacy_migration(),
+            ))
+            .child(button(
+                &z,
+                move || t!("remote.joint_rollback_preview"),
+                cfg!(target_os = "linux"),
+                move || rollback_ui.preview_joint_rollback(),
+            ))
             .child(when(
                 move || empty_watch.profiles.rows.get().is_empty(),
                 move || empty_profile(&empty_ui),

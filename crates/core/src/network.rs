@@ -190,6 +190,18 @@ impl Network {
         timeout: Duration,
         progress: &mut dyn FnMut(DownloadProgress),
     ) -> Result<u64, NetworkError> {
+        self.download_with_timeout_control(url, destination, max_bytes, timeout, progress, None)
+    }
+
+    pub(crate) fn download_with_timeout_control(
+        &self,
+        url: &str,
+        destination: &Path,
+        max_bytes: u64,
+        timeout: Duration,
+        progress: &mut dyn FnMut(DownloadProgress),
+        cancel: Option<&std::sync::atomic::AtomicBool>,
+    ) -> Result<u64, NetworkError> {
         let url = validate_url(url)?;
         if destination.exists() {
             return Err(NetworkError::DestinationExists(destination.to_path_buf()));
@@ -218,6 +230,7 @@ impl Network {
                 &url,
                 total,
                 progress,
+                cancel,
             )?;
             if written > max_bytes {
                 return Err(NetworkError::TooLarge {
@@ -483,10 +496,17 @@ fn copy_with_progress(
     url: &Url,
     total: Option<u64>,
     progress: &mut dyn FnMut(DownloadProgress),
+    cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<u64, NetworkError> {
     let mut buffer = vec![0u8; DOWNLOAD_CHUNK_BYTES];
     let mut written = 0u64;
     loop {
+        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return Err(NetworkError::Read {
+                url: url.to_string(),
+                source: io::Error::new(io::ErrorKind::Interrupted, "Download cancelled"),
+            });
+        }
         let read = reader
             .read(&mut buffer)
             .map_err(|source| NetworkError::Read {
@@ -639,11 +659,15 @@ mod tests {
         let mut reader = chunked(b"0123456789abcdef", 5);
         let mut output = Vec::new();
         let mut seen = Vec::new();
-        let written =
-            copy_with_progress(&mut reader, &mut output, &url, Some(16), &mut |progress| {
-                seen.push(progress)
-            })
-            .unwrap();
+        let written = copy_with_progress(
+            &mut reader,
+            &mut output,
+            &url,
+            Some(16),
+            &mut |progress| seen.push(progress),
+            None,
+        )
+        .unwrap();
         assert_eq!(written, 16);
         assert_eq!(output, b"0123456789abcdef");
         assert_eq!(
@@ -656,14 +680,39 @@ mod tests {
     }
 
     #[test]
+    fn cancelled_download_stops_before_next_chunk() {
+        let url = Url::parse("https://example.com/a").unwrap();
+        let mut reader = chunked(b"abcd", 2);
+        let mut output = Vec::new();
+        let cancelled = std::sync::atomic::AtomicBool::new(false);
+        let result = copy_with_progress(
+            &mut reader,
+            &mut output,
+            &url,
+            None,
+            &mut |_| {
+                cancelled.store(true, Ordering::Relaxed);
+            },
+            Some(&cancelled),
+        );
+        assert!(result.is_err());
+        assert_eq!(output, b"ab");
+    }
+
+    #[test]
     fn reports_no_total_when_content_length_is_missing() {
         let url = Url::parse("https://example.com/a").unwrap();
         let mut reader = chunked(b"abcd", 2);
         let mut output = Vec::new();
         let mut totals = Vec::new();
-        copy_with_progress(&mut reader, &mut output, &url, None, &mut |progress| {
-            totals.push(progress.total)
-        })
+        copy_with_progress(
+            &mut reader,
+            &mut output,
+            &url,
+            None,
+            &mut |progress| totals.push(progress.total),
+            None,
+        )
         .unwrap();
         assert_eq!(totals, vec![None, None]);
         assert_eq!(output, b"abcd");

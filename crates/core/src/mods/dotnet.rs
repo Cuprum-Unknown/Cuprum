@@ -130,3 +130,25 @@ fn format_version(version: Version) -> String {
         version.major, version.minor, version.build, version.revision
     )
 }
+
+pub(crate) fn bridge_protocol(path: &Path) -> Option<(u16, u16)> {
+    if std::fs::metadata(path).ok()?.len() > MAX_DLL_BYTES {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    let resolution = Resolution::parse(&bytes, ReadOptions::default()).ok()?;
+    let (_, protocol) = resolution
+        .enumerate_type_definitions()
+        .find(|(_, ty)| ty.namespace.as_deref() == Some("CuprumBridge") && ty.name == "Protocol")?;
+    let constant = |name: &str| {
+        let field = protocol
+            .fields
+            .iter()
+            .find(|field| field.name == name && field.literal && field.static_member)?;
+        match field.default.as_ref()? {
+            Constant::Int32(value) => u16::try_from(*value).ok(),
+            _ => None,
+        }
+    };
+    Some((constant("Major")?, constant("Minor")?))
+}

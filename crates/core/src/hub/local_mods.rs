@@ -72,6 +72,12 @@ impl Hub {
         item: &InstalledMod,
         enabled: bool,
     ) -> Result<usize, HubError> {
+        if self.generation_active()? {
+            let (_, profile, index) = self
+                .profile_entry_index(&item.source_path)
+                .ok_or(HubError::ManagedByProfile)?;
+            return self.set_profile_entry_enabled(item, enabled, (profile, index));
+        }
         self.check_link_index()?;
         if let Some((_, profile, index)) = self.profile_entry_index(&item.source_path) {
             return self.set_profile_entry_enabled(item, enabled, (profile, index));
@@ -95,6 +101,22 @@ impl Hub {
     }
 
     pub fn set_all_mods_enabled(&mut self, enabled: bool) -> Result<usize, HubError> {
+        if self.generation_active()? {
+            let (_, mut profile) = self.active_profile().ok_or(HubError::ManagedByProfile)?;
+            let previous = profile.clone();
+            let mut count = 0;
+            for entry in &mut profile.entries {
+                if protected_runtime_entry(entry) {
+                    continue;
+                }
+                if entry.enabled != enabled {
+                    entry.enabled = enabled;
+                    count += 1;
+                }
+            }
+            self.apply_generation_profile_change(&previous, &profile)?;
+            return Ok(count);
+        }
         self.check_link_index()?;
         self.ensure_game_closed()?;
         let plugins = self.plugins_dir()?;
@@ -130,6 +152,9 @@ impl Hub {
     }
 
     pub fn delete_mod(&mut self, item: &InstalledMod) -> Result<usize, HubError> {
+        if self.generation_active()? {
+            return self.remove_profile_entry(item);
+        }
         self.check_link_index()?;
         if self.profile_entry_index(&item.source_path).is_some() {
             return self.remove_profile_entry(item);
@@ -158,6 +183,17 @@ impl Hub {
     }
 
     pub fn delete_all_mods(&mut self) -> Result<usize, HubError> {
+        if self.generation_active()? {
+            let (_, mut profile) = self.active_profile().ok_or(HubError::ManagedByProfile)?;
+            let previous = profile.clone();
+            let before = profile.entries.len();
+            profile
+                .entries
+                .retain(|entry| protected_runtime_entry(entry));
+            let count = before - profile.entries.len();
+            self.apply_generation_profile_change(&previous, &profile)?;
+            return Ok(count);
+        }
         self.check_link_index()?;
         self.ensure_game_closed()?;
         let plugins = self.plugins_dir()?;
@@ -183,6 +219,18 @@ impl Hub {
         enabled: bool,
         (mut profile, index): (profiles::Profile, usize),
     ) -> Result<usize, HubError> {
+        if self.generation_active()? {
+            if protected_runtime_entry(&profile.entries[index]) {
+                return Err(HubError::ManagedByProfile);
+            }
+            if profile.entries[index].enabled == enabled {
+                return Ok(0);
+            }
+            let previous = profile.clone();
+            profile.entries[index].enabled = enabled;
+            self.apply_generation_profile_change(&previous, &profile)?;
+            return Ok(1);
+        }
         self.ensure_game_closed()?;
         if profile.entries[index].enabled == enabled {
             return Ok(0);
@@ -202,6 +250,18 @@ impl Hub {
     }
 
     fn remove_profile_entry(&mut self, item: &InstalledMod) -> Result<usize, HubError> {
+        if self.generation_active()? {
+            let (_, mut profile, index) = self
+                .profile_entry_index(&item.source_path)
+                .ok_or(HubError::ManagedByProfile)?;
+            if protected_runtime_entry(&profile.entries[index]) {
+                return Err(HubError::ManagedByProfile);
+            }
+            let previous = profile.clone();
+            profile.entries.remove(index);
+            self.apply_generation_profile_change(&previous, &profile)?;
+            return Ok(1);
+        }
         self.ensure_game_closed()?;
         let Some((name, mut profile, index)) = self.profile_entry_index(&item.source_path) else {
             return Err(HubError::ManagedByProfile);
@@ -345,4 +405,12 @@ impl Hub {
             .into()
         })
     }
+}
+
+fn protected_runtime_entry(entry: &profiles::ProfileEntry) -> bool {
+    matches!(
+        entry.source.as_deref(),
+        Some("cuprum:bridge" | "legacy:preserved-directory")
+    ) || entry.source.as_deref() == Some("legacy:file")
+        && !entry.mod_id.to_ascii_lowercase().ends_with(".dll")
 }

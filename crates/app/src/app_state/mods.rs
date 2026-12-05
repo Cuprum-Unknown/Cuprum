@@ -121,6 +121,7 @@ impl Ui {
                     .set(t!("notice.toggle_worker_stopped", error = error)),
             }
             ui.toggle_busy.set(None);
+            ui.joint_recovery.set(ui.hub().joint_recovery_pending());
         });
     }
 
@@ -156,6 +157,7 @@ impl Ui {
             })
             .await;
             ui.bulk_busy.set(false);
+            ui.joint_recovery.set(ui.hub().joint_recovery_pending());
             match result {
                 Ok(Ok(count)) => {
                     ui.refresh_mods();

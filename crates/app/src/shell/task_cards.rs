@@ -296,8 +296,25 @@ fn press_action(ui: &Ui, action: TaskAction) {
             ui.thunderstore_dependency_plan.set(None);
             ui.task_focus.set(None);
         }
+        TaskAction::ApplyStoreGc => ui.apply_store_gc(),
+        TaskAction::DismissStoreGc => {
+            ui.store_gc.set(None);
+            ui.task_focus.set(None);
+        }
+        TaskAction::ApplyLegacyMigration => ui.apply_legacy_migration(),
+        TaskAction::DismissLegacyMigration => {
+            ui.legacy_migration.set(None);
+            ui.task_focus.set(None);
+        }
+        TaskAction::CancelJointPreparation => ui
+            .joint_cancel
+            .store(true, std::sync::atomic::Ordering::Relaxed),
+        TaskAction::ApplyJointPreview => ui.apply_joint_upgrade(),
+        TaskAction::ApplyJointRollback => ui.apply_joint_rollback(),
+        TaskAction::RecoverJointDeployment => ui.recover_joint_deployment(),
         TaskAction::DismissJointPreview => {
             ui.joint_preview.set(None);
+            ui.joint_rollback.set(None);
             ui.task_focus.set(None);
         }
         TaskAction::ApplyBepInEx => ui.apply_bepinex(),

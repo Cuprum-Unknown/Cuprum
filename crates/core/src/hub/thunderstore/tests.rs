@@ -840,12 +840,26 @@ fn update_rejects_reverse_exact_dependency_and_keeps_deployment() {
 
 #[test]
 fn explicitly_migrates_same_target_from_known_github_source() {
+    exercise_source_migration(false);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn explicitly_migrates_same_target_in_generation_mode() {
+    exercise_source_migration(true);
+}
+
+fn exercise_source_migration(isolated: bool) {
     let mut fixture = Fixture::new();
     let dll = fixture.root.join("CUCoreLib.dll");
     fs::write(&dll, local_cucorelib("1.1")).unwrap();
     let mut previous = fixture.hub.prepare_local_import(&dll).unwrap();
     previous.source = "github:jimmyking9999999/CUCoreLib".into();
     fixture.hub.apply_package(&previous).unwrap();
+    if isolated {
+        let migration = fixture.hub.preview_legacy_migration().unwrap();
+        fixture.hub.apply_legacy_migration(&migration).unwrap();
+    }
     let archive = fixture.root.join("migration.zip");
     let mut zip = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
     for (name, bytes) in [
@@ -854,6 +868,7 @@ fn explicitly_migrates_same_target_from_known_github_source() {
             br#"{"name":"CUCoreLib","version_number":"1.1.0","dependencies":[]}"#.to_vec(),
         ),
         ("CUCoreLib.dll", local_cucorelib("1.1.0")),
+        ("CUCoreLib.xml", br#"<?xml version="1.0"?><doc><assembly><name>CUCoreLib</name></assembly><members></members></doc>"#.to_vec()),
     ] {
         zip.start_file(name, zip::write::SimpleFileOptions::default())
             .unwrap();
@@ -869,6 +884,8 @@ fn explicitly_migrates_same_target_from_known_github_source() {
         .hub
         .plan_thunderstore(&package, &package.versions[0], &staged)
         .unwrap();
+    assert!(plan.single);
+    assert_eq!(plan.files.len(), 1);
     let profile = fixture.hub.active_profile().unwrap().1;
     assert!(
         fixture
@@ -992,5 +1009,220 @@ fn joint_solver_preview_uses_official_cache_and_leaves_deployment_untouched() {
             .store
             .resolve(&initial.mod_id, "3.0.0")
             .is_none()
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn joint_apply_publishes_complete_generation_and_preserves_previous() {
+    use crate::profiles::generations::GenerationStore;
+    let mut fixture = Fixture::new();
+    let initial = fixture.plan(None, vec![]).unwrap();
+    fixture.hub.apply_package(&initial).unwrap();
+    save_catalogue(
+        &fixture,
+        &[
+            catalogue_package("Test", "Sample", "3.0.0", &["Test-Library-1.0.0"]),
+            catalogue_package("Test", "Library", "1.0.0", &[]),
+        ],
+    );
+    let plan = fixture
+        .hub
+        .preview_thunderstore_transaction("Test-Sample", "3.0.0")
+        .unwrap();
+    let root = fixture.root.clone();
+    fixture
+        .hub
+        .apply_joint_with(&plan, |hub| {
+            for change in &plan.changes {
+                let Some(entry) = &change.after else {
+                    continue;
+                };
+                if change.action == crate::transactions::PackageAction::Keep {
+                    continue;
+                }
+                let file = root.join(if entry.version == "3.0.0" {
+                    "Sample.dll"
+                } else {
+                    "Library.dll"
+                });
+                fs::write(&file, entry.version.as_bytes()).unwrap();
+                hub.store
+                    .import_file(
+                        &file,
+                        &entry.mod_id,
+                        &entry.version,
+                        entry.source.as_deref().unwrap(),
+                    )
+                    .unwrap();
+            }
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        fs::read(fixture.plugins.join("Sample.dll")).unwrap(),
+        b"3.0.0"
+    );
+    assert_eq!(
+        fs::read(fixture.plugins.join("Library.dll")).unwrap(),
+        b"1.0.0"
+    );
+    assert!(!fixture.hub.joint_recovery_pending());
+    let deployment = GenerationStore::open(&root.join("game")).unwrap();
+    let profile = fixture.hub.active_profile().unwrap().1;
+    let history = deployment.history(&profile).unwrap();
+    let old = history
+        .iter()
+        .find(|generation| generation.profile().entries.len() == 1)
+        .unwrap();
+    fixture
+        .hub
+        .rollback_joint_generation(old.id(), old.profile())
+        .unwrap();
+    assert_eq!(fs::read(fixture.plugins.join("Sample.dll")).unwrap(), DLL);
+    assert!(!fixture.plugins.join("Library.dll").exists());
+
+    let mut other = Profile::new("Empty");
+    other.active = false;
+    fixture.hub.profiles.save(&other).unwrap();
+    let ops = fixture.hub.plan_profile("Empty").unwrap();
+    fixture.hub.apply_confirmed_profile("Empty", &ops).unwrap();
+    assert!(!fixture.plugins.join("Sample.dll").exists());
+    assert_eq!(fixture.hub.profiles.active().as_deref(), Some("Empty"));
+    let ops = fixture.hub.plan_profile(&profile.name).unwrap();
+    fixture
+        .hub
+        .apply_confirmed_profile(&profile.name, &ops)
+        .unwrap();
+    assert_eq!(fs::read(fixture.plugins.join("Sample.dll")).unwrap(), DLL);
+    fixture.hub.set_all_mods_enabled(false).unwrap();
+    assert!(!fixture.plugins.join("Sample.dll").exists());
+    fixture.hub.set_all_mods_enabled(true).unwrap();
+    assert_eq!(fs::read(fixture.plugins.join("Sample.dll")).unwrap(), DLL);
+    let local = root.join("Extra.dll");
+    fs::write(&local, DLL).unwrap();
+    let plan = fixture.hub.prepare_local_import(&local).unwrap();
+    fixture.hub.apply_package(&plan).unwrap();
+    assert_eq!(fs::read(fixture.plugins.join("Extra.dll")).unwrap(), DLL);
+    assert_eq!(fs::read(fixture.plugins.join("Sample.dll")).unwrap(), DLL);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn joint_apply_refuses_unmanaged_legacy_files_before_staging() {
+    let mut fixture = Fixture::new();
+    let initial = fixture.plan(None, vec![]).unwrap();
+    fixture.hub.apply_package(&initial).unwrap();
+    fs::write(fixture.plugins.join("Unmanaged.dll"), b"keep").unwrap();
+    save_catalogue(
+        &fixture,
+        &[catalogue_package("Test", "Sample", "3.0.0", &[])],
+    );
+    let plan = fixture
+        .hub
+        .preview_thunderstore_transaction("Test-Sample", "3.0.0")
+        .unwrap();
+    assert!(
+        fixture
+            .hub
+            .apply_joint_with(&plan, |_| panic!("must not stage"))
+            .is_err()
+    );
+    assert_eq!(
+        fs::read(fixture.plugins.join("Unmanaged.dll")).unwrap(),
+        b"keep"
+    );
+    assert_eq!(fs::read(initial.target).unwrap(), DLL);
+    assert!(!fixture.hub.joint_recovery_pending());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn joint_retry_reuses_verified_store_payload_and_preflight_cancel_is_safe() {
+    let mut fixture = Fixture::new();
+    let initial = fixture.plan(None, vec![]).unwrap();
+    fixture.hub.apply_package(&initial).unwrap();
+    let package = catalogue_package("Test", "Sample", "3.0.0", &[]);
+    save_catalogue(&fixture, std::slice::from_ref(&package));
+    let plan = fixture
+        .hub
+        .preview_thunderstore_transaction("Test-Sample", "3.0.0")
+        .unwrap();
+    let cancel = std::sync::atomic::AtomicBool::new(true);
+    assert!(
+        fixture
+            .hub
+            .apply_thunderstore_transaction_control(&plan, &mut |_| panic!("cancelled"), &cancel)
+            .is_err()
+    );
+    assert_eq!(fs::read(&initial.target).unwrap(), DLL);
+    assert!(!fixture.hub.joint_recovery_pending());
+    let entry = plan
+        .after
+        .entries
+        .iter()
+        .find(|e| e.version == "3.0.0")
+        .unwrap();
+    let file = fixture.root.join("Sample.dll");
+    fs::write(&file, b"new").unwrap();
+    fixture
+        .hub
+        .store
+        .import_file(
+            &file,
+            &entry.mod_id,
+            &entry.version,
+            entry.source.as_deref().unwrap(),
+        )
+        .unwrap();
+    let manifest = fixture
+        .hub
+        .store
+        .read_entry(&entry.mod_id, &entry.version)
+        .unwrap();
+    let verified = fixture
+        .hub
+        .joint_verified_cache(entry, &package.versions[0])
+        .unwrap();
+    crate::atomic::replace(&verified, &serde_json::to_vec(&manifest).unwrap()).unwrap();
+    cancel.store(false, std::sync::atomic::Ordering::Relaxed);
+    fixture
+        .hub
+        .apply_thunderstore_transaction_control(
+            &plan,
+            &mut |_| panic!("should use verified cache"),
+            &cancel,
+        )
+        .unwrap();
+    assert_eq!(fs::read(&initial.target).unwrap(), b"new");
+}
+
+#[test]
+fn root_xml_config_is_not_mistaken_for_documentation() {
+    let fixture = Fixture::new();
+    let archive = fixture.root.join("xml-config.zip");
+    let mut zip = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
+    for (path, bytes) in [
+        ("manifest.json", MANIFEST),
+        ("Sample.dll", DLL),
+        ("Sample.xml", b"<config><setting/></config>".as_slice()),
+    ] {
+        zip.start_file(path, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(bytes).unwrap();
+    }
+    zip.finish().unwrap();
+    let staged = fixture
+        .hub
+        .stage_download(&archive, &fixture.hub.staging_root())
+        .unwrap();
+    let package = catalogue_package("Test", "Sample", "2.0.0", &[]);
+    assert!(
+        fixture
+            .hub
+            .plan_thunderstore(&package, &package.versions[0], &staged)
+            .unwrap_err()
+            .to_string()
+            .contains("Sample.xml")
     );
 }

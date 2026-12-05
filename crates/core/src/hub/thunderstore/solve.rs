@@ -44,7 +44,10 @@ impl Hub {
             &self.catalogs.identities,
         )
         .map_err(plan_error)?;
-        solver::solve(&universe).map_err(plan_error)
+        let mut plan = solver::solve(&universe).map_err(plan_error)?;
+        plan.request = Some((package.to_owned(), version.to_owned()));
+        plan.deployment_context = Some((plugins, self.store.root().to_owned()));
+        Ok(plan)
     }
 
     fn transaction_external_providers(
@@ -93,6 +96,32 @@ impl Hub {
                 .iter()
                 .any(|entry| self.thunderstore_entry_matches(entry, &requirement.package))
             {
+                continue;
+            }
+            if self.generation_active()?
+                && self.verified_profile_provider(
+                    profile,
+                    &requirement.package,
+                    &requirement.version,
+                )
+            {
+                blocked.insert(requirement.package.clone());
+                if external
+                    .get(&requirement.package)
+                    .is_some_and(|other| other.requirement != requirement)
+                {
+                    return Err(plan_error(format!(
+                        "Ambiguous verified provider versions for {}",
+                        requirement.package
+                    )));
+                }
+                external.insert(
+                    requirement.package.clone(),
+                    VerifiedProvider {
+                        requirement,
+                        evidence: "Verified managed source alias and plugin version".into(),
+                    },
+                );
                 continue;
             }
             match self.local_thunderstore_dependency(

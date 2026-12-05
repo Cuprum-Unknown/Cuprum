@@ -111,8 +111,24 @@ fn profile_rows(hub: &Hub) -> Vec<ProfileRow> {
 }
 
 fn write_profile(hub: &Hub, name: &str, snapshot: bool) -> io::Result<()> {
+    if hub.joint_recovery_pending() {
+        return Err(io::Error::other("Recover joint deployment first"));
+    }
+    let isolated = hub.generation_active().map_err(io::Error::other)?;
+    if isolated && hub.profiles().active().as_deref() == Some(name) {
+        return Err(io::Error::other(
+            "Cannot overwrite the active deployment profile",
+        ));
+    }
     let mut profile = Profile::new(name);
-    if snapshot {
+    if snapshot && isolated {
+        let active = hub
+            .profiles()
+            .active()
+            .and_then(|name| hub.profiles().load(&name))
+            .ok_or_else(|| io::Error::other("Active generation profile is missing"))?;
+        profile.entries = active.entries;
+    } else if snapshot {
         let active = hub
             .profiles()
             .active()
@@ -336,6 +352,12 @@ impl Ui {
             let worker_from = from.clone();
             let result = blocking(move || {
                 let hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                if hub.joint_recovery_pending()
+                    || (hub.generation_active().map_err(|_| "profiles.error_io")?
+                        && hub.profiles().active().as_deref() == Some(worker_from.as_str()))
+                {
+                    return Err("profiles.error_io");
+                }
                 hub.profiles()
                     .rename(&worker_from, &to)
                     .map_err(|error| match error.kind() {
@@ -439,6 +461,7 @@ impl Ui {
                 Err(_) => ui.profiles.set_error("profiles.error_generic"),
             }
             ui.profiles.busy.set(ProfilesBusy::None);
+            ui.joint_recovery.set(ui.hub().joint_recovery_pending());
         });
     }
 
@@ -474,6 +497,9 @@ impl Ui {
             let worker_name = name.clone();
             let result = blocking(move || {
                 let mut hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                if hub.joint_recovery_pending() {
+                    return Err("profiles.error_io");
+                }
                 let active = hub.profiles().active();
                 if active.as_deref() == Some(worker_name.as_str()) {
                     hub.set_active_profile(None)

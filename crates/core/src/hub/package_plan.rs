@@ -170,8 +170,15 @@ impl Hub {
         }
         let deployment = package_deployment(&files);
         let target = deployment.target(&mod_id, &plugins);
+        let isolated = self.generation_active()?;
         let managed_previous = installed
-            .filter(|item| self.links.get(&item.source_path).is_some())
+            .filter(|item| {
+                if isolated {
+                    self.profile_entry_index(&item.source_path).is_some()
+                } else {
+                    self.links.get(&item.source_path).is_some()
+                }
+            })
             .map(|item| item.source_path.clone());
         if !paths::is_inside(&target, &plugins) {
             return Err(HubError::Plan(format!(
@@ -326,7 +333,11 @@ impl Hub {
         installed: Option<&InstalledMod>,
         name: Option<&str>,
     ) -> Result<(String, Option<PathBuf>), HubError> {
-        let managed = installed.and_then(|item| self.links.get(&item.source_path));
+        let managed = if self.generation_active()? {
+            None
+        } else {
+            installed.and_then(|item| self.links.get(&item.source_path))
+        };
         let profile_id = installed.and_then(|item| {
             self.profile_entry_index(&item.source_path)
                 .map(|(_, profile, index)| profile.entries[index].mod_id.clone())
@@ -430,9 +441,15 @@ impl Hub {
 
     pub fn apply_package(&mut self, plan: &PackagePlan) -> Result<PackageReport, HubError> {
         let thunderstore = plan.source.starts_with(crate::thunderstore::SOURCE_PREFIX);
-        let _lock = thunderstore
-            .then(|| self.thunderstore_apply_lock())
-            .transpose()?;
+        if self.generation_active()? {
+            if thunderstore && plan.replacement.is_none() {
+                return Err(HubError::Plan(
+                    "Use the joint Thunderstore transaction preview for this deployment".into(),
+                ));
+            }
+            return self.apply_generation_package(plan);
+        }
+        let _lock = self.thunderstore_apply_lock()?;
         self.ensure_game_closed()?;
         let game = self.game_folder().ok_or(HubError::NoGameFolder)?;
         let plugins = self.plugins_dir()?;

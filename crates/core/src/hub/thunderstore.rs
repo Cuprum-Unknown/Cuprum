@@ -15,16 +15,17 @@ use crate::profiles::{self, Profile};
 use crate::thunderstore::{self, Catalogue, Package, SOURCE_PREFIX, Version};
 
 mod dependencies;
+mod joint_apply;
 mod local_dependency;
 mod migration;
-mod solve;
 mod publish;
+mod solve;
 mod transaction;
 mod update;
 pub use dependencies::{DependencyPlan, DependencyState, PlannedDependency};
 
-const BEPINEX_PACK: &str = "BepInEx-BepInExPack";
-const BEPINEX_PACK_VERSION: &str = "5.4.2305";
+pub(super) const BEPINEX_PACK: &str = "BepInEx-BepInExPack";
+pub(super) const BEPINEX_PACK_VERSION: &str = "5.4.2305";
 const MANIFEST_BYTES: u64 = 64 * 1024;
 
 #[derive(Deserialize)]
@@ -132,6 +133,17 @@ impl Hub {
         directory: &Path,
         progress: &mut dyn FnMut(DownloadProgress),
     ) -> Result<PackagePlan, HubError> {
+        self.stage_thunderstore_control(package, version, directory, progress, None)
+    }
+
+    fn stage_thunderstore_control(
+        &self,
+        package: &Package,
+        version: &Version,
+        directory: &Path,
+        progress: &mut dyn FnMut(DownloadProgress),
+        cancel: Option<&std::sync::atomic::AtomicBool>,
+    ) -> Result<PackagePlan, HubError> {
         let archive = directory.join("package.zip");
         if version.file_size == 0 || version.file_size > install::MAX_ARCHIVE_BYTES {
             return Err(plan_error(format!(
@@ -140,12 +152,13 @@ impl Hub {
             )));
         }
         let size = Network::thunderstore()?
-            .download_with_timeout_progress(
+            .download_with_timeout_control(
                 &version.download_url,
                 &archive,
                 version.file_size,
                 Duration::from_secs(300),
                 progress,
+                cancel,
             )
             .map_err(NetworkError::without_url_parameters)?;
         if size != version.file_size {
@@ -204,7 +217,7 @@ impl Hub {
         Ok(plan)
     }
 
-    pub(super) fn check_thunderstore_plan(
+    pub(in crate::hub) fn check_thunderstore_plan(
         &self,
         plan: &PackagePlan,
         plugins: &Path,
@@ -361,7 +374,7 @@ impl Hub {
     }
 }
 
-fn satisfies_bepinex_pack(status: &install::Status) -> bool {
+pub(super) fn satisfies_bepinex_pack(status: &install::Status) -> bool {
     if !status.complete || status.major != Some(5) || status.il2cpp {
         return false;
     }
@@ -423,6 +436,18 @@ fn plugin_payload(staged: &StagedArchive) -> Result<Vec<PackageFile>, HubError> 
         {
             continue;
         }
+        if path.components().count() == 1
+            && path
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("xml"))
+            && path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .is_some_and(|stem| companions.contains(&stem.to_lowercase()))
+            && is_xml_documentation(&file.path)
+        {
+            continue;
+        }
         let relative = plugin_relative(path, &companions, &mut roots).ok_or_else(|| {
             plan_error(format!(
                 "unsupported Thunderstore package path: {}",
@@ -451,6 +476,32 @@ fn plugin_payload(staged: &StagedArchive) -> Result<Vec<PackageFile>, HubError> 
         )));
     }
     Ok(files)
+}
+
+// Compiler XML documentation is not a runtime payload; arbitrary XML remains unsupported.
+fn is_xml_documentation(path: &Path) -> bool {
+    use std::io::Read;
+    let Ok(file) = fs::File::open(path) else {
+        return false;
+    };
+    let mut bytes = Vec::new();
+    if file.take(16 * 1024).read_to_end(&mut bytes).is_err() {
+        return false;
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    let mut prefix = text.trim_start_matches('\u{feff}').trim_start();
+    if prefix.starts_with("<?xml") {
+        let Some((_, rest)) = prefix.split_once("?>") else {
+            return false;
+        };
+        prefix = rest.trim_start();
+    }
+    let Some(body) = prefix.strip_prefix("<doc>") else {
+        return false;
+    };
+    body.trim_start().starts_with("<assembly>")
+        && body.contains("</assembly>")
+        && body.contains("<members")
 }
 
 fn is_root_plugin(path: &Path) -> bool {
@@ -504,7 +555,7 @@ fn plugin_relative(
     Some(relative.to_path_buf())
 }
 
-fn plan_error(message: String) -> HubError {
+pub(super) fn plan_error(message: String) -> HubError {
     HubError::Plan(message)
 }
 

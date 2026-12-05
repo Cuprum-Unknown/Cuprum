@@ -163,6 +163,19 @@ impl Hub {
     }
 
     pub(super) fn thunderstore_entry_deployed(&self, entry: &ProfileEntry, plugins: &Path) -> bool {
+        if let Some(game) = self.game_folder()
+            && let Ok(deployment) = profiles::generations::GenerationStore::open(&game)
+            && let Ok(Some(id)) = deployment.active_id()
+        {
+            return entry.enabled
+                && deployment.verify(&id).is_ok_and(|generation| {
+                    generation
+                        .profile()
+                        .entries
+                        .iter()
+                        .any(|candidate| candidate == entry)
+                });
+        }
         entry.enabled
             && profiles::entry_target(entry, &self.store, plugins).is_some_and(|target| {
                 self.links.get(&target).is_some_and(|link| {

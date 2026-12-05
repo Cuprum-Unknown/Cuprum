@@ -46,6 +46,22 @@ impl Hub {
         plugins: &Path,
         applying: bool,
     ) -> Result<(), HubError> {
+        if self.generation_active()? {
+            self.check_pending_install()?;
+            if plan.target.parent() != Some(plugins) {
+                return Err(crate::profiles::ProfileError::PlanChanged.into());
+            }
+            check_import_target(plan, plugins, false)?;
+            let profile = packages::active_or_default(&self.profiles, &self.links)?;
+            if profile
+                .entries
+                .iter()
+                .any(|entry| same_id(&entry.mod_id, plan))
+            {
+                return Err(existing_target(&plan.target));
+            }
+            return self.check_import_plugins(plan, false);
+        }
         self.check_link_index()?;
         if plan.target.parent() != Some(plugins) {
             return Err(crate::profiles::ProfileError::PlanChanged.into());

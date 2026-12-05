@@ -16,8 +16,8 @@ pub struct MigrationPreview {
     generation: Generation,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-enum OriginalEntry {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum OriginalEntry {
     Directory,
     File(String),
     Link(PathBuf),
@@ -106,6 +106,7 @@ impl GenerationStore {
         }
         self.ensure_closed()?;
         if current != next.id() {
+            self.ensure_mutable_saved(current)?;
             if self.active_id()?.as_deref() != Some(current) {
                 return Err(ProfileError::PlanChanged);
             }
@@ -114,6 +115,24 @@ impl GenerationStore {
             self.publish_link(&entry, &target, true)?;
         }
         Ok(generation)
+    }
+
+    /// Only migrate a legacy directory whose entire contents equal the managed snapshot.
+    pub fn preview_exact_migration(
+        &self,
+        generation: &str,
+    ) -> Result<MigrationPreview, ProfileError> {
+        let preview = self.preview_migration(generation)?;
+        verify_plugins(
+            &preview.entry,
+            &preview.generation.units,
+            &preview.generation.profile,
+        )?;
+        let target = self.generation_path(generation)?.join(PLUGINS);
+        if preview.original != collect_original(&target)? {
+            return Err(ProfileError::PlanChanged);
+        }
+        Ok(preview)
     }
 
     pub fn preview_migration(&self, generation: &str) -> Result<MigrationPreview, ProfileError> {
@@ -206,7 +225,7 @@ impl GenerationStore {
         paths::resolve_child(&self.loader, PLUGINS)
     }
 
-    fn ensure_closed(&self) -> Result<(), ProfileError> {
+    pub(super) fn ensure_closed(&self) -> Result<(), ProfileError> {
         if at(&self.game, crate::install::game_running(&self.game))? {
             return Err(invalid(
                 &self.game,
@@ -232,7 +251,9 @@ impl GenerationStore {
     }
 }
 
-fn collect_original(root: &Path) -> Result<BTreeMap<PathBuf, OriginalEntry>, ProfileError> {
+pub(crate) fn collect_original(
+    root: &Path,
+) -> Result<BTreeMap<PathBuf, OriginalEntry>, ProfileError> {
     let mut result = BTreeMap::new();
     let mut pending = vec![PathBuf::new()];
     while let Some(relative) = pending.pop() {
