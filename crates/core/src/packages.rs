@@ -112,6 +112,7 @@ pub enum PackageError {
     PayloadConflict {
         mod_id: String,
         version: String,
+        file: String,
     },
     InvalidRelative(PathBuf),
     ProfileMissing(String),
@@ -158,9 +159,13 @@ impl std::fmt::Display for PackageError {
                     path.display()
                 )
             }
-            Self::PayloadConflict { mod_id, version } => write!(
+            Self::PayloadConflict {
+                mod_id,
+                version,
+                file,
+            } => write!(
                 formatter,
-                "the store already holds different bytes for {mod_id}@{version}"
+                "Store already contains different content for {mod_id}@{version} ({file})."
             ),
             Self::InvalidRelative(path) => {
                 write!(formatter, "package path is not safe: {}", path.display())
@@ -386,13 +391,14 @@ pub(crate) fn import_package(plan: &PackagePlan, store: &Store) -> Result<Stored
             let entry = store
                 .read_entry(&plan.mod_id, &plan.version)
                 .ok_or_else(|| PackageError::MissingPayload(path.clone()))?;
-            if !same_payload(plan, &entry)? {
+            verify_payload(&path, &entry).map_err(PackageError::StoreChanged)?;
+            if let Some(file) = payload_difference(plan, &entry)? {
                 return Err(PackageError::PayloadConflict {
                     mod_id: plan.mod_id.clone(),
                     version: plan.version.clone(),
+                    file,
                 });
             }
-            verify_payload(&path, &entry).map_err(PackageError::StoreChanged)?;
             Ok(StoredMod {
                 mod_id: plan.mod_id.clone(),
                 version: plan.version.clone(),
@@ -404,10 +410,10 @@ pub(crate) fn import_package(plan: &PackagePlan, store: &Store) -> Result<Stored
     }
 }
 
-fn same_payload(plan: &PackagePlan, entry: &StoreEntry) -> Result<bool, PackageError> {
-    if plan.files.len() != entry.files.len() {
-        return Ok(false);
-    }
+fn payload_difference(
+    plan: &PackagePlan,
+    entry: &StoreEntry,
+) -> Result<Option<String>, PackageError> {
     let mut expected = BTreeMap::new();
     for file in &plan.files {
         let path = file.relative.to_string_lossy().replace('\\', "/");
@@ -419,13 +425,13 @@ fn same_payload(plan: &PackagePlan, entry: &StoreEntry) -> Result<bool, PackageE
     }
     for stored in &entry.files {
         let Some((size, hash)) = expected.remove(&stored.path) else {
-            return Ok(false);
+            return Ok(Some(stored.path.clone()));
         };
         if size != stored.len || hash != stored.sha256 {
-            return Ok(false);
+            return Ok(Some(stored.path.clone()));
         }
     }
-    Ok(expected.is_empty())
+    Ok(expected.into_keys().next())
 }
 
 fn copy_payload(plan: &PackagePlan, root: &Path) -> Result<(), PackageError> {

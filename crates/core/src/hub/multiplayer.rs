@@ -13,8 +13,24 @@ use crate::multiplayer::{
     CHANGE_WINDOW, MultiplayerState, PortDecision, PortError, PortUpdate, RoomRole,
     SAMPLE_INTERVAL, TunnelState, choose_host_port, ensure_port_available,
 };
-use crate::network::DownloadProgress;
+use crate::network::{DownloadProgress, Network};
 use crate::room::RoomCode;
+
+pub struct EasyTierDownload {
+    network: Network,
+    app_data: PathBuf,
+}
+
+impl EasyTierDownload {
+    pub fn run(
+        self,
+        progress: &mut dyn FnMut(DownloadProgress),
+    ) -> Result<easytier::Status, HubError> {
+        easytier::ensure_installed_with_progress(&self.network, &self.app_data, progress)
+            .map(|detection| detection.status)
+            .map_err(HubError::EasyTier)
+    }
+}
 
 impl Hub {
     pub fn multiplayer_state(&self) -> &MultiplayerState {
@@ -22,8 +38,11 @@ impl Hub {
     }
 
     pub fn set_multiplayer_core_path(&mut self, path: Option<PathBuf>) -> Result<(), HubError> {
-        self.multiplayer.core_path = path;
-        self.multiplayer.save(&self.app_data).map_err(HubError::Io)
+        let mut settings = self.multiplayer.clone();
+        settings.core_path = path;
+        settings.save(&self.app_data).map_err(HubError::Io)?;
+        self.multiplayer = settings;
+        Ok(())
     }
 
     pub fn core_ready(&self) -> easytier::Status {
@@ -34,17 +53,25 @@ impl Hub {
         &self,
         progress: &mut dyn FnMut(DownloadProgress),
     ) -> Result<easytier::Status, HubError> {
-        let ready = match self.multiplayer.core_path.clone() {
-            Some(path) => easytier::detect_custom(&path).status == easytier::Status::Complete,
-            None => self.core_ready() == easytier::Status::Complete,
-        };
-        if ready {
-            return Ok(easytier::Status::Complete);
+        match self.plan_easytier_download()? {
+            Some(download) => download.run(progress),
+            None => Ok(easytier::Status::Complete),
         }
-        let network = self.network.as_ref().ok_or(HubError::NetworkUnavailable)?;
-        let detection = easytier::ensure_installed_with_progress(network, &self.app_data, progress)
-            .map_err(HubError::EasyTier)?;
-        Ok(detection.status)
+    }
+
+    pub fn plan_easytier_download(&self) -> Result<Option<EasyTierDownload>, HubError> {
+        let ready = self.core_ready() == easytier::Status::Complete
+            || self.multiplayer.core_path.as_deref().is_some_and(|path| {
+                easytier::detect_custom(path).status == easytier::Status::Complete
+            });
+        if ready {
+            return Ok(None);
+        }
+        let network = self.network.clone().ok_or(HubError::NetworkUnavailable)?;
+        Ok(Some(EasyTierDownload {
+            network,
+            app_data: self.app_data.clone(),
+        }))
     }
 
     pub fn can_create_tunnel(&self) -> bool {
@@ -122,7 +149,7 @@ impl Hub {
         self.remember_room(RoomRole::Host, &code);
         self.logs.activity(
             "Multiplayer",
-            &format!("Hosting room {code} on port {}.", choice.port),
+            &format!("Hosting a room on port {}.", choice.port),
         );
         Ok(code)
     }
@@ -137,7 +164,7 @@ impl Hub {
         self.tunnel_started = Some(Instant::now());
         self.remember_room(RoomRole::Guest, &code);
         self.logs
-            .activity("Multiplayer", &format!("Joining room {code}."));
+            .activity("Multiplayer", "Joined a room.");
         Ok(code)
     }
 
@@ -260,7 +287,7 @@ impl Hub {
         }
         self.tunnel_started = Some(Instant::now());
         self.logs
-            .activity("Multiplayer", &format!("Moved room {code} to port {port}."));
+            .activity("Multiplayer", &format!("Moved the room to port {port}."));
         Ok(code)
     }
 
@@ -311,10 +338,10 @@ impl Hub {
     fn apply_port_change(&mut self, port: u16) -> PortUpdate {
         self.port_watch.reset();
         match self.restart_host_port(port) {
-            Ok(code) => {
+            Ok(_) => {
                 self.logs.activity(
                     "Multiplayer",
-                    &format!("The game moved to port {port}; room {code} follows it."),
+                    &format!("The room follows the game to port {port}."),
                 );
                 PortUpdate::Restarted { port }
             }

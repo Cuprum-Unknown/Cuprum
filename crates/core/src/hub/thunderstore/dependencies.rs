@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use super::{
-    BEPINEX_PACK, BEPINEX_PACK_VERSION, Hub, HubError, Package, Profile, SOURCE_PREFIX, packages,
-    plan_error, profiles, satisfies_bepinex_pack, thunderstore,
+    BEPINEX_PACK, BEPINEX_PACK_VERSION, Hub, HubError, Package, Profile, SOURCE_PREFIX, plan_error,
+    satisfies_bepinex_pack, thunderstore,
 };
 use crate::profiles::ProfileEntry;
 
@@ -102,7 +102,7 @@ impl Hub {
             .cached()
             .map_err(HubError::Io)?;
         let plugins = self.plugins_dir()?;
-        let profile = packages::active_or_default(&self.profiles, &self.links)?;
+        let profile = self.profile_for_planning()?;
         let runtime_ready = satisfies_bepinex_pack(&self.bepinex_status()?);
         let mut resolver = Resolver {
             catalogue: catalogue
@@ -163,27 +163,12 @@ impl Hub {
     }
 
     pub(super) fn thunderstore_entry_deployed(&self, entry: &ProfileEntry, plugins: &Path) -> bool {
-        if let Some(game) = self.game_folder()
-            && let Ok(deployment) = profiles::generations::GenerationStore::open(&game)
-            && let Ok(Some(id)) = deployment.active_id()
-        {
-            return entry.enabled
-                && deployment.verify(&id).is_ok_and(|generation| {
-                    generation
-                        .profile()
-                        .entries
-                        .iter()
-                        .any(|candidate| candidate == entry)
-                });
-        }
+        let _ = plugins;
         entry.enabled
-            && profiles::entry_target(entry, &self.store, plugins).is_some_and(|target| {
-                self.links.get(&target).is_some_and(|link| {
-                    link.mod_id == entry.mod_id && link.version == entry.version
-                }) && self
-                    .links
-                    .target_current(&target)
-                    .is_ok_and(|current| current)
+            && self.active_runtime(true).is_ok_and(|active| {
+                active.is_some_and(|(_, profile)| {
+                    profile.entries.iter().any(|candidate| candidate == entry)
+                })
             })
     }
 }

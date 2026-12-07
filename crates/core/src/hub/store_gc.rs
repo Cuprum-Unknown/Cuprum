@@ -62,15 +62,12 @@ impl Hub {
     }
 
     fn gc_references(&self) -> Result<(Vec<PathBuf>, BTreeSet<(String, String)>), HubError> {
-        self.check_pending_install()?;
         if !self.settings.store_path.trim().is_empty() {
             return Err(error("Cleanup is unavailable for a custom/shared Store"));
         }
         let game = self.game_folder().ok_or(HubError::NoGameFolder)?;
         if !self.generation_active()? {
-            return Err(error(
-                "Migrate the current deployment before cleaning unused versions",
-            ));
+            return Err(error("Select a v2 profile before cleaning unused versions"));
         }
         if self.game_running()? {
             return Err(HubError::GameRunning);
@@ -78,30 +75,18 @@ impl Hub {
         let mut roots = self.recorded_game_roots()?;
         roots.insert(game.canonicalize().map_err(HubError::Io)?);
         let mut used = BTreeSet::new();
-        let profiles = self.app_data.join("Profiles");
-        let metadata = fs::symlink_metadata(&profiles).map_err(HubError::Io)?;
-        if crate::paths::is_link(&metadata) || !metadata.is_dir() {
-            return Err(error("Invalid Profiles directory"));
-        }
-        for child in fs::read_dir(&profiles).map_err(HubError::Io)? {
-            let child = child.map_err(HubError::Io)?;
-            let path = child.path();
-            if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
-                continue;
+        let catalog = self.profile_catalog();
+        let state = catalog.load()?;
+        for (id, profile) in &state.profiles {
+            add_profile(
+                &mut used,
+                &crate::profiles::catalog::ProfileCatalog::old_profile(id, profile),
+            );
+            for installation in state.installations.keys() {
+                for (_, runtime) in catalog.snapshot_history(installation, id)? {
+                    add_profile(&mut used, runtime.profile());
+                }
             }
-            let metadata = child.file_type().map_err(HubError::Io)?;
-            if !metadata.is_file() {
-                return Err(error(format!("Unreadable profile: {}", path.display())));
-            }
-            let name = path
-                .file_stem()
-                .and_then(|name| name.to_str())
-                .ok_or_else(|| error("Invalid profile name"))?;
-            let profile = self
-                .profiles
-                .load(name)
-                .ok_or_else(|| error(format!("Unreadable profile: {name}")))?;
-            add_profile(&mut used, &profile);
         }
         let links = LinkIndex::load(&self.app_data);
         links.check_loaded().map_err(HubError::Io)?;

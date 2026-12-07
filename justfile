@@ -18,6 +18,8 @@ installer_shell := if os() == "windows" { "niu" } else { "sh" }
 # distributed binaries. Unwinding lets nsh display component panics.
 export CARGO_PROFILE_RELEASE_OPT_LEVEL := "3"
 export CARGO_PROFILE_RELEASE_LTO := "thin"
+# NSH 0.8 sets LTO explicitly in the generated runner profile.
+export CARGO_PROFILE_RUNNER_LTO := "thin"
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS := "1"
 export CARGO_PROFILE_RELEASE_STRIP := "symbols"
 
@@ -79,6 +81,12 @@ package-appimage:
     nsh package --target linux --format appimage --out dist/appimage
 
 # Windows directory, .zip and Cuprum-setup.exe in dist/windows; cross-compiled.
+# Limit LLVM memory use in the Windows packaging build.
+[env("CARGO_BUILD_JOBS", "2")]
+[env("CARGO_PROFILE_RELEASE_LTO", "off")]
+[env("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "8")]
+[env("CARGO_PROFILE_RUNNER_LTO", "off")]
+[env("CARGO_PROFILE_RUNNER_CODEGEN_UNITS", "8")]
 package-windows:
     rm -rf dist/windows
     nsh package --target windows --out dist/windows

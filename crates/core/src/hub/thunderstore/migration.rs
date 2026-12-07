@@ -149,7 +149,7 @@ impl Hub {
         } else {
             self.check_link_index()?;
         }
-        let profile = packages::active_or_default(&self.profiles, &self.links)?;
+        let profile = self.profile_for_planning()?;
         let mut expected = plan.clone();
         expected.replacement = None;
         expected.managed_previous = None;

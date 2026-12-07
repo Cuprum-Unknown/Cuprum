@@ -20,7 +20,6 @@ pub use mutations::{
     DeleteScope, delete_all, delete_all_scope, delete_mod, delete_scope, set_all_enabled,
     set_enabled,
 };
-pub(crate) use mutations::{delete_all_except, set_all_enabled_except};
 pub(crate) use scan::{
     annotate, build_mod, build_mod_with_preferred, collect_dlls, is_disabled_path,
 };

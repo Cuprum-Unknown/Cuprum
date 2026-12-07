@@ -1,5 +1,5 @@
 use super::{
-    solver::{solve, solve_with_cancel},
+    solver::{ConflictCause, SolveError, solve, solve_with_cancel},
     universe::{CandidateUniverse, ExactRequirement, VerifiedProvider},
     *,
 };
@@ -143,11 +143,51 @@ fn resolvo_disabled_provider_is_not_reenabled() {
 fn resolvo_cancelled() {
     let u = universe(&base(), &catalogue(), vec![exact("Test-B-2.0.0")], vec![]);
     let flag = std::sync::atomic::AtomicBool::new(true);
-    assert!(
-        solve_with_cancel(&u, Some(&flag))
-            .unwrap_err()
-            .contains("cancel")
-    );
+    assert_eq!(solve_with_cancel(&u, Some(&flag)), Err(SolveError::Cancelled));
+}
+
+#[test]
+fn reports_both_versions_and_the_indirect_chain_that_requires_them() {
+    let packages = [
+        pkg("B", &[("2.0.0", &[])]),
+        pkg("C", &[("1.0.0", &["Test-D-1.0.0"])]),
+        pkg("D", &[("1.0.0", &["Test-B-2.0.0"])]),
+    ];
+    let error = solve(&universe(&base(), &packages, vec![exact("Test-C-1.0.0")], vec![]))
+        .unwrap_err();
+    let SolveError::Conflict(report) = error else {
+        panic!("expected structured conflict");
+    };
+    for (from, dependency, version) in [
+        ("a", "b", "1.0.0"),
+        ("c", "d", "1.0.0"),
+        ("d", "b", "2.0.0"),
+    ] {
+        assert!(report.requirements.iter().any(|edge| {
+            edge.from.as_ref().is_some_and(|package| package.id == format!("thunderstore.test-{from}"))
+                && edge.needs.package == format!("test-{dependency}")
+                && edge.needs.version == version
+        }));
+    }
+    assert!(report.causes.iter().any(|cause| matches!(
+        cause,
+        ConflictCause::SamePackage(left, right)
+            if left.id == "thunderstore.test-b" && right.id == left.id && left.version != right.version
+    )));
+}
+
+#[test]
+fn reports_the_missing_exact_dependency() {
+    let packages = [pkg("A", &[("1.0.0", &["Test-B-2.0.0"])])];
+    let error = solve(&universe(&Profile::default(), &packages, vec![exact("Test-A-1.0.0")], vec![]))
+        .unwrap_err();
+    let SolveError::Conflict(report) = error else {
+        panic!("expected structured conflict");
+    };
+    assert!(report.requirements.iter().any(|edge| {
+        edge.missing && edge.needs == exact("Test-B-2.0.0")
+            && edge.from.as_ref().is_some_and(|package| package.id == "thunderstore.test-a")
+    }));
 }
 
 #[test]

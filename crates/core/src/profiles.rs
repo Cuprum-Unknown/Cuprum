@@ -13,6 +13,9 @@ use crate::logs::Logs;
 
 mod deployment;
 pub mod generations;
+pub mod catalog;
+#[doc(hidden)]
+pub use catalog as v2;
 
 pub(crate) use deployment::{
     Deployment, check_deployment_targets, deployment, deployment_from_paths, deployment_target,
@@ -425,6 +428,11 @@ pub enum ProfileError {
     },
     DuplicateMod(String),
     DuplicateTarget(PathBuf),
+    DuplicatePlugin {
+        guid: String,
+        first: String,
+        second: String,
+    },
     OccupiedTarget(PathBuf),
     AdditionalTarget(PathBuf),
     PlanChanged,
@@ -469,6 +477,9 @@ impl std::fmt::Display for ProfileError {
                     "{} is claimed by more than one entry",
                     path.display()
                 )
+            }
+            Self::DuplicatePlugin { guid, first, second } => {
+                write!(formatter, "duplicate plugin GUID {guid} in {first} and {second}")
             }
             Self::OccupiedTarget(path) => {
                 write!(

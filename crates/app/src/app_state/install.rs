@@ -14,15 +14,11 @@ use std::path::PathBuf;
 #[derive(Clone, PartialEq, Eq)]
 pub enum PendingNote {
     NexusFallback { error: String },
-    ThunderstoreDependency(cuprum_core::hub::PlannedDependency),
 }
 
 impl PendingNote {
     pub fn text(&self) -> String {
         match self {
-            Self::ThunderstoreDependency(entry) => {
-                super::tasks::thunderstore_dependency_line(entry).0
-            }
             Self::NexusFallback { error } => {
                 t!("pending.nexus_fallback", error = error.clone())
             }
@@ -270,7 +266,6 @@ impl Ui {
                     hub.apply_package(&package)
                 })
                 .await;
-                ui.joint_recovery.set(ui.hub().joint_recovery_pending());
                 let operation = if pending.is_local() {
                     "task.issue_import"
                 } else if pending.is_thunderstore() {
@@ -335,7 +330,9 @@ impl Ui {
                     Ok(Err(error)) => {
                         ui.task_failed(operation, &error);
                         ui.apply_status.set(String::new());
-                        ui.notice.set(error.to_string());
+                        if !pending.is_thunderstore() {
+                            ui.notice.set(error.to_string());
+                        }
                         break;
                     }
                     Err(error) => {
@@ -343,10 +340,10 @@ impl Ui {
                             ui.thunderstore_worker_failed(error.is_cancelled());
                         } else {
                             ui.task_failed_with(operation, "task.reason_failed");
+                            ui.notice
+                                .set(t!("notice.install_worker_stopped", error = error));
                         }
                         ui.apply_status.set(String::new());
-                        ui.notice
-                            .set(t!("notice.install_worker_stopped", error = error));
                         break;
                     }
                 }

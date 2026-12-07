@@ -124,7 +124,6 @@ impl Ui {
             })
             .await;
             ui.delete_busy.set(false);
-            ui.joint_recovery.set(ui.hub().joint_recovery_pending());
             match result {
                 Ok(Ok((managed, scope))) => {
                     if scope.roots.is_empty() {
@@ -198,7 +197,6 @@ impl Ui {
             })
             .await;
             ui.delete_busy.set(false);
-            ui.joint_recovery.set(ui.hub().joint_recovery_pending());
             ui.delete_prompt.set(None);
             match result {
                 Ok(Ok(count)) => {

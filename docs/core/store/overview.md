@@ -2,7 +2,7 @@
 
 默认根为 `<appdata>/Store`，可由设置指定。每个 `mods/<modId>/<version>/` 包含 `payload/` 和 `entry.json`，清单记录来源及逐文件相对路径、长度和 SHA-256。ID 和版本必须是合法单段路径。
 
-导入使用暂存载荷并拒绝链接与非普通文件。上限为 4096 个文件、单文件 512 MiB。同版本内容由调用方在复用前核对，冲突不得覆盖。部署前通过 Store 清单验证载荷，部署归属由 Links 负责。删除 Store 版本前由调用方检查部署与档案引用。 [实现](../../../crates/core/src/store.rs) · [部署](../profiles/overview.md)
+导入使用暂存载荷并拒绝链接与非普通文件。上限为 4096 个文件、单文件 512 MiB。同版本内容由调用方在复用前核对。任务中心区分已有载荷被修改和新包内容不一致，后者显示模组 ID、版本和一个有差异的文件。部署前通过 Store 清单验证载荷，部署归属由 Links 负责。删除 Store 版本前由调用方检查部署与档案引用。 [实现](../../../crates/core/src/store.rs) · [部署](../profiles/overview.md)
 
 新目录导入记录可选的 directories 字段（完整相对目录列表），包括空目录；旧清单缺字段仍可读取。验证新清单时同时核对目录树。首次迁移的 legacy:file、legacy:directory、legacy:preserved-directory 来源标明原部署布局；普通包的自动 DLL 布局规则不变。
 

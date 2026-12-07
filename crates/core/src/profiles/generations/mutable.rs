@@ -164,12 +164,14 @@ impl GenerationStore {
         let shared = self.seed_resource(profile, &unit.target, source, false)?;
         #[cfg(unix)]
         at(target, std::os::unix::fs::symlink(&shared, target))?;
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        at(target, junction::create(target, &shared))?;
+        #[cfg(not(any(unix, windows)))]
         return Err(invalid(
             target,
             "mutable resource linking is not validated on this platform",
         ));
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             unit.mutable_link = true;
             Ok(())

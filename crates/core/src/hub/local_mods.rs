@@ -10,6 +10,9 @@ use crate::{paths, sources};
 impl Hub {
     pub fn plugins_dir(&self) -> Result<PathBuf, HubError> {
         let game = self.game_folder().ok_or(HubError::NoGameFolder)?;
+        if let Some(plugins) = self.v2_plugins()? {
+            return Ok(plugins);
+        }
         let root = paths::game_paths(&game)?;
         Ok(mods::plugins_dir(&root)?)
     }
@@ -17,7 +20,8 @@ impl Hub {
     pub fn scan_mods(&self) -> Result<Vec<InstalledMod>, HubError> {
         let game = self.game_folder().ok_or(HubError::NoGameFolder)?;
         let root = paths::game_paths(&game)?;
-        let Some(plugins) = mods::find_plugins_dir(&root) else {
+        let plugins = self.v2_plugins()?.or_else(|| mods::find_plugins_dir(&root));
+        let Some(plugins) = plugins else {
             return Ok(Vec::new());
         };
         let mut mods = mods::scan(
@@ -72,78 +76,29 @@ impl Hub {
         item: &InstalledMod,
         enabled: bool,
     ) -> Result<usize, HubError> {
-        if self.generation_active()? {
-            let (_, profile, index) = self
-                .profile_entry_index(&item.source_path)
-                .ok_or(HubError::ManagedByProfile)?;
-            return self.set_profile_entry_enabled(item, enabled, (profile, index));
-        }
-        self.check_link_index()?;
-        if let Some((_, profile, index)) = self.profile_entry_index(&item.source_path) {
-            return self.set_profile_entry_enabled(item, enabled, (profile, index));
-        }
-        if self.links.get(&item.source_path).is_some() {
-            return Err(HubError::ManagedByProfile);
-        }
-        let plugins = self.plugins_dir()?;
-        let changed = mods::set_enabled(&plugins, item, enabled)?;
-        self.logs.activity(
-            "Mods",
-            &format!(
-                "{} {} ({} DLL file(s), {}).",
-                if enabled { "Enabled" } else { "Disabled" },
-                item.name,
-                changed,
-                item.source_path.display()
-            ),
-        );
-        Ok(changed)
+        self.require_generation_deployment()?;
+        let (_, profile, index) = self
+            .profile_entry_index(&item.source_path)
+            .ok_or(HubError::ManagedByProfile)?;
+        self.set_profile_entry_enabled(enabled, (profile, index))
     }
 
     pub fn set_all_mods_enabled(&mut self, enabled: bool) -> Result<usize, HubError> {
-        if self.generation_active()? {
-            let (_, mut profile) = self.active_profile().ok_or(HubError::ManagedByProfile)?;
-            let previous = profile.clone();
-            let mut count = 0;
-            for entry in &mut profile.entries {
-                if protected_runtime_entry(entry) {
-                    continue;
-                }
-                if entry.enabled != enabled {
-                    entry.enabled = enabled;
-                    count += 1;
-                }
+        self.require_generation_deployment()?;
+        let (_, mut profile) = self.active_profile().ok_or(HubError::ManagedByProfile)?;
+        let previous = profile.clone();
+        let mut count = 0;
+        for entry in &mut profile.entries {
+            if protected_runtime_entry(entry) {
+                continue;
             }
-            self.apply_generation_profile_change(&previous, &profile)?;
-            return Ok(count);
-        }
-        self.check_link_index()?;
-        self.ensure_game_closed()?;
-        let plugins = self.plugins_dir()?;
-        let mut changed = 0;
-        if let Some((_, mut profile)) = self.active_profile() {
-            let mut dirty = false;
-            for entry in &mut profile.entries {
-                if entry.enabled != enabled {
-                    entry.enabled = enabled;
-                    dirty = true;
-                    changed += 1;
-                }
-            }
-            if dirty {
-                self.apply_profile_change(&profile, None)?;
+            if entry.enabled != enabled {
+                entry.enabled = enabled;
+                count += 1;
             }
         }
-        changed += mods::set_all_enabled_except(&plugins, enabled, &self.managed_targets())?;
-        self.logs.activity(
-            "Mods",
-            &format!(
-                "{} {changed} item(s) in {}.",
-                if enabled { "Enabled" } else { "Disabled" },
-                plugins.display()
-            ),
-        );
-        Ok(changed)
+        self.apply_generation_profile_change(&previous, &profile)?;
+        Ok(count)
     }
 
     pub fn delete_scope(&self, item: &InstalledMod) -> Result<mods::DeleteScope, HubError> {
@@ -152,126 +107,56 @@ impl Hub {
     }
 
     pub fn delete_mod(&mut self, item: &InstalledMod) -> Result<usize, HubError> {
-        if self.generation_active()? {
-            return self.remove_profile_entry(item);
-        }
-        self.check_link_index()?;
-        if self.profile_entry_index(&item.source_path).is_some() {
-            return self.remove_profile_entry(item);
-        }
-        if self.links.get(&item.source_path).is_some() {
-            return Err(HubError::ManagedByProfile);
-        }
-        self.ensure_game_closed()?;
-        let plugins = self.plugins_dir()?;
-        let removed = mods::delete_mod(&plugins, item)?;
-        self.logs.activity(
-            "Mods",
-            &format!(
-                "Deleted {} ({} file(s), {}).",
-                item.name,
-                removed,
-                item.source_path.display()
-            ),
-        );
-        Ok(removed)
+        self.require_generation_deployment()?;
+        self.remove_profile_entry(item)
     }
-
     pub fn delete_all_scope(&self) -> Result<mods::DeleteScope, HubError> {
         let plugins = self.plugins_dir()?;
         Ok(mods::delete_all_scope(&plugins)?)
     }
 
     pub fn delete_all_mods(&mut self) -> Result<usize, HubError> {
-        if self.generation_active()? {
-            let (_, mut profile) = self.active_profile().ok_or(HubError::ManagedByProfile)?;
-            let previous = profile.clone();
-            let before = profile.entries.len();
-            profile
-                .entries
-                .retain(|entry| protected_runtime_entry(entry));
-            let count = before - profile.entries.len();
-            self.apply_generation_profile_change(&previous, &profile)?;
-            return Ok(count);
-        }
-        self.check_link_index()?;
-        self.ensure_game_closed()?;
-        let plugins = self.plugins_dir()?;
-        let mut changed = 0;
-        if let Some((_, mut profile)) = self.active_profile()
-            && !profile.entries.is_empty()
-        {
-            changed += profile.entries.len();
-            profile.entries.clear();
-            self.apply_profile_change(&profile, None)?;
-        }
-        changed += mods::delete_all_except(&plugins, &self.managed_targets())?;
-        self.logs.activity(
-            "Mods",
-            &format!("Deleted {changed} item(s) from {}.", plugins.display()),
-        );
-        Ok(changed)
+        self.require_generation_deployment()?;
+        let (_, mut profile) = self.active_profile().ok_or(HubError::ManagedByProfile)?;
+        let previous = profile.clone();
+        let before = profile.entries.len();
+        profile
+            .entries
+            .retain(|entry| protected_runtime_entry(entry));
+        let count = before - profile.entries.len();
+        self.apply_generation_profile_change(&previous, &profile)?;
+        Ok(count)
     }
 
     pub(super) fn set_profile_entry_enabled(
         &mut self,
-        item: &InstalledMod,
         enabled: bool,
         (mut profile, index): (profiles::Profile, usize),
     ) -> Result<usize, HubError> {
-        if self.generation_active()? {
-            if protected_runtime_entry(&profile.entries[index]) {
-                return Err(HubError::ManagedByProfile);
-            }
-            if profile.entries[index].enabled == enabled {
-                return Ok(0);
-            }
-            let previous = profile.clone();
-            profile.entries[index].enabled = enabled;
-            self.apply_generation_profile_change(&previous, &profile)?;
-            return Ok(1);
+        self.require_generation_deployment()?;
+        if protected_runtime_entry(&profile.entries[index]) {
+            return Err(HubError::ManagedByProfile);
         }
-        self.ensure_game_closed()?;
         if profile.entries[index].enabled == enabled {
             return Ok(0);
         }
+        let previous = profile.clone();
         profile.entries[index].enabled = enabled;
-        self.apply_profile_toggle(&profile, index, &item.source_path)?;
-        self.logs.activity(
-            "Profiles",
-            &format!(
-                "{} {} in profile {}.",
-                if enabled { "Enabled" } else { "Disabled" },
-                item.name,
-                profile.name
-            ),
-        );
+        self.apply_generation_profile_change(&previous, &profile)?;
         Ok(1)
     }
 
     fn remove_profile_entry(&mut self, item: &InstalledMod) -> Result<usize, HubError> {
-        if self.generation_active()? {
-            let (_, mut profile, index) = self
-                .profile_entry_index(&item.source_path)
-                .ok_or(HubError::ManagedByProfile)?;
-            if protected_runtime_entry(&profile.entries[index]) {
-                return Err(HubError::ManagedByProfile);
-            }
-            let previous = profile.clone();
-            profile.entries.remove(index);
-            self.apply_generation_profile_change(&previous, &profile)?;
-            return Ok(1);
-        }
-        self.ensure_game_closed()?;
-        let Some((name, mut profile, index)) = self.profile_entry_index(&item.source_path) else {
+        self.require_generation_deployment()?;
+        let (_, mut profile, index) = self
+            .profile_entry_index(&item.source_path)
+            .ok_or(HubError::ManagedByProfile)?;
+        if protected_runtime_entry(&profile.entries[index]) {
             return Err(HubError::ManagedByProfile);
-        };
+        }
+        let previous = profile.clone();
         profile.entries.remove(index);
-        self.apply_profile_change(&profile, Some(&item.source_path))?;
-        self.logs.activity(
-            "Profiles",
-            &format!("Removed {} from profile {name}.", item.name),
-        );
+        self.apply_generation_profile_change(&previous, &profile)?;
         Ok(1)
     }
 
@@ -347,10 +232,16 @@ impl Hub {
         matches.next().is_none().then_some(item)
     }
 
-    pub(super) fn active_profile(&self) -> Option<(String, profiles::Profile)> {
-        let name = self.profiles.active()?;
-        let profile = self.profiles.load(&name)?;
-        Some((name, profile))
+    pub fn active_profile(&self) -> Option<(String, profiles::Profile)> {
+        let (_, profile) = self.active_runtime(false).ok().flatten()?;
+        Some((profile.name.clone(), profile))
+    }
+
+    pub(super) fn profile_for_planning(&self) -> Result<profiles::Profile, HubError> {
+        Ok(self
+            .active_runtime(false)?
+            .map(|(_, profile)| profile)
+            .unwrap_or_default())
     }
 
     pub(super) fn profile_targets(&self) -> Vec<PathBuf> {
@@ -378,20 +269,6 @@ impl Hub {
                 .is_some_and(|target| paths::same_target(&target, path))
         })?;
         Some((name, profile, index))
-    }
-
-    fn managed_targets(&self) -> Vec<PathBuf> {
-        let mut targets: Vec<PathBuf> = self
-            .links
-            .entries()
-            .map(|(target, _)| PathBuf::from(target))
-            .collect();
-        for target in self.profile_targets() {
-            if !targets.contains(&target) {
-                targets.push(target);
-            }
-        }
-        targets
     }
 
     pub(super) fn check_link_index(&self) -> Result<(), HubError> {

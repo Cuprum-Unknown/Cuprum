@@ -261,23 +261,10 @@ impl Hub {
                 archive.display()
             )));
         }
-        let isolated = self.generation_active()?;
-        if isolated {
-            self.check_pending_install()?;
-            if self.game_running()? {
-                return Err(HubError::GameRunning);
-            }
-        } else {
-            self.ensure_game_closed()?;
-        }
+        self.require_generation_deployment()?;
+        self.ensure_game_closed()?;
         let plugins = self.plugins_dir()?;
         let target = package::target_dir(&plugins);
-        if !isolated && self.links.get(&target).is_some() {
-            return Err(HubError::Install(format!(
-                "{} is deployed by a profile. Switch profiles instead of installing the bridge here.",
-                target.display()
-            )));
-        }
         let staging = self.staging_root();
         let staged = match install::stage_archive(archive, &staging) {
             Ok(staged) => staged,
@@ -316,102 +303,60 @@ impl Hub {
             )));
         }
         let version = mods::read_mod_version(&checked.plugin);
-        if isolated {
-            let result = (|| {
-                let number = version
-                    .clone()
-                    .ok_or_else(|| HubError::Plan("Bridge has no readable version".into()))?;
-                let protocol = mods::bridge_protocol(&checked.core);
-                if !protocol.is_some_and(|(major, minor)| {
-                    major == crate::bridge::proto::PROTO_MAJOR
-                        && minor >= crate::bridge::proto::PROTO_MINOR
-                }) {
-                    return Err(HubError::Plan(format!(
-                        "Bridge {number} has unsupported or unreadable protocol {protocol:?}"
-                    )));
-                }
-                let previous = self.active_profile().and_then(|(_, profile)| {
-                    profile
-                        .entries
-                        .into_iter()
-                        .find(|entry| entry.mod_id == package::BRIDGE_DIR)
-                });
-                if previous
-                    .as_ref()
-                    .is_some_and(|entry| entry.source.as_deref() != Some("cuprum:bridge"))
-                {
-                    return Err(HubError::Plan(
-                        "Bridge target belongs to another package".into(),
-                    ));
-                }
-                let plan = crate::packages::PackagePlan {
-                    mod_id: package::BRIDGE_DIR.into(),
-                    version: number,
-                    source: "cuprum:bridge".into(),
-                    target: target.clone(),
-                    target_existed: target.exists(),
-                    previous: None,
-                    managed_previous: previous.map(|_| target.clone()),
-                    replacement: None,
-                    staging: staged_root.clone(),
-                    files: payload.files,
-                    single: false,
-                    warnings: vec![],
-                    dependencies: vec![],
-                };
-                let report = self.apply_generation_package(&plan)?;
-                Ok(BridgeInstallReport {
-                    version,
-                    target,
-                    files: report.files,
-                    backup: None,
-                })
-            })();
-            self.discard_staging(&staged_root);
-            return result;
-        }
-        let plan = match install::plan_payload(
-            &staged,
-            install::PlanTarget {
-                root: &target,
-                plugins: &plugins,
-                owned_root: &target,
-                owned_files: &[],
-            },
-        ) {
-            Ok(plan) => plan,
-            Err(error) => {
-                let _ = fs::remove_dir_all(&staged_root);
-                return Err(HubError::Plan(error.to_string()));
+        let result = (|| {
+            let number = version
+                .clone()
+                .ok_or_else(|| HubError::Plan("Bridge has no readable version".into()))?;
+            let protocol = mods::bridge_protocol(&checked.core);
+            if !protocol.is_some_and(|(major, minor)| {
+                major == crate::bridge::proto::PROTO_MAJOR
+                    && minor >= crate::bridge::proto::PROTO_MINOR
+            }) {
+                return Err(HubError::Plan(format!(
+                    "Bridge {number} has unsupported or unreadable protocol {protocol:?}"
+                )));
             }
-        };
-        let report = match install::apply_upgrade(&plan, &self.backup_root()) {
-            Ok(report) => report,
-            Err(error) => {
-                let _ = fs::remove_dir_all(&staged_root);
-                return Err(HubError::Apply(error.to_string()));
+            let previous = self.active_profile().and_then(|(_, profile)| {
+                profile
+                    .entries
+                    .into_iter()
+                    .find(|entry| entry.mod_id == package::BRIDGE_DIR)
+            });
+            if previous
+                .as_ref()
+                .is_some_and(|entry| entry.source.as_deref() != Some("cuprum:bridge"))
+            {
+                return Err(HubError::Plan(
+                    "Bridge target belongs to another package".into(),
+                ));
             }
-        };
-        let _ = fs::remove_dir_all(&staged_root);
-        let files = report.replaced.len() + report.created.len();
-        self.logs.activity(
-            "Bridge",
-            &format!(
-                "Installed bridge {} into {} ({} file(s)).",
-                version.as_deref().unwrap_or("unknown"),
-                target.display(),
-                files
-            ),
-        );
-        Ok(BridgeInstallReport {
-            version,
-            target,
-            files,
-            backup: report.backup,
-        })
+            let plan = crate::packages::PackagePlan {
+                mod_id: package::BRIDGE_DIR.into(),
+                version: number,
+                source: "cuprum:bridge".into(),
+                target: target.clone(),
+                target_existed: target.exists(),
+                previous: None,
+                managed_previous: previous.map(|_| target.clone()),
+                replacement: None,
+                staging: staged_root.clone(),
+                files: payload.files,
+                single: false,
+                warnings: vec![],
+                dependencies: vec![],
+            };
+            let report = self.apply_generation_package(&plan)?;
+            Ok(BridgeInstallReport {
+                version,
+                target,
+                files: report.files,
+                backup: None,
+            })
+        })();
+        self.discard_staging(&staged_root);
+        result
     }
 }
-
 fn room_port(game_running: bool, status: &BridgeStatus, state: Option<MpState>) -> Option<u16> {
     if !game_running || !status.running || status.session.is_none() {
         return None;

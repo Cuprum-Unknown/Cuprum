@@ -9,7 +9,7 @@ use super::{Hub, HubError};
 use crate::catalogs::DependencyRequirement;
 use crate::install;
 use crate::mods::{self, DependencyIssue, InstalledMod};
-use crate::packages::{self, PackageContext, PackagePlan, PackageReport};
+use crate::packages::{PackagePlan, PackageReport};
 use crate::sources::SourceEntry;
 use crate::version::HubVersion;
 use crate::{paths, profiles};
@@ -25,7 +25,6 @@ pub(super) struct PackageRequest<'a> {
     pub name: Option<&'a str>,
     pub source: &'a str,
     pub requirements: Vec<DependencyRequirement>,
-    pub migration: Option<(&'a SourceEntry, &'a str)>,
 }
 
 impl Hub {
@@ -61,9 +60,8 @@ impl Hub {
     }
 
     pub fn prepare_remote_install(&self, entry: &SourceEntry) -> Result<RemoteInstall, HubError> {
+        self.require_generation_deployment()?;
         self.ensure_game_closed()?;
-        let game = self.game_folder().ok_or(HubError::NoGameFolder)?;
-        install::ensure_plugins(&game).map_err(HubError::Io)?;
         let installed = self.scan_mods()?;
         let requirements = mods::requirements_for(entry, &self.catalogs);
         let issues = mods::check_requirements(&requirements, &installed, self.sources.as_ref());
@@ -128,7 +126,6 @@ impl Hub {
                 name,
                 source,
                 requirements,
-                migration: None,
             },
         )
     }
@@ -143,16 +140,12 @@ impl Hub {
             name,
             source,
             requirements,
-            migration,
         } = request;
         let payload =
             install::plan_package(staged).map_err(|error| HubError::Plan(error.to_string()))?;
         let plugins = self.plugins_dir()?;
         let installed_mods = self.scan_mods()?;
-        let (mut mod_id, previous) = self.package_identity(installed, name)?;
-        if let Some((_, id)) = migration {
-            mod_id = id.to_owned();
-        }
+        let (mod_id, previous) = self.package_identity(installed, name)?;
         let provisional_target = package_deployment(&payload.files).target(&mod_id, &plugins);
         let mut warnings = Vec::new();
         let files = Self::package_files_without_duplicates(
@@ -170,15 +163,8 @@ impl Hub {
         }
         let deployment = package_deployment(&files);
         let target = deployment.target(&mod_id, &plugins);
-        let isolated = self.generation_active()?;
         let managed_previous = installed
-            .filter(|item| {
-                if isolated {
-                    self.profile_entry_index(&item.source_path).is_some()
-                } else {
-                    self.links.get(&item.source_path).is_some()
-                }
-            })
+            .filter(|item| self.profile_entry_index(&item.source_path).is_some())
             .map(|item| item.source_path.clone());
         if !paths::is_inside(&target, &plugins) {
             return Err(HubError::Plan(format!(
@@ -207,34 +193,16 @@ impl Hub {
             requirements.extend(mods::read_dependencies(&file.staged));
             staged_dlls.push(file.staged.clone());
         }
-        let replacement = installed.filter(|_| migration.is_some());
-        let issues = if let Some(item) = replacement {
-            let mut available: Vec<_> = staged_dlls
-                .iter()
-                .filter_map(|dll| mods::build_mod(dll, &[]))
-                .collect();
-            available.extend(
-                installed_mods
-                    .into_iter()
-                    .filter(|other| !paths::same_target(&other.source_path, &item.source_path)),
-            );
-            mods::check_requirements(&requirements, &available, self.sources.as_ref())
-        } else {
-            self.package_dependency_issues(requirements, &staged_dlls, &installed_mods)
-        };
+        let issues = self.package_dependency_issues(requirements, &staged_dlls, &installed_mods);
         if !issues.is_empty() {
             return Err(HubError::Dependencies(issues));
         }
-        let detected = if let Some(((entry, _), item)) = migration.zip(installed) {
-            Some(super::migration::replacement_version(entry, item, &files)?)
-        } else {
-            files
-                .iter()
-                .filter(|file| install::is_dll_file(&file.relative))
-                .filter_map(|file| mods::read_mod_version(&file.staged))
-                .filter_map(|value| HubVersion::parse_external(value.as_str()))
-                .max()
-        };
+        let detected = files
+            .iter()
+            .filter(|file| install::is_dll_file(&file.relative))
+            .filter_map(|file| mods::read_mod_version(&file.staged))
+            .filter_map(|value| HubVersion::parse_external(value.as_str()))
+            .max();
         let (version, detected) = match detected {
             Some(version) => (version.original().to_string(), Some(version)),
             None => {
@@ -245,8 +213,7 @@ impl Hub {
                 (fallback, None)
             }
         };
-        if migration.is_none()
-            && let Some(installed) = installed
+        if let Some(installed) = installed
             && let Some(detected) = detected.as_ref()
             && let Some(installed_version) = installed
                 .installed_version
@@ -440,50 +407,16 @@ impl Hub {
     }
 
     pub fn apply_package(&mut self, plan: &PackagePlan) -> Result<PackageReport, HubError> {
-        let thunderstore = plan.source.starts_with(crate::thunderstore::SOURCE_PREFIX);
-        if self.generation_active()? {
-            if thunderstore && plan.replacement.is_none() {
-                return Err(HubError::Plan(
-                    "Use the joint Thunderstore transaction preview for this deployment".into(),
-                ));
-            }
-            return self.apply_generation_package(plan);
+        self.require_generation_deployment()?;
+        if plan.source.starts_with(crate::thunderstore::SOURCE_PREFIX) && plan.replacement.is_none()
+        {
+            return Err(HubError::Plan(
+                "Use the joint Thunderstore transaction preview for this deployment".into(),
+            ));
         }
-        let _lock = self.thunderstore_apply_lock()?;
-        self.ensure_game_closed()?;
-        let game = self.game_folder().ok_or(HubError::NoGameFolder)?;
-        let plugins = self.plugins_dir()?;
-        if plan.source == super::local_import::SOURCE {
-            self.check_local_import(plan, &plugins, true)?;
-        } else if thunderstore {
-            self.check_thunderstore_plan(plan, &plugins, true)?;
-        }
-        if !thunderstore && self.catalogs.identities.for_alias(&plan.source).is_some() {
-            self.check_identity_conflicts(plan, &self.scan_mods()?)?;
-        }
-        let backup = self.backup_root();
-        let report = packages::apply(
-            plan,
-            PackageContext {
-                store: &self.store,
-                links: &mut self.links,
-                profiles: &self.profiles,
-                game_root: &game,
-                plugins_root: &plugins,
-                backup_root: &backup,
-            },
-        )?;
-        self.logs.activity(
-            "Packages",
-            &format!(
-                "Installed {} file(s) from {} into the store; profile {}.",
-                report.files, plan.mod_id, report.profile
-            ),
-        );
-        Ok(report)
+        self.apply_generation_package(plan)
     }
 }
-
 fn package_deployment(files: &[install::PackageFile]) -> profiles::Deployment {
     profiles::deployment_from_paths(
         files

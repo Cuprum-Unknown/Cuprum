@@ -45,6 +45,7 @@ pub struct DependencyEdge {
 pub struct TransactionPlan {
     pub request: Option<(String, String)>,
     pub deployment_context: Option<(std::path::PathBuf, std::path::PathBuf)>,
+    pub generation_active: bool,
     pub before: Profile,
     pub after: Profile,
     pub changes: Vec<PackageChange>,
@@ -72,6 +73,7 @@ impl TransactionPlan {
         Ok(Self {
             request: None,
             deployment_context: None,
+            generation_active: false,
             before: before.clone(),
             after: after.clone(),
             changes,

@@ -1,7 +1,7 @@
 //! Pixel-scaled widgets and motion helpers shared by app views.
 
 use nsh_base::{Input, MenuElement, MenuItemElement, input, menu, menu_item};
-use nsh_core::element::{FontAsset, Modal, StyleRefinement};
+use nsh_core::element::{Dialog, FontAsset, StyleRefinement};
 use nsh_core::prelude::*;
 
 use super::fx::{PRESS_SHIFT, states};
@@ -135,7 +135,7 @@ pub fn confirmation_dialog(
     z: &Signal<u8>,
     title: impl IntoReactive<SharedString> + Clone,
     body: View,
-) -> Modal {
+) -> Dialog {
     nsh_base::dialog()
         .animation(nsh_core::ModalAnimation::None)
         .role(AccessibilityRole::AlertDialog)

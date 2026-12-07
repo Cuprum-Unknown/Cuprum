@@ -2,10 +2,6 @@
 
 use super::*;
 
-#[cfg(windows)]
-#[path = "junction.rs"]
-mod junction;
-
 const ORIGINAL: &str = "legacy-plugins";
 const MIGRATION: &str = "migration.json";
 
@@ -117,6 +113,22 @@ impl GenerationStore {
         Ok(generation)
     }
 
+    pub(crate) fn restore_missing_selector(
+        &self,
+        expected: &Generation,
+    ) -> Result<(), ProfileError> {
+        let _lock = self.lock()?;
+        self.ensure_closed()?;
+        let entry = self.entry();
+        require_absent(&entry)?;
+        let generation = self.verify(expected.id())?;
+        if &generation != expected {
+            return Err(ProfileError::PlanChanged);
+        }
+        let target = self.generation_path(expected.id())?.join(PLUGINS);
+        self.publish_link(&entry, &target, false)
+    }
+
     /// Only migrate a legacy directory whose entire contents equal the managed snapshot.
     pub fn preview_exact_migration(
         &self,
@@ -195,7 +207,10 @@ impl GenerationStore {
     pub fn recover_migration(&self) -> Result<bool, ProfileError> {
         let _lock = self.lock()?;
         self.ensure_closed()?;
-        self.restore_original()
+        let restored = self.restore_original()?;
+        require_absent(&self.root().join(ORIGINAL))?;
+        require_directory(&self.entry())?;
+        Ok(restored)
     }
 
     fn restore_original(&self) -> Result<bool, ProfileError> {
@@ -301,15 +316,15 @@ fn update_link(temporary: &Path, entry: &Path, target: &Path, replace: bool) -> 
     if replace {
         return junction::set(entry, target);
     }
-    fs::create_dir(temporary)?;
-    let result = junction::set(temporary, target).and_then(|()| fs::rename(temporary, entry));
+    junction::create(temporary, target)?;
+    let result = fs::rename(temporary, entry);
     if result.is_err() {
         let _ = fs::remove_dir(temporary);
     }
     result
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, any(target_os = "linux", windows)))]
 mod tests {
     use super::*;
     use crate::profiles::{ProfileEntry, ProfileStore};

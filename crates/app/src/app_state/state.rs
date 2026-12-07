@@ -40,6 +40,7 @@ const STORE_PROBE_FILE: &str = ".cuprum-write-check";
 pub struct Ui {
     pub page: Signal<&'static str>,
     pub nav_collapsed: Signal<bool>,
+    pub open_multiplayer_settings: Signal<bool>,
     pub nav_closed_group: Signal<&'static str>,
     pub zoom: Signal<u8>,
     pub dev: Signal<bool>,
@@ -57,6 +58,7 @@ pub struct Ui {
     pub nexus_error: Signal<String>,
     pub local_rows: Signal<Vec<LocalModRow>>,
     pub checks: Signal<BTreeMap<String, CheckState>>,
+    pub(super) github_check_revision: Signal<u64>,
     pub(super) thunderstore_packages: Signal<Vec<cuprum_core::thunderstore::Package>>,
     pub thunderstore_refreshing: Signal<bool>,
     pub thunderstore_error: Signal<Option<String>>,
@@ -75,13 +77,9 @@ pub struct Ui {
     pub remote_busy: Signal<Option<String>>,
     pub local_import_busy: Signal<bool>,
     pub pending_install: Signal<Option<PendingInstall>>,
-    pub thunderstore_recovery: Signal<bool>,
     pub store_gc: Signal<Option<Result<cuprum_core::hub::StoreGcPlan, String>>>,
-    pub legacy_migration: Signal<Option<Result<cuprum_core::hub::LegacyMigrationPlan, String>>>,
     pub joint_rollback: Signal<Option<cuprum_core::profiles::generations::Generation>>,
-    pub joint_recovery: Signal<bool>,
     pub joint_preview: Signal<Option<Result<cuprum_core::transactions::TransactionPlan, String>>>,
-    pub thunderstore_dependency_plan: Signal<Option<cuprum_core::hub::DependencyPlan>>,
     pub dependency_prompt: Signal<Option<DependencyPrompt>>,
     pub update_busy: Signal<Option<String>>,
     pub toggle_busy: Signal<Option<String>>,
@@ -94,6 +92,9 @@ pub struct Ui {
     pub task_open: Signal<bool>,
     pub task_focus: Signal<Option<&'static str>>,
     pub(super) task_failures: Signal<BTreeMap<&'static str, TaskFailure>>,
+    pub(super) reports: Signal<BTreeMap<super::reports::Operation, super::reports::Report>>,
+    pub(crate) report_notice: Signal<Option<(String, super::reports::Operation)>>,
+    pub(crate) report_details: Signal<Option<super::reports::Operation>>,
     pub downloads: Signal<Vec<DownloadTrack>>,
     pub batch_selection: Signal<BTreeSet<String>>,
     pub batch_progress: Signal<Option<BatchProgress>>,
@@ -199,11 +200,7 @@ impl Ui {
         let bridge_install = hub.bridge_install_status().ok();
         let owner = Owner::current();
         let setup = Setup::new(&settings, setup_due);
-        let interrupted = hub.interrupted_thunderstore_plan();
-        let joint_recovery = hub.joint_recovery_pending();
-        let notice = if let Err(error) = &interrupted {
-            error.to_string()
-        } else if let Some(warning) = theme_warning {
+        let notice = if let Some(warning) = theme_warning {
             warning
         } else if settings.game_path.trim().is_empty() {
             t!("notice.no_game_folder")
@@ -234,7 +231,9 @@ impl Ui {
             nexus_error: signal(String::new()),
             local_rows: signal(local_rows),
             checks: signal(checks),
+            github_check_revision: signal(0),
             nav_collapsed: signal(false),
+            open_multiplayer_settings: signal(false),
             nav_closed_group: signal(""),
             thunderstore_packages: signal(thunderstore_packages),
             thunderstore_refreshing: signal(false),
@@ -254,13 +253,9 @@ impl Ui {
             remote_busy: signal(None::<String>),
             local_import_busy: signal(false),
             pending_install: signal(None::<PendingInstall>),
-            thunderstore_recovery: signal(matches!(interrupted, Ok(Some(_)))),
             store_gc: signal(None),
-            legacy_migration: signal(None),
             joint_rollback: signal(None),
-            joint_recovery: signal(joint_recovery),
             joint_preview: signal(None),
-            thunderstore_dependency_plan: signal(interrupted.ok().flatten()),
             dependency_prompt: signal(None::<DependencyPrompt>),
             update_busy: signal(None::<String>),
             toggle_busy: signal(None::<String>),
@@ -273,6 +268,9 @@ impl Ui {
             task_open: signal(false),
             task_focus: signal(None),
             task_failures: signal(BTreeMap::new()),
+            reports: signal(BTreeMap::new()),
+            report_notice: signal(None),
+            report_details: signal(None),
             downloads: signal(Vec::new()),
             batch_selection: signal(BTreeSet::new()),
             batch_progress: signal(None::<BatchProgress>),
@@ -405,6 +403,7 @@ impl Ui {
             Ok(settings) => {
                 self.clear_task_failure("task.issue_settings");
                 self.settings.set(settings);
+                self.profiles_refresh();
                 self.refresh_mods();
                 self.refresh_bepinex();
                 self.refresh_bridge_install();

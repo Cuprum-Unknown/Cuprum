@@ -21,10 +21,28 @@ pub use title_bar::title_bar;
 use nsh_core::prelude::*;
 
 use crate::app_state::Ui;
-use crate::components::scaled;
+use crate::components::{button, pix, scaled};
 use crate::palette::*;
 
 pub fn content(ui: &Ui) -> impl IntoElement {
+    let z = ui.zoom;
+    let ui = ui.clone();
+    view().flex_col().flex_1().min_h(px(0.0)).child(catch_error(
+        move || content_view(&ui),
+        move |_, reset| {
+            view()
+                .flex_col()
+                .p(scaled(&z, 14.0))
+                .gap(scaled(&z, 8.0))
+                .child(pix(move || t!("report.page_failed"), 13.0, DANGER, &z))
+                .child(view().flex_row().child(button(
+                    &z, move || t!("common.refresh"), true, move || reset.reset(),
+                )))
+        },
+    ))
+}
+
+fn content_view(ui: &Ui) -> View {
     let z = ui.zoom;
     let selected = ui.page;
     let keys = keyboard::Keyboard::get();

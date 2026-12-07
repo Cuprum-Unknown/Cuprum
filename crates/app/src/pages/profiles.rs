@@ -1,6 +1,4 @@
-//! Profiles page: saved deployment profiles plus migrating loose Plugins into the library.
-
-mod migration;
+//! Saved deployment profiles and first-time profile setup.
 
 use crate::app_state::{ProfileRow, Ui};
 use crate::components::{button, danger_button, panel, pix, rise_in, scaled, text_input};
@@ -11,27 +9,24 @@ use nsh_core::prelude::*;
 pub fn profiles(ui: &Ui) -> impl IntoElement {
     let z = ui.zoom;
     let list_ui = ui.clone();
-    let adopt_ui = ui.clone();
     view()
         .flex_col()
         .flex_1()
         .gap(scaled(&z, 12.0))
         .bind_motion(&rise_in())
         .child(profile_panel(&list_ui))
-        .child(migration::panel_view(&adopt_ui))
 }
 
 fn profile_panel(ui: &Ui) -> View {
     let z = ui.zoom;
     let rows = ui.profiles.rows;
     let list_ui = ui.clone();
-    let empty_watch = ui.clone();
-    let empty_ui = ui.clone();
+    let missing_active = ui.clone();
+    let setup_ui = ui.clone();
     let error_watch = ui.clone();
     let error_ui = ui.clone();
     let refresh_ui = ui.clone();
     let rollback_ui = ui.clone();
-    let legacy_ui = ui.clone();
     let gc_ui = ui.clone();
     let create_ui = ui.clone();
     panel(
@@ -66,19 +61,13 @@ fn profile_panel(ui: &Ui) -> View {
             ))
             .child(button(
                 &z,
-                move || t!("remote.legacy_preview"),
-                cfg!(target_os = "linux"),
-                move || legacy_ui.preview_legacy_migration(),
-            ))
-            .child(button(
-                &z,
                 move || t!("remote.joint_rollback_preview"),
-                cfg!(target_os = "linux"),
+                cfg!(any(target_os = "linux", windows)),
                 move || rollback_ui.preview_joint_rollback(),
             ))
             .child(when(
-                move || empty_watch.profiles.rows.get().is_empty(),
-                move || empty_profile(&empty_ui),
+                move || !missing_active.profiles.rows.with(|rows| rows.iter().any(|row| row.active)),
+                move || setup_profile(&setup_ui),
             ))
             .child(each(
                 rows,
@@ -107,16 +96,26 @@ fn profile_panel(ui: &Ui) -> View {
     )
 }
 
-fn empty_profile(ui: &Ui) -> View {
+fn setup_profile(ui: &Ui) -> View {
     let z = ui.zoom;
+    let open = ui.clone();
     view()
-        .flex_col()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(scaled(&z, 8.0))
         .px(scaled(&z, 8.0))
         .py(scaled(&z, 8.0))
         .bg(theme_color(SURFACE_RAISED))
         .border(scaled(&z, 1.0))
         .border_color(theme_color(BORDER_DIM))
-        .child(pix(move || t!("profiles.empty"), 11.0, TEXT_MUTED, &z))
+        .child(pix(move || t!("wizard.profile.later"), 11.0, TEXT_MUTED, &z))
+        .child(button(
+            &z,
+            move || t!("wizard.profile.setup"),
+            true,
+            move || crate::setup::open_profiles(&open),
+        ))
 }
 
 fn profile_row(ui: &Ui, row: &ProfileRow) -> View {

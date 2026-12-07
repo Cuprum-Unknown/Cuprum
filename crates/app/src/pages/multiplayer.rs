@@ -11,11 +11,12 @@ use nsh_core::prelude::*;
 
 use self::connection::status_card;
 use self::game::bridge_bar;
-use self::lobby::{forms, setup_card};
+use self::lobby::forms;
 use self::room::room_card;
 use crate::app_state::Ui;
 use crate::components::{button, pix, rise_in, scaled};
 use crate::palette::*;
+use crate::shell::nav;
 
 pub fn multiplayer(ui: &Ui) -> impl IntoElement {
     let z = ui.zoom;
@@ -33,8 +34,25 @@ pub fn multiplayer(ui: &Ui) -> impl IntoElement {
         .gap(scaled(&z, 12.0))
         .bind_motion(&rise_in())
         .child(when(
-            move || !setup_ui.mp.core_ready.get() && !setup_ui.mp.running(),
-            move || setup_card(&setup_ui),
+            move || !mp.core_ready.get() && !mp.running(),
+            move || {
+                let ui = setup_ui.clone();
+                view()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(scaled(&z, 8.0))
+                    .child(pix(move || t!("multiplayer.core_required"), 12.0, WARN, &z))
+                    .child(button(
+                        &z,
+                        move || t!("multiplayer.open_settings"),
+                        true,
+                        move || {
+                            ui.open_multiplayer_settings.set(true);
+                            ui.page.set(nav::SETTINGS);
+                        },
+                    ))
+            },
         ))
         .child(when(
             move || !mp.running() && !mp.elevated.get(),
@@ -54,7 +72,7 @@ pub fn multiplayer(ui: &Ui) -> impl IntoElement {
             },
         ))
         .child(when(
-            move || !forms_ui.mp.running(),
+            move || !mp.running() && mp.core_ready.get(),
             move || forms(&forms_ui),
         ))
         .child(when(

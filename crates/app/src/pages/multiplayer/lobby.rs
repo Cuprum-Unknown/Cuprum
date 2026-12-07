@@ -1,10 +1,10 @@
-//! EasyTier setup, room forms and port fields.
+//! Room forms and port fields.
 
 use cuprum_core::multiplayer::DEFAULT_GAME_PORT;
 use nsh_core::prelude::*;
 
 use crate::app_state::{Ui, host_port, join_port, port_mismatch, port_source_key};
-use crate::components::{button, panel, pix, scaled, text_input};
+use crate::components::{button, pix, scaled, text_input};
 use crate::palette::*;
 
 pub(super) fn forms(ui: &Ui) -> View {
@@ -15,59 +15,6 @@ pub(super) fn forms(ui: &Ui) -> View {
         .gap(scaled(&z, 12.0))
         .child(host_card(ui).min_w(scaled(&z, 220.0)))
         .child(join_card(ui).min_w(scaled(&z, 220.0)))
-}
-
-pub(super) fn setup_card(ui: &Ui) -> View {
-    let z = ui.zoom;
-    let mp = ui.mp;
-    let save_ui = ui.clone();
-    let clear_ui = ui.clone();
-    panel(
-        &z,
-        move || t!("multiplayer.setup_panel"),
-        view()
-            .flex_col()
-            .gap(scaled(&z, 8.0))
-            .child(pix(move || t!("multiplayer.setup_note"), 11.0, TEXT, &z))
-            .child(pix(
-                move || t!("multiplayer.setup_av"),
-                10.0,
-                TEXT_MUTED,
-                &z,
-            ))
-            .child(field(
-                &z,
-                move || t!("multiplayer.core_path"),
-                core_path_input(&z, mp.core_path),
-            ))
-            .child(pix(
-                move || t!("multiplayer.core_path_hint"),
-                10.0,
-                TEXT_DIM,
-                &z,
-            ))
-            .child(
-                view()
-                    .flex_row()
-                    .gap(scaled(&z, 8.0))
-                    .child(button(
-                        &z,
-                        move || t!("multiplayer.core_save"),
-                        !mp.is_busy(),
-                        move || save_ui.mp_save_core(),
-                    ))
-                    .child(button(
-                        &z,
-                        move || t!("multiplayer.core_clear"),
-                        !mp.is_busy(),
-                        move || clear_ui.mp_clear_core(),
-                    )),
-            )
-            .child(when(
-                move || mp.is_busy(),
-                move || pix(move || t!("multiplayer.busy_core"), 10.0, ACCENT, &z),
-            )),
-    )
 }
 
 pub(super) fn lobby_card(z: Signal<u8>, title: &'static str, accent: ColorRole) -> View {
@@ -289,14 +236,6 @@ fn code_input(z: &Signal<u8>, draft: Signal<String>) -> impl IntoElement {
     text_input(z)
         .value(draft)
         .placeholder(t!("multiplayer.code_placeholder"))
-        .flex_1()
-        .on_change(move |text: &str| draft.set(text.to_owned()))
-}
-
-fn core_path_input(z: &Signal<u8>, draft: Signal<String>) -> impl IntoElement {
-    text_input(z)
-        .value(draft)
-        .placeholder(t!("multiplayer.core_path_placeholder"))
         .flex_1()
         .on_change(move |text: &str| draft.set(text.to_owned()))
 }

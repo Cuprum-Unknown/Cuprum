@@ -63,6 +63,10 @@ Nexus 保留像素网格与紧凑列表。宽窗在结果旁打开详情，窄�
 
 ### Q. 日志 / 诊断 / 崩溃报告
 
+已接入的操作报告覆盖 EasyTier 下载、档案设置和 Thunderstore 安装。报告用事件编号关联任务卡与本地日志。设置页可打开日志文件夹，优先使用 NSH 桌面 runner 暴露的滚动日志，未提供时打开 Cuprum 会话日志目录。记录 HTTP 状态、I/O 错误类别等可安全输出的字段。房间码、带签名 URL、原始路径和异常文本不纳入可分享的报告摘要。主内容区使用 NSH 错误边界，在组件 panic 时提供刷新视图的入口。
+
+以下条目描述此前的功能目标，完整调试页、自动崩溃报告和命令行诊断仍待接线。
+
 - **Q1 (P0)** 每会话一个 `Logs/Log yyyy-MM-dd_HH-mm-ss.log`；三级 INFO / ACTIVITY（`[Area] msg`）/ ERROR（含完整异常）；内存里保留最新 500 条供页面显示（新→旧）。
 - **Q2 (P0)** 保留策略：会话日志、诊断日志、崩溃报告各留最近 5 个，超出删除最旧。
 - **Q3 (P0)** Debug 页：实时活动列表（等宽字体）、Auto-scroll、Refresh、Clear view、Copy log、Open current log、Open BepInEx crash log（`LogOutput.log`，找不到再试 `LogOut.log`）、Create crash report、Open logs folder。

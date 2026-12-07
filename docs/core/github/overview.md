@@ -1,6 +1,6 @@
 # GitHub Releases
 
-`github` 解析 release、资产与限流响应。Hub 调用 `releases/latest`，缺失时查一条 release 列表，发布版本按需查询。持久缓存的是来源清单，release 结果留在调用方的界面状态。
+`github` 解析 release、资产与限流响应。Hub 调用 `releases/latest`，缺失时查一条 release 列表，发布版本按需查询。持久缓存的是来源清单，release 结果留在调用方的界面状态。切换 GH-Proxy 后，下次查询或下载立即读取新设置。界面清除失败和等待中的查询状态，忽略旧设置下尚未返回的结果。
 
 资产按清单文件名精确选择，必要时仅回退到唯一同形的可安装资产。手动版本检查不会下载资产。认证只使用本机保存的 GitHub token，网络传输走 `network`。 [解析与错误类型](../../../crates/core/src/github.rs) · [来源清单](../sources/overview.md)
 

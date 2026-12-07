@@ -21,7 +21,6 @@ pub fn local_mods(ui: &Ui) -> impl IntoElement {
     let keys = Keyboard::get();
     let area = element_ref();
     keys.track_area(area, Area::Local);
-    let empty = ui.clone();
     let empty_ui = ui.clone();
     let empty_z = z;
     let refresh = ui.clone();
@@ -128,10 +127,10 @@ pub fn local_mods(ui: &Ui) -> impl IntoElement {
                             ),
                     )
                     .child(when(
-                        move || empty.mods.get().is_empty(),
+                        move || visible_rows.get().is_empty(),
                         move || empty_state(&empty_z, &empty_ui),
                     ))
-                    .child(rows)
+                    .child(view().flex_col().gap(scaled(&z, 6.0)).child(rows))
                     .child(bridge_section(&z, ui)),
             )
             .flex_1(),
@@ -286,7 +285,7 @@ fn mod_row(z: &Signal<u8>, row: &LocalModRow, ui: &Ui) -> View {
         .min_w(scaled(z, 120.0))
         .flex_row()
         .items_center()
-        .gap(scaled(z, 6.0));
+        .gap(scaled(z, 9.0));
     if update_ready {
         identity = identity.child(batch_checkbox(z, ui, row.source_key.clone(), true));
     }
@@ -308,7 +307,7 @@ fn mod_row(z: &Signal<u8>, row: &LocalModRow, ui: &Ui) -> View {
             .child(pix(item.name.clone(), 12.0, name_color, z).truncate())
             .child(
                 pix(
-                    move || version.clone().unwrap_or_else(|| "—".into()),
+                    move || version.clone().unwrap_or_default(),
                     10.0,
                     TEXT_MUTED,
                     z,
@@ -339,10 +338,12 @@ fn mod_row(z: &Signal<u8>, row: &LocalModRow, ui: &Ui) -> View {
         .focus_within(|s| s.bg(theme_color(SURFACE_RAISED)))
         .focus_visible(focus_ring(z))
         .flex_col()
-        .border_b(scaled(z, 1.0))
-        .border_b_color(theme_color(BORDER_DIM))
-        .px(scaled(z, 8.0))
-        .py(scaled(z, 7.0))
+        .gap(scaled(z, 4.0))
+        .bg(theme_color(SURFACE))
+        .border(scaled(z, 1.0))
+        .border_color(theme_color(BORDER_DIM))
+        .px(scaled(z, 10.0))
+        .py(scaled(z, 9.0))
         .hover(|s| s.bg(theme_color(SURFACE_RAISED)))
         .child(
             view()
@@ -351,18 +352,7 @@ fn mod_row(z: &Signal<u8>, row: &LocalModRow, ui: &Ui) -> View {
                 .items_center()
                 .gap(scaled(z, 8.0))
                 .child(identity)
-                .child(
-                    view()
-                        .flex_row()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(scaled(z, 6.0))
-                        .child(when(
-                            move || status_key != "status.disabled",
-                            move || pix(move || t!("local.enabled"), 10.0, TEXT_MUTED, &zoom),
-                        ))
-                        .child(pix(move || t!(status_key), 10.0, color, z)),
-                )
+                .child(pix(move || t!(status_key), 10.0, color, z))
                 .child(row_actions(
                     z,
                     row,

@@ -31,6 +31,7 @@ pub struct MultiplayerUi {
     pub host_room_port: Signal<Option<u16>>,
     pub code: Signal<String>,
     pub core_path: Signal<String>,
+    pub core_error: Signal<&'static str>,
     pub core_ready: Signal<bool>,
     pub elevated: Signal<bool>,
     pub state: Signal<TunnelState>,
@@ -110,6 +111,7 @@ impl MultiplayerUi {
             host_room_port: signal(None),
             code: signal(String::new()),
             core_path: signal(core_path),
+            core_error: signal(""),
             core_ready: signal(core_ready(hub)),
             elevated: signal(hub.can_create_tunnel()),
             state: signal(TunnelState::Idle),
@@ -139,6 +141,10 @@ impl MultiplayerUi {
 
     pub fn is_busy(&self) -> bool {
         self.busy.get() != MpBusy::None
+    }
+
+    pub fn configuring_core(&self) -> bool {
+        self.busy.get() == MpBusy::Core
     }
 
     fn finish_start(&self, code: Option<String>, error: &'static str, role: RoomRole) -> bool {
@@ -394,6 +400,48 @@ impl Ui {
         });
     }
 
+    pub(crate) fn mp_download_core(&self) {
+        if self.mp.is_busy() || self.mp.running() {
+            return;
+        }
+        use super::reports::{Operation, Stage};
+        self.clear_report(Operation::EasyTier);
+        self.mp.core_error.set("");
+        self.mp.busy.set(MpBusy::Core);
+        let hub = self.hub.clone();
+        let ui = self.clone();
+        self.spawn_worker(async move {
+            let mut tracker = super::tasks::DownloadTracker::start("EasyTier");
+            let result = blocking(move || {
+                let download = hub
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .plan_easytier_download()?;
+                match download {
+                    Some(download) => download.run(&mut |progress| tracker.report(progress)),
+                    None => Ok(easytier::Status::Complete),
+                }
+            })
+            .await;
+            ui.mp.busy.set(MpBusy::None);
+            match result {
+                Ok(Ok(easytier::Status::Complete)) => ui.mp.core_ready.set(true),
+                outcome => {
+                    ui.mp.core_error.set("multiplayer.error_download");
+                    match outcome {
+                        Ok(Err(error)) => ui.report_error(Operation::EasyTier, Stage::Download, &error),
+                        Ok(Ok(_)) => ui.report_error(
+                            Operation::EasyTier, Stage::Download, &HubError::UnexpectedContent,
+                        ),
+                        Err(error) => ui.report_worker_failed(
+                            Operation::EasyTier, Stage::Download, error.is_cancelled(),
+                        ),
+                    }
+                }
+            }
+        });
+    }
+
     pub(crate) fn mp_save_core(&self) {
         let text = self.mp.core_path.get().trim().to_owned();
         let path = if text.is_empty() {
@@ -405,47 +453,48 @@ impl Ui {
     }
 
     pub(crate) fn mp_clear_core(&self) {
-        self.mp.core_path.set(String::new());
         self.mp_store_core(None, true);
     }
 
     fn mp_store_core(&self, path: Option<PathBuf>, cleared: bool) {
-        if self.mp.is_busy() {
+        if self.mp.is_busy() || self.mp.running() {
             return;
         }
-        self.mp.error.set("");
+        self.mp.core_error.set("");
         self.mp.busy.set(MpBusy::Core);
         let hub = self.hub.clone();
-        let ready_hub = self.hub.clone();
         let ui = self.clone();
         self.spawn_worker(async move {
             let saved = blocking(move || {
                 let mut hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                hub.set_multiplayer_core_path(path)
-            })
-            .await;
-            let ready = blocking(move || {
-                let hub = ready_hub
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                core_ready(&hub)
+                let custom_ready = path.as_deref().is_some_and(|path| {
+                    easytier::detect_custom(path).status == easytier::Status::Complete
+                });
+                if path.is_some() && !custom_ready {
+                    return Ok(None);
+                }
+                hub.set_multiplayer_core_path(path)?;
+                let ready = custom_ready || hub.core_ready() == easytier::Status::Complete;
+                Ok::<_, HubError>(Some(ready))
             })
             .await;
             ui.mp.busy.set(MpBusy::None);
             match saved {
-                Ok(Ok(())) => {
-                    let ready = ready.unwrap_or(false);
+                Ok(Ok(Some(ready))) => {
                     ui.mp.core_ready.set(ready);
+                    if ready {
+                        ui.clear_report(super::reports::Operation::EasyTier);
+                    }
                     if cleared {
+                        ui.mp.core_path.set(String::new());
                         ui.notice.set(t!("multiplayer.core_cleared"));
-                    } else if ready {
-                        ui.notice.set(t!("multiplayer.core_saved"));
                     } else {
-                        ui.mp.error.set("multiplayer.core_missing");
+                        ui.notice.set(t!("multiplayer.core_saved"));
                     }
                 }
-                Ok(Err(error)) => ui.mp.error.set(error_key(&error)),
-                Err(_) => ui.mp.error.set("multiplayer.error_generic"),
+                Ok(Ok(None)) => ui.mp.core_error.set("multiplayer.core_missing"),
+                Ok(Err(error)) => ui.mp.core_error.set(error_key(&error)),
+                Err(_) => ui.mp.core_error.set("multiplayer.error_generic"),
             }
         });
     }

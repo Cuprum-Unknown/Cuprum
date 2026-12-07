@@ -60,6 +60,8 @@ pub enum HubError {
     Dependencies(Vec<DependencyIssue>),
     Install(String),
     Plan(String),
+    DependencyResolution(crate::transactions::solver::SolveError),
+    Cancelled,
     Apply(String),
     GameRunning,
     Github(String),
@@ -169,6 +171,8 @@ impl std::fmt::Display for HubError {
             }
             Self::Install(message) => write!(formatter, "Could not unpack the update: {message}"),
             Self::Plan(message) => write!(formatter, "The update cannot be installed: {message}"),
+            Self::DependencyResolution(error) => error.fmt(formatter),
+            Self::Cancelled => formatter.write_str("Operation cancelled"),
             Self::Apply(message) => write!(formatter, "The update failed: {message}"),
             Self::GameRunning => {
                 write!(
@@ -200,6 +204,7 @@ impl std::error::Error for HubError {
             Self::EasyTier(error) => Some(error),
             Self::ProfileNotFound(_) | Self::Elevation | Self::ManagedByProfile => None,
             Self::Package(error) => Some(error),
+            Self::DependencyResolution(error) => Some(error),
             Self::Launch(error) => Some(error),
             Self::MissingMetadataLink | Self::UnsafeMetadataLink | Self::UnsafeLink => None,
             Self::OpenLink(error) => Some(error),
@@ -214,6 +219,7 @@ impl std::error::Error for HubError {
             Self::Dependencies(_)
             | Self::Install(_)
             | Self::Plan(_)
+            | Self::Cancelled
             | Self::Apply(_)
             | Self::GameRunning
             | Self::Github(_)

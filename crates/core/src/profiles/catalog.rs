@@ -1,0 +1,643 @@
+//! Profile catalog and selected runtime for each local installation.
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+mod doorstop;
+
+use serde::{Deserialize, Serialize};
+
+use super::generations::{
+    at, invalid, lock_file, new_id, read_json, require_directory, runtime_image, valid_id,
+};
+use super::{Profile, ProfileEntry, ProfileError, is_valid_name};
+use crate::{atomic, paths, store::Store};
+
+const VERSION: u32 = 2;
+const FILE: &str = "Profiles-v2.json";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProfileV2 {
+    pub name: String,
+    pub entries: Vec<ModVersion>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ModVersion {
+    pub mod_id: String,
+    pub version: String,
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub automatic: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dependencies: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Installation {
+    pub game_root: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RuntimeSelection {
+    pub profile_id: String,
+    pub runtime_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DoorstopLaunch {
+    pub executable: PathBuf,
+    pub preloader: PathBuf,
+}
+
+impl DoorstopLaunch {
+    fn target(&self) -> Result<String, ProfileError> {
+        let target = self
+            .preloader
+            .to_str()
+            .ok_or_else(|| invalid(&self.preloader, "Doorstop path is not valid Unicode"))?;
+        doorstop_path(target).ok_or_else(|| {
+            invalid(
+                &self.preloader,
+                "Doorstop cannot use this path on this platform",
+            )
+        })
+    }
+}
+
+#[cfg(windows)]
+fn doorstop_path(path: &str) -> Option<String> {
+    if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
+        return Some(format!(r"\\{unc}"));
+    }
+    Some(path.strip_prefix(r"\\?\").unwrap_or(path).to_owned())
+}
+
+#[cfg(target_os = "linux")]
+fn doorstop_path(path: &str) -> Option<String> {
+    proton_path(path)
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn proton_path(path: &str) -> Option<String> {
+    if !path.starts_with('/') || path.contains(['\\', '"', ':']) {
+        return None;
+    }
+    Some(format!("Z:{}", path.replace('/', "\\")))
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn doorstop_path(_path: &str) -> Option<String> {
+    None
+}
+
+#[cfg(windows)]
+fn native_target(path: &str) -> Option<PathBuf> {
+    let path = PathBuf::from(path);
+    path.is_absolute().then_some(path)
+}
+
+#[cfg(target_os = "linux")]
+fn native_target(path: &str) -> Option<PathBuf> {
+    path.strip_prefix(r"Z:\")
+        .map(|tail| PathBuf::from(format!("/{}", tail.replace('\\', "/"))))
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn native_target(_path: &str) -> Option<PathBuf> {
+    None
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Catalog {
+    schema_version: u32,
+    pub profiles: BTreeMap<String, ProfileV2>,
+    pub installations: BTreeMap<String, Installation>,
+}
+
+#[derive(Debug)]
+pub struct ProfileCatalog {
+    app_data: PathBuf,
+}
+
+impl ProfileCatalog {
+    pub fn new(app_data: impl Into<PathBuf>) -> Self {
+        Self {
+            app_data: app_data.into(),
+        }
+    }
+
+    pub fn load(&self) -> Result<Catalog, ProfileError> {
+        let file = self.app_data.join(FILE);
+        let state: Catalog = match read_json(&file) {
+            Ok(state) => state,
+            Err(ProfileError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
+                return Ok(Catalog {
+                    schema_version: VERSION,
+                    profiles: BTreeMap::new(),
+                    installations: BTreeMap::new(),
+                });
+            }
+            Err(error) => return Err(error),
+        };
+        if state.schema_version != VERSION {
+            return Err(invalid(&file, "unsupported profile catalog version"));
+        }
+        for (id, profile) in &state.profiles {
+            if !valid_id(id, "profile") {
+                return Err(invalid(&file, "invalid profile ID"));
+            }
+            validate_profile(profile)?;
+        }
+        for (id, install) in &state.installations {
+            if !valid_id(id, "installation") || !install.game_root.is_absolute() {
+                return Err(invalid(&file, "invalid installation record"));
+            }
+        }
+        Ok(state)
+    }
+
+    pub fn create_profile(&self, name: String) -> Result<String, ProfileError> {
+        self.update(|state| {
+            let profile = ProfileV2 {
+                name,
+                entries: Vec::new(),
+            };
+            validate_profile(&profile)?;
+            let id = new_id("profile");
+            state.profiles.insert(id.clone(), profile);
+            Ok(id)
+        })
+    }
+
+    pub(crate) fn import_profiles(&self, profiles: &[Profile]) -> Result<String, ProfileError> {
+        self.update(|state| {
+            let mut ids = Vec::with_capacity(profiles.len());
+            for input in profiles {
+                let profile = ProfileV2 {
+                    name: input.name.clone(),
+                    entries: Self::entries_from(input),
+                };
+                validate_profile(&profile)?;
+                let id = if let Some((id, existing)) = state
+                    .profiles
+                    .iter()
+                    .find(|(_, existing)| existing.name == profile.name)
+                {
+                    if existing != &profile {
+                        return Err(invalid(
+                            &self.app_data,
+                            &format!("profile {:?} already exists with different contents", profile.name),
+                        ));
+                    }
+                    id.clone()
+                } else {
+                    let id = new_id("profile");
+                    state.profiles.insert(id.clone(), profile);
+                    id
+                };
+                ids.push(id);
+            }
+            ids.into_iter().next().ok_or(ProfileError::PlanChanged)
+        })
+    }
+
+    pub fn rename_profile(&self, id: &str, name: String) -> Result<(), ProfileError> {
+        validate_display_name(&name)?;
+        self.update(|state| {
+            let profile = state
+                .profiles
+                .get_mut(id)
+                .ok_or_else(|| unknown("profile", id))?;
+            profile.name = name;
+            Ok(())
+        })
+    }
+
+    pub fn set_entries(&self, id: &str, entries: Vec<ModVersion>) -> Result<(), ProfileError> {
+        self.update(|state| {
+            let profile = state
+                .profiles
+                .get_mut(id)
+                .ok_or_else(|| unknown("profile", id))?;
+            profile.entries = entries;
+            validate_profile(profile)
+        })
+    }
+
+    pub fn register_installation(&self, game_root: &Path) -> Result<String, ProfileError> {
+        let game_root = at(game_root, game_root.canonicalize())?;
+        require_directory(&game_root)?;
+        if paths::is_inside(&self.app_data, &game_root)
+            || paths::is_inside(&game_root, &self.app_data)
+        {
+            return Err(invalid(
+                &game_root,
+                "game installation and application data overlap",
+            ));
+        }
+        self.update(|state| {
+            if let Some((id, _)) = state
+                .installations
+                .iter()
+                .find(|(_, install)| paths::same_directory(&install.game_root, &game_root))
+            {
+                return Ok(id.clone());
+            }
+            let id = new_id("installation");
+            if state.installations.contains_key(&id) {
+                return Err(invalid(
+                    &game_root,
+                    "installation ID already exists, retry registration",
+                ));
+            }
+            state
+                .installations
+                .insert(id.clone(), Installation { game_root });
+            Ok(id)
+        })
+    }
+
+    pub(crate) fn entries_from(profile: &Profile) -> Vec<ModVersion> {
+        profile
+            .entries
+            .iter()
+            .map(|entry| ModVersion {
+                mod_id: entry.mod_id.clone(),
+                version: entry.version.clone(),
+                enabled: entry.enabled,
+                source: entry.source.clone(),
+                automatic: entry.automatic,
+                dependencies: entry.dependencies.clone(),
+            })
+            .collect()
+    }
+
+    pub(crate) fn old_profile(id: &str, profile: &ProfileV2) -> Profile {
+        let mut input = Profile::new(&profile.name);
+        input.id = Some(id.to_owned());
+        input.entries = profile
+            .entries
+            .iter()
+            .map(|entry| ProfileEntry {
+                mod_id: entry.mod_id.clone(),
+                version: entry.version.clone(),
+                enabled: entry.enabled,
+                source: entry.source.clone(),
+                automatic: entry.automatic,
+                dependencies: entry.dependencies.clone(),
+                link: None,
+            })
+            .collect();
+        input
+    }
+
+    pub(crate) fn installation_for_game(
+        &self,
+        game: &Path,
+    ) -> Result<Option<String>, ProfileError> {
+        let game = at(game, game.canonicalize())?;
+        Ok(self
+            .load()?
+            .installations
+            .into_iter()
+            .find(|(_, install)| paths::same_directory(&install.game_root, &game))
+            .map(|(id, _)| id))
+    }
+
+    pub(crate) fn active_snapshot(
+        &self,
+        installation: &str,
+        verify: bool,
+    ) -> Result<Option<(String, Profile)>, ProfileError> {
+        let Some(launch) = self.selected_launch(installation)? else {
+            return Ok(None);
+        };
+        let root = launch
+            .preloader
+            .ancestors()
+            .nth(4)
+            .ok_or_else(|| invalid(&launch.preloader, "invalid runtime hierarchy"))?;
+        let id = root
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default();
+        let mut profile = runtime_image::snapshot(root, verify)?.profile().clone();
+        let state = self.load()?;
+        let saved = profile
+            .id
+            .as_ref()
+            .and_then(|id| state.profiles.get(id))
+            .ok_or_else(|| invalid(root, "runtime profile is missing"))?;
+        profile.name.clone_from(&saved.name);
+        profile.active = true;
+        Ok(Some((id.to_owned(), profile)))
+    }
+
+    pub(crate) fn snapshot_history(
+        &self,
+        installation: &str,
+        profile_id: &str,
+    ) -> Result<Vec<(String, super::generations::Generation)>, ProfileError> {
+        self.load()?.installation(installation)?;
+        let parent = self.app_data.join("Runtimes").join(installation);
+        let mut result = Vec::new();
+        let entries = match fs::read_dir(&parent) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(result),
+            result => at(&parent, result)?,
+        };
+        for entry in entries {
+            let entry = at(&parent, entry)?;
+            let id = entry.file_name().to_string_lossy().into_owned();
+            if valid_id(&id, "runtime")
+                && runtime_image::published_profile_id(&parent, &id)? == profile_id
+            {
+                result.push((id, runtime_image::snapshot(&entry.path(), false)?));
+            }
+        }
+        result.sort_by(|a, b| b.1.id().cmp(a.1.id()));
+        Ok(result)
+    }
+
+    pub(crate) fn remove_profile(&self, id: &str) -> Result<(), ProfileError> {
+        self.update(|state| {
+            for install_id in state.installations.keys() {
+                if let Some(launch) = self.read_launch(state, install_id)?
+                    && let Some(root) = launch.preloader.ancestors().nth(4)
+                    && runtime_image::snapshot(root, false)?
+                        .profile()
+                        .id
+                        .as_deref()
+                        == Some(id)
+                {
+                    return Err(invalid(
+                        root,
+                        "select a different profile before removing this profile",
+                    ));
+                }
+            }
+            state
+                .profiles
+                .remove(id)
+                .ok_or_else(|| unknown("profile", id))?;
+            Ok(())
+        })
+    }
+
+    pub fn build_runtime(
+        &self,
+        installation_id: &str,
+        profile_id: &str,
+        store: &Store,
+        previous_runtime: Option<&str>,
+    ) -> Result<String, ProfileError> {
+        let state = self.load()?;
+        let install = state.installation(installation_id)?;
+        let profile = state
+            .profiles
+            .get(profile_id)
+            .ok_or_else(|| unknown("profile", profile_id))?;
+        let input = Self::old_profile(profile_id, profile);
+        self.build_snapshot(
+            installation_id,
+            &install.game_root,
+            &input,
+            store,
+            runtime_image::LoaderData::Previous(previous_runtime),
+        )
+    }
+
+    pub(crate) fn build_snapshot(
+        &self,
+        installation_id: &str,
+        game_root: &Path,
+        input: &Profile,
+        store: &Store,
+        loader_data: runtime_image::LoaderData<'_>,
+    ) -> Result<String, ProfileError> {
+        let folder = self.app_data.join("Runtimes");
+        let parent = folder.join(installation_id);
+        if paths::is_inside(&parent, game_root) || paths::is_inside(&parent, store.root()) {
+            return Err(invalid(
+                &parent,
+                "runtime directory overlaps the game or Store",
+            ));
+        }
+        create_directory(&folder)?;
+        create_directory(&parent)?;
+        runtime_image::build_loader(game_root, &parent, input, store, loader_data)
+    }
+
+    pub(crate) fn runtime_plugins(&self, installation: &str, id: &str) -> PathBuf {
+        self.app_data
+            .join("Runtimes")
+            .join(installation)
+            .join(id)
+            .join("game/BepInEx/plugins")
+    }
+
+    pub(crate) fn verify_runtime(&self, installation: &str, id: &str) -> Result<(), ProfileError> {
+        let parent = self.app_data.join("Runtimes").join(installation);
+        runtime_image::published_profile_id(&parent, id)?;
+        runtime_image::snapshot(&parent.join(id), true)?;
+        Ok(())
+    }
+
+    pub fn select_runtime(
+        &self,
+        installation_id: &str,
+        selection: RuntimeSelection,
+    ) -> Result<DoorstopLaunch, ProfileError> {
+        let state = self.load()?;
+        if !state.profiles.contains_key(&selection.profile_id) {
+            return Err(unknown("profile", &selection.profile_id));
+        }
+        let install = state.installation(installation_id)?;
+        let launch = self.resolve(installation_id, &install.game_root, &selection)?;
+        doorstop::select(&install.game_root, &launch.target()?, None)?;
+        Ok(launch)
+    }
+
+    pub(crate) fn select_if_current(
+        &self,
+        installation_id: &str,
+        expected: Option<&DoorstopLaunch>,
+        selection: RuntimeSelection,
+    ) -> Result<(), ProfileError> {
+        let state = self.load()?;
+        let install = state.installation(installation_id)?;
+        if !state.profiles.contains_key(&selection.profile_id) {
+            return Err(unknown("profile", &selection.profile_id));
+        }
+        let launch = self.resolve(installation_id, &install.game_root, &selection)?;
+        let expected = expected.map(DoorstopLaunch::target).transpose()?;
+        doorstop::select(&install.game_root, &launch.target()?, expected.as_deref())
+    }
+
+    pub fn selected_launch(
+        &self,
+        installation_id: &str,
+    ) -> Result<Option<DoorstopLaunch>, ProfileError> {
+        let state = self.load()?;
+        self.read_launch(&state, installation_id)
+    }
+
+    pub(crate) fn selected_for_game(&self, game: &Path) -> Result<bool, ProfileError> {
+        let state = self.load()?;
+        let Some((id, _)) = state
+            .installations
+            .iter()
+            .find(|(_, install)| paths::same_directory(&install.game_root, game))
+        else {
+            return Ok(false);
+        };
+        Ok(self.read_launch(&state, id)?.is_some())
+    }
+
+    fn read_launch(
+        &self,
+        state: &Catalog,
+        id: &str,
+    ) -> Result<Option<DoorstopLaunch>, ProfileError> {
+        let install = state.installation(id)?;
+        let Some(target) = doorstop::active_target(&install.game_root)? else {
+            return Ok(None);
+        };
+        let Some(native) = native_target(&target) else {
+            return Ok(None);
+        };
+        let parent = self.app_data.join("Runtimes").join(id);
+        let parent = match parent.canonicalize() {
+            Ok(parent) => parent,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return at(&parent, Err(error)),
+        };
+        let Some(runtime) = native.ancestors().nth(4) else {
+            return Ok(None);
+        };
+        if !runtime
+            .parent()
+            .is_some_and(|folder| paths::same_directory(folder, &parent))
+        {
+            return Ok(None);
+        }
+        let runtime_id = runtime
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default();
+        let profile_id = runtime_image::published_profile_id(&parent, runtime_id)?;
+        if !state.profiles.contains_key(&profile_id) {
+            return Err(unknown("profile", &profile_id));
+        }
+        let selection = RuntimeSelection {
+            profile_id,
+            runtime_id: runtime_id.to_owned(),
+        };
+        let launch = self.resolve(id, &install.game_root, &selection)?;
+        if !paths::same_target(&native, &launch.preloader) {
+            return Err(invalid(
+                &native,
+                "Doorstop target differs from the published preloader",
+            ));
+        }
+        Ok(Some(launch))
+    }
+
+    fn resolve(
+        &self,
+        installation_id: &str,
+        game_root: &Path,
+        selection: &RuntimeSelection,
+    ) -> Result<DoorstopLaunch, ProfileError> {
+        let folder = self.app_data.join("Runtimes");
+        require_directory(&folder)?;
+        let parent = folder.join(installation_id);
+        require_directory(&parent)?;
+        let preloader = runtime_image::published_preloader(
+            &parent,
+            &selection.runtime_id,
+            &selection.profile_id,
+        )?;
+        let executable = runtime_image::installed_executable(game_root)?;
+        Ok(DoorstopLaunch {
+            executable,
+            preloader,
+        })
+    }
+
+    fn update<T>(
+        &self,
+        change: impl FnOnce(&mut Catalog) -> Result<T, ProfileError>,
+    ) -> Result<T, ProfileError> {
+        at(&self.app_data, fs::create_dir_all(&self.app_data))?;
+        require_directory(&self.app_data)?;
+        let lock = self.app_data.join("profiles-v2.lock");
+        let _guard = at(&lock, lock_file(&lock))?;
+        let mut state = self.load()?;
+        let result = change(&mut state)?;
+        let file = self.app_data.join(FILE);
+        let bytes = at(
+            &file,
+            serde_json::to_vec_pretty(&state).map_err(io::Error::other),
+        )?;
+        at(&file, atomic::replace(&file, &bytes))?;
+        Ok(result)
+    }
+}
+
+impl Catalog {
+    fn installation(&self, id: &str) -> Result<&Installation, ProfileError> {
+        self.installations
+            .get(id)
+            .ok_or_else(|| unknown("installation", id))
+    }
+}
+
+fn validate_display_name(name: &str) -> Result<(), ProfileError> {
+    if name.trim().is_empty() || name.chars().any(char::is_control) {
+        return Err(ProfileError::InvalidName(name.to_owned()));
+    }
+    Ok(())
+}
+
+fn validate_profile(profile: &ProfileV2) -> Result<(), ProfileError> {
+    validate_display_name(&profile.name)?;
+    let mut seen = BTreeSet::new();
+    for entry in &profile.entries {
+        if !is_valid_name(&entry.mod_id) || !is_valid_name(&entry.version) {
+            return Err(ProfileError::InvalidEntry {
+                mod_id: entry.mod_id.clone(),
+                version: entry.version.clone(),
+            });
+        }
+        if !seen.insert(entry.mod_id.to_ascii_lowercase()) {
+            return Err(ProfileError::DuplicateMod(entry.mod_id.clone()));
+        }
+    }
+    Ok(())
+}
+
+fn create_directory(path: &Path) -> Result<(), ProfileError> {
+    match fs::create_dir(path) {
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => require_directory(path),
+        result => at(path, result),
+    }
+}
+
+fn unknown(kind: &str, id: &str) -> ProfileError {
+    ProfileError::Io {
+        path: PathBuf::from(FILE),
+        source: io::Error::new(io::ErrorKind::NotFound, format!("unknown {kind} {id:?}")),
+    }
+}
+
+#[cfg(test)]
+mod tests;

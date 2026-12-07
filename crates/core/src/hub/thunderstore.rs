@@ -20,7 +20,6 @@ mod local_dependency;
 mod migration;
 mod publish;
 mod solve;
-mod transaction;
 mod update;
 pub use dependencies::{DependencyPlan, DependencyState, PlannedDependency};
 
@@ -55,31 +54,13 @@ impl Hub {
             .collect()
     }
 
-    pub fn prepare_thunderstore(
-        &self,
-        package_id: &str,
-        number: &str,
-        progress: &mut dyn FnMut(DownloadProgress),
-    ) -> Result<PackagePlan, HubError> {
-        self.prepare_thunderstore_action(package_id, number, false, progress)
-    }
-
     pub fn prepare_thunderstore_migration(
         &self,
         package_id: &str,
         number: &str,
         progress: &mut dyn FnMut(DownloadProgress),
     ) -> Result<PackagePlan, HubError> {
-        self.prepare_thunderstore_action(package_id, number, true, progress)
-    }
-
-    fn prepare_thunderstore_action(
-        &self,
-        package_id: &str,
-        number: &str,
-        migrate: bool,
-        progress: &mut dyn FnMut(DownloadProgress),
-    ) -> Result<PackagePlan, HubError> {
+        self.require_generation_deployment()?;
         let catalogue = self
             .thunderstore_catalogue()
             .cached()
@@ -100,23 +81,19 @@ impl Hub {
                 ))
             })?;
         let plugins = self.plugins_dir()?;
-        let profile = packages::active_or_default(&self.profiles, &self.links)?;
+        let profile = self.profile_for_planning()?;
         self.thunderstore_update_entry(package, number, &profile, &plugins)?;
         self.check_thunderstore_dependencies(&version.dependencies, &profile, &plugins)?;
         let download = unique_download_dir(&self.download_cache())?;
         let result = self
             .stage_thunderstore(package, version, &download, progress)
             .and_then(|mut plan| {
-                let binding = if migrate {
-                    self.bind_thunderstore_migration(&mut plan, &profile, &plugins)
-                } else {
-                    self.bind_thunderstore_update(&mut plan, &profile, &plugins)
-                };
-                if let Err(error) = binding {
+                if let Err(error) = self.bind_thunderstore_migration(&mut plan, &profile, &plugins)
+                {
                     self.discard_staging(&plan.staging);
                     return Err(error);
                 }
-                if let Err(error) = self.check_thunderstore_plan(&plan, &plugins, false) {
+                if let Err(error) = self.check_thunderstore_plan(&plan, &plugins) {
                     self.discard_staging(&plan.staging);
                     return Err(error);
                 }
@@ -160,7 +137,16 @@ impl Hub {
                 progress,
                 cancel,
             )
-            .map_err(NetworkError::without_url_parameters)?;
+            .map_err(|error| {
+                if matches!(&error, NetworkError::Read { source, .. }
+                    if source.kind() == std::io::ErrorKind::Interrupted)
+                    && cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
+                {
+                    HubError::Cancelled
+                } else {
+                    error.without_url_parameters().into()
+                }
+            })?;
         if size != version.file_size {
             return Err(plan_error(format!(
                 "download size does not match the catalogue for {}",
@@ -221,7 +207,6 @@ impl Hub {
         &self,
         plan: &PackagePlan,
         plugins: &Path,
-        applying: bool,
     ) -> Result<(), HubError> {
         if plan.previous.is_some() {
             return Err(profiles::ProfileError::PlanChanged.into());
@@ -231,7 +216,7 @@ impl Hub {
         } else if plan.managed_previous.is_some() {
             self.check_thunderstore_update(plan, plugins)?;
         } else {
-            self.check_local_import(plan, plugins, applying)?;
+            self.check_local_import(plan, plugins)?;
         }
         if self
             .store
@@ -243,7 +228,7 @@ impl Hub {
                 plan.mod_id, plan.version
             )));
         }
-        let profile = packages::active_or_default(&self.profiles, &self.links)?;
+        let profile = self.profile_for_planning()?;
         let manifest = read_manifest(&plan.staging)?;
         let name = plan
             .source

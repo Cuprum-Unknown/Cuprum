@@ -3,6 +3,9 @@ use super::{
     TransactionPlan,
     universe::{CandidateUniverse, ExactRequirement},
 };
+mod report;
+pub use report::{ConflictCause, ConflictPackage, ConflictReport, ConflictRequirement, SolveError};
+
 use resolvo::{
     Candidates, Condition, ConditionId, ConditionalRequirement, Dependencies, DependencyProvider,
     HintDependenciesAvailable, Interner, KnownDependencies, NameId, Problem, SolvableId, Solver,
@@ -14,7 +17,7 @@ use std::{collections::BTreeMap, fmt::Display};
 #[derive(Clone, Eq, PartialEq, Hash)]
 enum Set {
     Any,
-    Exact(String, Vec<usize>),
+    Exact(ExactRequirement, Vec<usize>),
     Except(usize),
 }
 impl VersionSet for Set {
@@ -81,7 +84,7 @@ impl<'a> Adapter<'a> {
         let mut sets = groups.into_iter().map(|(name, ids)| {
             self.pool.intern_version_set(
                 self.pool.intern_package_name(name),
-                Set::Exact(requirement.version.clone(), ids),
+                Set::Exact(requirement.clone(), ids),
             )
         });
         let Some(first) = sets.next() else {
@@ -90,7 +93,7 @@ impl<'a> Adapter<'a> {
                 .intern_version_set(
                     self.pool
                         .intern_package_name(format!("thunderstore.{}", requirement.package)),
-                    Set::Exact(requirement.version.clone(), Vec::new()),
+                    Set::Exact(requirement.clone(), Vec::new()),
                 )
                 .into();
         };
@@ -133,7 +136,7 @@ impl Interner for Adapter<'_> {
     fn display_version_set(&self, id: VersionSetId) -> impl Display + '_ {
         match self.pool.resolve_version_set(id) {
             Set::Any => "any permitted version".into(),
-            Set::Exact(version, _) => format!("={version}"),
+            Set::Exact(requirement, _) => format!("={}", requirement.version),
             Set::Except(index) => format!("not {}", self.universe.candidates[*index].entry.version),
         }
     }
@@ -234,14 +237,14 @@ impl DependencyProvider for Adapter<'_> {
     }
 }
 
-pub fn solve(universe: &CandidateUniverse) -> Result<TransactionPlan, String> {
+pub fn solve(universe: &CandidateUniverse) -> Result<TransactionPlan, SolveError> {
     solve_with_cancel(universe, None)
 }
 
 pub fn solve_with_cancel(
     universe: &CandidateUniverse,
     cancelled: Option<&std::sync::atomic::AtomicBool>,
-) -> Result<TransactionPlan, String> {
+) -> Result<TransactionPlan, SolveError> {
     let adapter = Adapter::new(universe, cancelled);
     let roots = adapter.roots();
     let mut solver = Solver::new(adapter);
@@ -250,13 +253,13 @@ pub fn solve_with_cancel(
             .solve(Problem::new().requirements(roots))
             .map_err(|error| match error {
                 UnsolvableOrCancelled::Unsolvable(conflict) => {
-                    conflict.display_user_friendly(&solver).to_string()
+                    SolveError::Conflict(Box::new(report::from_conflict(&conflict, &solver)))
                 }
-                UnsolvableOrCancelled::Cancelled(_) => "Dependency resolution cancelled".into(),
+                UnsolvableOrCancelled::Cancelled(_) => SolveError::Cancelled,
             })?;
     let selected = solution
         .into_iter()
         .map(|id| solver.provider().pool.resolve_solvable(id).record)
         .collect::<Vec<_>>();
-    universe.validate(&selected)
+    universe.validate(&selected).map_err(SolveError::InvalidPlan)
 }

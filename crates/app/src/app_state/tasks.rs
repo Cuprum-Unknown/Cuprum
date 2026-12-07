@@ -3,7 +3,8 @@
 use super::batch::{BatchPhase, selected_count, updatable_count};
 use super::install::{DependencyPrompt, PendingInstall};
 use super::state::Ui;
-use super::task_issues::{append_thunderstore_failure, blocker_cards, failure_cards};
+use super::reports::{self, Operation};
+use super::task_issues::{blocker_cards, failure_cards};
 use crate::palette::*;
 use cuprum_core::hub::BepInExInstall;
 use cuprum_core::install::FileAction;
@@ -15,8 +16,6 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 mod joint_preview;
-mod thunderstore;
-pub(super) use thunderstore::thunderstore_dependency_line;
 
 const POLL_MS: u64 = 120;
 const BYTE_UNITS: [&str; 4] = ["B", "KiB", "MiB", "GiB"];
@@ -45,17 +44,12 @@ pub enum TaskAction {
     Discard,
     InstallDependencies,
     DismissDependencies,
-    ApplyThunderstoreDependencies { confirm_local: bool },
-    DismissThunderstoreDependencies,
     DismissJointPreview,
-    ApplyLegacyMigration,
     ApplyStoreGc,
     DismissStoreGc,
-    DismissLegacyMigration,
     ApplyJointPreview,
     CancelJointPreparation,
     ApplyJointRollback,
-    RecoverJointDeployment,
     ApplyBepInEx,
     CancelBepInEx,
     UpdateSelected,
@@ -63,6 +57,13 @@ pub enum TaskAction {
     OpenPage(&'static str),
     RetryGame,
     DismissFailure(&'static str),
+    DismissReport(Operation),
+    ToggleReportDetails(Operation),
+    OpenMultiplayerSettings,
+    OpenProfileSetup,
+    TryCompatibleVersion,
+    RefreshConflictCatalogue,
+    RetryThunderstorePreview,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -189,12 +190,9 @@ pub fn bytes_label(bytes: u64) -> String {
 }
 
 pub fn attention_count(ui: &Ui) -> usize {
-    let mut count = blocker_cards(ui).len() + ui.task_failures.get().len();
+    let mut count = blocker_cards(ui).len() + ui.task_failures.get().len() + ui.reports.get().len();
     count += usize::from(ui.joint_preview.get().is_some());
-    count += usize::from(ui.legacy_migration.get().is_some());
     count += usize::from(ui.store_gc.get().is_some());
-    count += usize::from(ui.joint_recovery.get());
-    count += usize::from(ui.thunderstore_dependency_plan.get().is_some());
     count += usize::from(ui.dependency_prompt.get().is_some() && ui.remote_busy.get().is_none());
     count += usize::from(ui.pending_install.get().is_some() && !ui.apply_running.get());
     count += usize::from(ui.bepinex_pending.get().is_some() && !ui.bepinex_busy.get());
@@ -203,23 +201,8 @@ pub fn attention_count(ui: &Ui) -> usize {
 
 pub fn cards(ui: &Ui) -> Vec<TaskCard> {
     let mut cards = blocker_cards(ui);
-    if ui.joint_recovery.get() {
-        cards.push(joint_preview::recovery_card(
-            ui.install_preparing()
-                || ui.profiles.is_busy()
-                || ui.toggle_busy.get().is_some()
-                || ui.bulk_busy.get()
-                || ui.delete_busy.get(),
-        ));
-    }
     if let Some(result) = ui.store_gc.get() {
         cards.push(joint_preview::gc_card(
-            result,
-            ui.mod_files_busy() || ui.profiles.is_busy(),
-        ));
-    }
-    if let Some(result) = ui.legacy_migration.get() {
-        cards.push(joint_preview::legacy_card(
             result,
             ui.mod_files_busy() || ui.profiles.is_busy(),
         ));
@@ -239,21 +222,11 @@ pub fn cards(ui: &Ui) -> Vec<TaskCard> {
         }
         cards.push(card);
     }
-    if let Some(plan) = ui.thunderstore_dependency_plan.get() {
-        let mut card =
-            thunderstore::card(plan, ui.install_preparing(), ui.thunderstore_recovery.get());
-        append_thunderstore_failure(ui, &mut card);
-        cards.push(card);
-    }
     if let Some(prompt) = ui.dependency_prompt.get() {
         cards.push(dependency_card(ui, &prompt));
     }
     if let Some(pending) = ui.pending_install.get() {
-        let mut card = install_card(ui, &pending);
-        if pending.is_thunderstore() {
-            append_thunderstore_failure(ui, &mut card);
-        }
-        cards.push(card);
+        cards.push(install_card(ui, &pending));
     }
     if let Some(install) = ui.bepinex_pending.get() {
         cards.push(bepinex_card(ui, &install));
@@ -265,6 +238,7 @@ pub fn cards(ui: &Ui) -> Vec<TaskCard> {
         cards.push(download_card(&track));
     }
     cards.extend(failure_cards(ui));
+    cards.extend(reports::cards(ui));
     if let Some(focus) = ui.task_focus.get()
         && let Some(index) = cards.iter().position(|card| card.key == focus)
     {
@@ -365,12 +339,27 @@ fn install_card(ui: &Ui, pending: &PendingInstall) -> TaskCard {
     } else {
         pending.package.source.clone()
     };
+    let target = &pending.package.target;
+    let display_target = target
+        .parent()
+        .filter(|path| {
+            path.file_name()
+                .is_some_and(|name| name.eq_ignore_ascii_case("plugins"))
+        })
+        .and_then(|plugins| plugins.parent())
+        .filter(|path| {
+            path.file_name()
+                .is_some_and(|name| name.eq_ignore_ascii_case("BepInEx"))
+        })
+        .and_then(|loader| loader.parent())
+        .and_then(|game| target.strip_prefix(game).ok())
+        .unwrap_or(target);
     let mut lines = vec![
         (
             t!(
                 "pending.from",
-                source = source,
-                target = pending.package.target.display().to_string()
+                source = source.clone(),
+                target = display_target.display().to_string()
             ),
             TEXT_MUTED,
         ),
@@ -437,7 +426,11 @@ fn install_card(ui: &Ui, pending: &PendingInstall) -> TaskCard {
                 t!("task.reason_conflict")
             ))
         } else {
-            None
+            Some(t!(
+                "pending.from",
+                source = source,
+                target = target.display().to_string()
+            ))
         },
     }
 }

@@ -21,12 +21,14 @@ impl Hub {
         if self.profiles.load(&before.name).as_ref() != Some(before) {
             return Err(changed());
         }
-        if let Some(active) = deployment.active_id()? {
-            if active != old {
-                return Err(changed());
+        let migration = match deployment.active_id()? {
+            Some(active) if active == old => {
+                deployment.verify(old)?;
+                None
             }
-            deployment.verify(old)?;
-        }
+            None if old == next => Some(deployment.preview_exact_migration(next)?),
+            _ => return Err(changed()),
+        };
         let previous_target = if before.name == after.name {
             None
         } else {
@@ -51,11 +53,11 @@ impl Hub {
         };
         crate::atomic::replace(&self.joint_receipt_path(), &serde_json::to_vec(&receipt)?)
             .map_err(HubError::Io)?;
-        if deployment.active_id()?.is_none() {
-            let migration = deployment.preview_exact_migration(old)?;
+        if let Some(migration) = migration {
             deployment.migrate(&migration)?;
+        } else {
+            deployment.activate(old, &deployment.verify(next)?)?;
         }
-        deployment.activate(old, &deployment.verify(next)?)?;
         self.finish_joint_receipt(&receipt)
     }
 
@@ -75,42 +77,74 @@ impl Hub {
             return Ok(());
         }
         let _lock = self.thunderstore_apply_lock()?;
-        let metadata = self
-            .joint_receipt_path()
-            .symlink_metadata()
-            .map_err(HubError::Io)?;
+        let path = self.joint_receipt_path();
+        let metadata = match path.symlink_metadata() {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(recovery_error(&path, error)),
+        };
         if crate::paths::is_link(&metadata) || !metadata.is_file() {
-            return Err(changed());
+            return Err(recovery_error(
+                &path,
+                "expected a regular deployment recovery record",
+            ));
         }
-        let receipt: JointReceipt =
-            serde_json::from_slice(&fs::read(self.joint_receipt_path()).map_err(HubError::Io)?)?;
+        let bytes = fs::read(&path).map_err(|error| recovery_error(&path, error))?;
+        let receipt =
+            serde_json::from_slice(&bytes).map_err(|error| recovery_error(&path, error))?;
         self.finish_joint_receipt(&receipt)
     }
 
     fn finish_joint_receipt(&self, receipt: &JointReceipt) -> Result<(), HubError> {
-        if self.game_folder().as_ref() != Some(&receipt.game) || self.store.root() != receipt.store
+        let path = self.joint_receipt_path();
+        if !self
+            .game_folder()
+            .is_some_and(|game| crate::paths::same_directory(&game, &receipt.game))
+            || !crate::paths::same_directory(self.store.root(), &receipt.store)
         {
-            return Err(changed());
+            return Err(recovery_error(
+                &path,
+                "the selected game or Store differs from the recovery record",
+            ));
         }
         let deployment = GenerationStore::open(&receipt.game)?;
-        let Some(active) = deployment.active_id()? else {
-            deployment.recover_migration()?;
-            deployment.preview_exact_migration(&receipt.old)?;
-            if self.profiles.load(&receipt.before.name).as_ref() != Some(&receipt.before) {
-                return Err(changed());
+        let active = deployment.active_id()?;
+        let selected = match active.as_deref() {
+            Some(id) => id,
+            None if receipt.old == receipt.next => {
+                if self.profiles.load(&receipt.before.name).as_ref() != Some(&receipt.before) {
+                    return Err(recovery_error(
+                        &path,
+                        "the profile changed during first adoption",
+                    ));
+                }
+                deployment.recover_migration()?;
+                return fs::remove_file(&path).map_err(|error| recovery_error(&path, error));
             }
-            return fs::remove_file(self.joint_receipt_path()).map_err(HubError::Io);
+            None if self.profiles.load(&receipt.before.name).as_ref() == Some(&receipt.before) => {
+                receipt.old.as_str()
+            }
+            None if self.profiles.load(&receipt.after.name).as_ref() == Some(&receipt.after) => {
+                receipt.next.as_str()
+            }
+            None => {
+                return Err(recovery_error(
+                    &path,
+                    "Plugins is missing and the saved profiles identify neither recorded generation",
+                ));
+            }
         };
-        let target = if active == receipt.next {
+        let target = if selected == receipt.next {
             &receipt.after
-        } else if active == receipt.old {
+        } else if selected == receipt.old {
             &receipt.before
         } else {
             return Err(changed());
         };
         let mut expected = target.clone();
         expected.active = false;
-        if deployment.verify(&active)?.profile() != &expected {
+        let generation = deployment.verify(selected)?;
+        if generation.profile() != &expected {
             return Err(changed());
         }
         let current = self.profiles.load(&target.name).ok_or_else(changed)?;
@@ -134,12 +168,40 @@ impl Hub {
             {
                 return Err(changed());
             }
-        } else if current != receipt.before && current != receipt.after {
-            return Err(changed());
+        } else {
+            let matches_content = |expected: &Profile| {
+                let mut actual = current.clone();
+                actual.active = expected.active;
+                &actual == expected
+            };
+            let marker = self.profiles.active();
+            let marker_matches = marker.as_deref() == Some(target.name.as_str())
+                || (marker.is_none() && !receipt.before.active);
+            if !marker_matches
+                || !(matches_content(&receipt.before) || matches_content(&receipt.after))
+            {
+                return Err(recovery_error(
+                    &path,
+                    "the saved profile or active marker differs from the recovery record",
+                ));
+            }
         }
-        self.profiles.save_deployed(target)?;
-        fs::remove_file(self.joint_receipt_path()).map_err(HubError::Io)
+        if active.is_none() {
+            deployment.restore_missing_selector(&generation)?;
+        }
+        if &current != target {
+            self.profiles.save_deployed(target)?;
+        }
+        fs::remove_file(&path).map_err(|error| recovery_error(&path, error))
     }
+}
+
+fn recovery_error(path: &std::path::Path, error: impl std::fmt::Display) -> HubError {
+    profiles::ProfileError::Io {
+        path: path.to_owned(),
+        source: std::io::Error::other(error.to_string()),
+    }
+    .into()
 }
 
 fn changed() -> HubError {
@@ -160,6 +222,6 @@ struct JointReceipt {
 
 mod legacy;
 mod profile;
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, any(target_os = "linux", windows)))]
 mod tests;
-pub use legacy::LegacyMigrationPlan;
+pub use legacy::{LegacyMigrationPlan, ProfileSetupPlan};

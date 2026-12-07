@@ -8,7 +8,7 @@ use crate::{
 };
 use std::collections::BTreeSet;
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ExactRequirement {
     pub package: String,
     pub version: String,

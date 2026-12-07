@@ -14,7 +14,10 @@ use crate::store::{self, Store, StoreEntry, StoreFile};
 use crate::{links, mods, paths};
 
 mod activation;
+#[cfg(windows)]
+mod junction;
 mod mutable;
+pub mod runtime_image;
 pub use activation::MigrationPreview;
 pub(crate) use activation::{OriginalEntry, collect_original};
 
@@ -330,7 +333,7 @@ fn verify_plugins(root: &Path, units: &[Unit], profile: &Profile) -> Result<(), 
     require_directory(root)?;
     let mut expected = BTreeSet::new();
     let mut folded = BTreeSet::new();
-    let mut guids = BTreeSet::new();
+    let mut guids = std::collections::BTreeMap::new();
     for unit in units {
         if !is_valid_name(&unit.target)
             || !crate::install::is_safe_component(&unit.target)
@@ -366,8 +369,13 @@ fn verify_plugins(root: &Path, units: &[Unit], profile: &Profile) -> Result<(), 
                 && let Some(evidence) = mods::read_dll_evidence(&path)
             {
                 for guid in evidence.plugin_guids {
-                    if !guids.insert(guid.to_ascii_lowercase()) {
-                        return Err(invalid(&path, &format!("duplicate plugin GUID {guid}")));
+                    let label = format!("{}@{}", unit.mod_id, unit.version);
+                    if let Some(first) = guids.insert(guid.to_ascii_lowercase(), label.clone()) {
+                        return Err(ProfileError::DuplicatePlugin {
+                            guid,
+                            first,
+                            second: label,
+                        });
                     }
                 }
             }
@@ -415,14 +423,39 @@ pub(super) fn new_id(kind: &str) -> String {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
+    let serial = COUNTER.fetch_add(1, Ordering::Relaxed);
+    if let Some(prefix) = short_prefix(kind) {
+        use sha2::{Digest, Sha256};
+        let seed = format!("{kind}-{time}-{}-{serial}", std::process::id());
+        let hash = Sha256::digest(seed.as_bytes());
+        let suffix = u64::from_be_bytes(hash[..8].try_into().expect("SHA-256 has 32 bytes"));
+        return format!("{prefix}-{suffix:016x}");
+    }
     format!(
-        "{kind}-{time:032x}-{:08x}-{:016x}",
-        std::process::id(),
-        COUNTER.fetch_add(1, Ordering::Relaxed)
+        "{kind}-{time:032x}-{:08x}-{serial:016x}",
+        std::process::id()
     )
 }
 
-fn valid_id(id: &str, kind: &str) -> bool {
+fn short_prefix(kind: &str) -> Option<char> {
+    match kind {
+        "installation" => Some('i'),
+        "runtime" => Some('r'),
+        _ => None,
+    }
+}
+
+pub(super) fn valid_id(id: &str, kind: &str) -> bool {
+    if let Some(prefix) = short_prefix(kind)
+        && let Some(suffix) = id
+            .strip_prefix(prefix)
+            .and_then(|suffix| suffix.strip_prefix('-'))
+    {
+        return suffix.len() == 16
+            && suffix
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+    }
     id.len() < 96
         && id.strip_prefix(kind).is_some_and(|suffix| {
             let parts: Vec<_> = suffix
@@ -451,7 +484,7 @@ fn require_identity(profile: &Profile) -> Result<(), ProfileError> {
     Ok(())
 }
 
-fn require_directory(path: &Path) -> Result<(), ProfileError> {
+pub(super) fn require_directory(path: &Path) -> Result<(), ProfileError> {
     let metadata = at(path, fs::symlink_metadata(path))?;
     if paths::is_link(&metadata) || !metadata.is_dir() {
         return Err(invalid(path, "expected an ordinary directory"));
@@ -467,7 +500,7 @@ fn require_absent(path: &Path) -> Result<(), ProfileError> {
     }
 }
 
-fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, ProfileError> {
+pub(super) fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, ProfileError> {
     let metadata = at(path, fs::symlink_metadata(path))?;
     if paths::is_link(&metadata) || !metadata.is_file() {
         return Err(invalid(path, "expected an ordinary manifest file"));
@@ -498,14 +531,14 @@ pub(super) fn lock_file(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
-fn invalid(path: &Path, message: &str) -> ProfileError {
+pub(super) fn invalid(path: &Path, message: &str) -> ProfileError {
     ProfileError::Io {
         path: path.to_owned(),
         source: io::Error::new(io::ErrorKind::InvalidData, message),
     }
 }
 
-fn at<T>(path: &Path, result: io::Result<T>) -> Result<T, ProfileError> {
+pub(super) fn at<T>(path: &Path, result: io::Result<T>) -> Result<T, ProfileError> {
     result.map_err(|source| ProfileError::Io {
         path: path.to_owned(),
         source,

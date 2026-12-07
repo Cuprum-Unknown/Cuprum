@@ -43,19 +43,19 @@ mod error;
 mod github;
 mod local_import;
 mod local_mods;
-mod migration;
 mod multiplayer;
 mod nexus;
 mod package_plan;
 mod profile_deployment;
+mod profile_catalog;
 mod thunderstore;
 pub use bepinex::BepInExInstall;
 pub use bridge_host::{BridgeInstallReport, BridgeInstallStatus, BridgeSnapshot, HubEvent};
 pub use catalogues::{MetadataRefresh, SourcesRefresh};
-pub use deployment_transaction::LegacyMigrationPlan;
+pub use deployment_transaction::{LegacyMigrationPlan, ProfileSetupPlan};
 pub use error::HubError;
 pub use github::CheckOutcome;
-pub use migration::{MigrationPreview, MigrationRow, MigrationSession};
+pub use multiplayer::EasyTierDownload;
 pub use package_plan::RemoteInstall;
 pub use thunderstore::{DependencyPlan, DependencyState, PlannedDependency};
 
@@ -306,9 +306,11 @@ impl Hub {
     }
 
     pub fn launch_game(&self) -> Result<String, HubError> {
-        self.check_pending_install()?;
         let game = self.game_folder().ok_or(HubError::NoGameFolder)?;
-        GenerationStore::managed_installation(&game)?;
+        if !crate::profiles::catalog::ProfileCatalog::new(&self.app_data).selected_for_game(&game)? {
+            self.check_pending_install()?;
+            GenerationStore::managed_installation(&game)?;
+        }
         let app_id = launch::launch_game(&game)?;
         self.logs.activity(
             "Game",
@@ -318,8 +320,9 @@ impl Hub {
     }
 
     fn ensure_game_closed(&self) -> Result<(), HubError> {
-        self.check_pending_install()?;
-        self.check_legacy_deployment()?;
+        if !self.generation_active()? {
+            self.check_pending_install()?;
+        }
         if self.game_running()? {
             return Err(HubError::GameRunning);
         }
@@ -327,6 +330,9 @@ impl Hub {
     }
 
     fn check_legacy_deployment(&self) -> Result<(), HubError> {
+        if self.generation_active()? {
+            return Err(HubError::ManagedByProfile);
+        }
         if let Some(game) = self.game_folder()
             && GenerationStore::managed_installation(&game)?
         {
@@ -340,17 +346,20 @@ impl Hub {
     fn check_pending_install(&self) -> Result<(), HubError> {
         if self.joint_recovery_pending() {
             return Err(HubError::Plan(
-                "Recover the interrupted joint deployment first".into(),
+                "Recover the interrupted deployment first".into(),
             ));
-        }
-        if self.interrupted_thunderstore_plan()?.is_some() {
-            return Err(HubError::Plan(String::from(
-                "Resume the pending Thunderstore installation in the Task Center first",
-            )));
         }
         Ok(())
     }
 
+    fn require_generation_deployment(&self) -> Result<(), HubError> {
+        if !self.generation_active()? {
+            return Err(HubError::Plan(
+                "Open Mod Profiles and select a v2 profile to initialize deployment".into(),
+            ));
+        }
+        Ok(())
+    }
     pub fn game_running(&self) -> Result<bool, HubError> {
         let game = self.game_folder().ok_or(HubError::NoGameFolder)?;
         install::game_running(&game).map_err(HubError::Io)

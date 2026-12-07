@@ -8,13 +8,13 @@ use nsh_core::prelude::*;
 fn frame(z: &Signal<u8>, installed: bool) -> View {
     view()
         .flex_col()
-        .gap(scaled(z, 6.0))
-        .px(scaled(z, 8.0))
-        .py(scaled(z, 6.0))
-        .border_b(scaled(z, 1.0))
-        .border_b_color(theme_color(BORDER_DIM))
+        .px(scaled(z, 10.0))
+        .py(scaled(z, 9.0))
+        .bg(theme_color(SURFACE))
+        .border(scaled(z, 1.0))
+        .border_color(theme_color(BORDER_DIM))
         .border_l(scaled(z, 2.0))
-        .border_l_color(theme_color(if installed { ACCENT } else { SURFACE }))
+        .border_l_color(theme_color(if installed { ACCENT } else { BORDER_DIM }))
 }
 
 fn summary_row(z: &Signal<u8>) -> View {
@@ -95,7 +95,7 @@ pub(super) fn catalogue(z: &Signal<u8>, row: &RemoteRow, ui: &Ui) -> View {
                     .flex_1()
                     .min_w(scaled(&z, 128.0))
                     .gap(scaled(&z, 4.0))
-                    .child(pix(row.name().to_owned(), 12.0, TEXT, &z))
+.child(pix(row.name().to_owned(), 13.0, TEXT, &z))
                     .child(metadata),
             )
             .child(dynamic(move || {

@@ -1,11 +1,8 @@
 //! Profile and content-library state: rows, drafts and the workers behind them.
 
-mod migration;
 use cuprum_core::hub::{Hub, HubError};
-use cuprum_core::profiles::{ApplyOp, Profile, ProfileEntry, ProfileError};
-pub(crate) use migration::MigrationResult;
+use cuprum_core::profiles::{ApplyOp, ProfileError};
 use nsh_core::prelude::*;
-use std::collections::BTreeSet;
 use std::io;
 
 use super::Ui;
@@ -19,8 +16,6 @@ pub enum ProfilesBusy {
     Apply,
     Remove,
     Rename,
-    Scan,
-    Adopt,
 }
 
 #[derive(Clone, PartialEq)]
@@ -45,7 +40,6 @@ pub struct ProfilesUi {
     pub remove_name: Signal<String>,
     pub rename_from: Signal<String>,
     pub rename_name: Signal<String>,
-    pub migration: migration::MigrationUi,
 }
 
 impl ProfilesUi {
@@ -63,7 +57,6 @@ impl ProfilesUi {
             remove_name: signal(String::new()),
             rename_from: signal(String::new()),
             rename_name: signal(String::new()),
-            migration: migration::MigrationUi::new(),
         }
     }
 
@@ -89,83 +82,22 @@ enum CreateOutcome {
     Failed(&'static str),
 }
 
-fn profile_rows(hub: &Hub) -> Vec<ProfileRow> {
-    let active = hub.profiles().active().unwrap_or_default();
-    hub.profiles()
-        .list()
+fn profile_rows(hub: &Hub) -> Result<Vec<ProfileRow>, HubError> {
+    Ok(hub.desktop_profiles()?
         .into_iter()
-        .map(|name| {
-            let profile = hub.profiles().load(&name);
-            let entries = profile.as_ref().map_or(0, |p| p.entries.len());
-            let orphans = profile
-                .map(|p| p.orphaned_dependencies())
-                .unwrap_or_default();
-            ProfileRow {
-                name: name.clone(),
-                active: name == active,
-                entries,
-                orphans,
-            }
+        .map(|profile| ProfileRow {
+            name: profile.name.clone(),
+            active: profile.active,
+            entries: profile.entries.len(),
+            orphans: profile.orphaned_dependencies(),
         })
-        .collect()
-}
-
-fn write_profile(hub: &Hub, name: &str, snapshot: bool) -> io::Result<()> {
-    if hub.joint_recovery_pending() {
-        return Err(io::Error::other("Recover joint deployment first"));
-    }
-    let isolated = hub.generation_active().map_err(io::Error::other)?;
-    if isolated && hub.profiles().active().as_deref() == Some(name) {
-        return Err(io::Error::other(
-            "Cannot overwrite the active deployment profile",
-        ));
-    }
-    let mut profile = Profile::new(name);
-    if snapshot && isolated {
-        let active = hub
-            .profiles()
-            .active()
-            .and_then(|name| hub.profiles().load(&name))
-            .ok_or_else(|| io::Error::other("Active generation profile is missing"))?;
-        profile.entries = active.entries;
-    } else if snapshot {
-        let active = hub
-            .profiles()
-            .active()
-            .and_then(|name| hub.profiles().load(&name));
-        let mut seen = BTreeSet::new();
-        for (_, entry) in hub.links().entries() {
-            if !seen.insert(entry.mod_id.clone()) {
-                continue;
-            }
-            if let Some(saved) = active.as_ref().and_then(|p| {
-                p.entries
-                    .iter()
-                    .find(|e| e.mod_id == entry.mod_id && e.version == entry.version && e.enabled)
-            }) {
-                profile.entries.push(saved.clone());
-                continue;
-            }
-            profile.entries.push(ProfileEntry {
-                mod_id: entry.mod_id.clone(),
-                version: entry.version.clone(),
-                enabled: true,
-                source: None,
-                link: Some(entry.kind),
-                ..ProfileEntry::default()
-            });
-        }
-    }
-    profile.active = hub.profiles().active().as_deref() == Some(name);
-    hub.profiles().save(&profile)
+        .collect())
 }
 
 fn create_profile(hub: &Hub, name: &str, snapshot: bool, overwrite: bool) -> CreateOutcome {
-    if !overwrite && hub.profiles().load(name).is_some() {
-        return CreateOutcome::Exists;
-    }
-    match write_profile(hub, name, snapshot) {
+    match hub.save_desktop_profile(name, snapshot, overwrite) {
         Ok(()) => CreateOutcome::Saved,
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => CreateOutcome::Exists,
         Err(error) if error.kind() == io::ErrorKind::InvalidInput => CreateOutcome::InvalidName,
         Err(_) => CreateOutcome::Failed("profiles.error_io"),
     }
@@ -208,7 +140,8 @@ impl Ui {
             })
             .await;
             match rows {
-                Ok(rows) => ui.profiles.rows.set(rows),
+                Ok(Ok(rows)) => ui.profiles.rows.set(rows),
+                Ok(Err(error)) => ui.profiles.error.set(profile_apply_error(error)),
                 Err(_) => ui.profiles.set_error("profiles.error_generic"),
             }
             ui.profiles.busy.set(ProfilesBusy::None);
@@ -216,7 +149,7 @@ impl Ui {
     }
 
     pub(crate) fn profiles_request_create(&self, snapshot: bool) {
-        if self.thunderstore_recovery.get() || self.remote_busy.get().is_some() {
+        if self.remote_busy.get().is_some() {
             self.notice.set(t!("notice.busy"));
             return;
         }
@@ -261,7 +194,7 @@ impl Ui {
     }
 
     pub(crate) fn profiles_confirm_create(&self) {
-        if self.thunderstore_recovery.get() || self.remote_busy.get().is_some() {
+        if self.remote_busy.get().is_some() {
             self.notice.set(t!("notice.busy"));
             return;
         }
@@ -324,7 +257,7 @@ impl Ui {
     }
 
     pub(crate) fn profiles_confirm_rename(&self) {
-        if self.thunderstore_recovery.get() || self.remote_busy.get().is_some() {
+        if self.remote_busy.get().is_some() {
             self.notice.set(t!("notice.busy"));
             return;
         }
@@ -352,14 +285,7 @@ impl Ui {
             let worker_from = from.clone();
             let result = blocking(move || {
                 let hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                if hub.joint_recovery_pending()
-                    || (hub.generation_active().map_err(|_| "profiles.error_io")?
-                        && hub.profiles().active().as_deref() == Some(worker_from.as_str()))
-                {
-                    return Err("profiles.error_io");
-                }
-                hub.profiles()
-                    .rename(&worker_from, &to)
+                hub.rename_desktop_profile(&worker_from, &to)
                     .map_err(|error| match error.kind() {
                         io::ErrorKind::InvalidInput => "profiles.error_invalid_name",
                         io::ErrorKind::AlreadyExists => "profiles.error_name_taken",
@@ -451,17 +377,28 @@ impl Ui {
             .await;
             match result {
                 Ok((outcome, rows)) => {
-                    ui.profiles.rows.set(rows);
                     ui.profiles.apply_name.set(String::new());
+                    let refresh_error = match rows {
+                        Ok(rows) => {
+                            ui.profiles.rows.set(rows);
+                            None
+                        }
+                        Err(error) => Some(error),
+                    };
                     match outcome {
-                        Ok(applied) => ui.notice.set(t!("profiles.applied", count = applied)),
+                        Ok(applied) => {
+                            if let Some(error) = refresh_error {
+                                ui.profiles.error.set(profile_apply_error(error));
+                            }
+                            ui.refresh_mods();
+                            ui.notice.set(t!("profiles.applied", count = applied));
+                        }
                         Err(error) => ui.profiles.error.set(error),
                     }
                 }
                 Err(_) => ui.profiles.set_error("profiles.error_generic"),
             }
             ui.profiles.busy.set(ProfilesBusy::None);
-            ui.joint_recovery.set(ui.hub().joint_recovery_pending());
         });
     }
 
@@ -478,7 +415,7 @@ impl Ui {
     }
 
     pub(crate) fn profiles_confirm_remove(&self) {
-        if self.thunderstore_recovery.get() || self.remote_busy.get().is_some() {
+        if self.remote_busy.get().is_some() {
             self.notice.set(t!("notice.busy"));
             return;
         }
@@ -496,19 +433,10 @@ impl Ui {
         self.spawn_worker(async move {
             let worker_name = name.clone();
             let result = blocking(move || {
-                let mut hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                if hub.joint_recovery_pending() {
-                    return Err("profiles.error_io");
-                }
-                let active = hub.profiles().active();
-                if active.as_deref() == Some(worker_name.as_str()) {
-                    hub.set_active_profile(None)
-                        .map_err(|error| error_key(&error))?;
-                }
-                match hub.profiles().remove(&worker_name) {
-                    Ok(()) => Ok(profile_rows(&hub)),
-                    Err(_) => Err("profiles.error_io"),
-                }
+                let hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                hub.remove_desktop_profile(&worker_name)
+                    .and_then(|()| profile_rows(&hub))
+                    .map_err(profile_apply_error)
             })
             .await;
             ui.profiles.busy.set(ProfilesBusy::None);
@@ -517,9 +445,9 @@ impl Ui {
                     ui.profiles.remove_name.set(String::new());
                     ui.profiles.rows.set(rows);
                 }
-                Ok(Err(key)) => {
+                Ok(Err(error)) => {
                     ui.profiles.remove_name.set(String::new());
-                    ui.profiles.set_error(key);
+                    ui.profiles.error.set(error);
                 }
                 Err(_) => ui.profiles.set_error("profiles.error_generic"),
             }

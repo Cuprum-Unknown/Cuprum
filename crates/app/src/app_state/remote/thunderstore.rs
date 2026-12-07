@@ -2,10 +2,10 @@ use cuprum_core::thunderstore::{Catalogue, Package};
 use nsh_core::prelude::*;
 
 use super::{DependencyPrompt, PendingInstall, RemoteRow, Ui, accept_pending};
-use crate::app_state::install::PendingNote;
+use crate::app_state::reports::{InstallRequest, Operation, Stage};
 use crate::app_state::task_issues::THUNDERSTORE_INSTALL_TASK;
 use crate::app_state::tasks::DownloadTracker;
-use cuprum_core::hub::{DependencyPlan, HubError};
+use cuprum_core::hub::HubError;
 
 fn browse_package(full_name: &str) -> bool {
     !["BepInEx-BepInExPack", "Kesomannen-GaleModManager"]
@@ -47,38 +47,10 @@ pub(in crate::app_state) fn append_thunderstore(
 
 enum Prepared {
     Joint(cuprum_core::transactions::TransactionPlan),
-    Preview(DependencyPlan),
     Single(Box<PendingInstall>),
 }
 
 impl Ui {
-    pub fn preview_joint_upgrade(&self, id: String, version: String) {
-        if self.mod_files_busy() || self.profiles.is_busy() || self.thunderstore_recovery.get() {
-            self.notice.set(t!("notice.busy"));
-            return;
-        }
-        self.joint_preview.set(None);
-        self.joint_rollback.set(None);
-        self.remote_busy.set(Some(format!("preview:{id}")));
-        self.notice.set(t!("remote.joint_preview_working"));
-        let hub = self.hub.clone();
-        let ui = self.clone();
-        self.spawn_worker(async move {
-            let result = blocking(move || {
-                hub.lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .preview_thunderstore_transaction(&id, &version)
-                    .map_err(|error| error.to_string())
-            })
-            .await;
-            ui.remote_busy.set(None);
-            ui.joint_preview
-                .set(Some(result.unwrap_or_else(|error| Err(error.to_string()))));
-            ui.task_focus.set(Some("joint-preview"));
-            ui.task_open.set(true);
-            ui.notice.set(t!("remote.joint_preview"));
-        });
-    }
 
     pub fn preview_store_gc(&self) {
         if self.mod_files_busy() || self.profiles.is_busy() {
@@ -130,63 +102,8 @@ impl Ui {
         });
     }
 
-    pub fn preview_legacy_migration(&self) {
-        if self.mod_files_busy() || self.profiles.is_busy() {
-            return;
-        }
-        let hub = self.hub.clone();
-        let ui = self.clone();
-        self.remote_busy.set(Some("legacy-preview".into()));
-        self.spawn_worker(async move {
-            let result = blocking(move || {
-                hub.lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .preview_legacy_migration()
-                    .map_err(|e| e.to_string())
-            })
-            .await;
-            ui.remote_busy.set(None);
-            ui.legacy_migration
-                .set(Some(result.unwrap_or_else(|e| Err(e.to_string()))));
-            ui.task_focus.set(Some("legacy-migration"));
-            ui.task_open.set(true);
-        });
-    }
-
-    pub fn apply_legacy_migration(&self) {
-        if self.mod_files_busy() || self.profiles.is_busy() {
-            return;
-        }
-        let Some(Ok(plan)) = self.legacy_migration.get() else {
-            return;
-        };
-        let hub = self.hub.clone();
-        let ui = self.clone();
-        self.remote_busy.set(Some("legacy-migration".into()));
-        self.spawn_worker(async move {
-            let result = blocking(move || {
-                hub.lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .apply_legacy_migration(&plan)
-            })
-            .await;
-            ui.remote_busy.set(None);
-            ui.joint_recovery.set(ui.hub().joint_recovery_pending());
-            match result {
-                Ok(Ok(())) => {
-                    ui.legacy_migration.set(None);
-                    ui.refresh_mods();
-                    ui.profiles_refresh();
-                    ui.notice.set(t!("remote.joint_applied"));
-                }
-                Ok(Err(error)) => ui.notice.set(t!("remote.failed", error = error)),
-                Err(error) => ui.notice.set(error.to_string()),
-            }
-        });
-    }
-
     pub fn preview_joint_rollback(&self) {
-        if self.mod_files_busy() || self.profiles.is_busy() || self.joint_recovery.get() {
+        if self.mod_files_busy() || self.profiles.is_busy() {
             return;
         }
         let hub = self.hub.clone();
@@ -201,9 +118,8 @@ impl Ui {
                     .next()
                     .ok_or_else(|| HubError::Plan("No previous deployment snapshot".into()))?;
                 let before = hub
-                    .profiles()
-                    .active()
-                    .and_then(|name| hub.profiles().load(&name))
+                    .active_profile()
+                    .map(|(_, profile)| profile)
                     .ok_or_else(|| HubError::Plan("No active profile".into()))?;
                 let mut after = next.profile().clone();
                 after.active = true;
@@ -242,14 +158,13 @@ impl Ui {
         self.spawn_worker(async move {
             let result = blocking(move || {
                 let hub = hub.lock().unwrap_or_else(|p| p.into_inner());
-                if hub.profiles().load(&plan.before.name).as_ref() != Some(&plan.before) {
+                if hub.active_profile().map(|(_, profile)| profile).as_ref() != Some(&plan.before) {
                     return Err(HubError::Plan("Rollback preview changed".into()));
                 }
                 hub.rollback_joint_generation(next.id(), next.profile())
             })
             .await;
             ui.remote_busy.set(None);
-            ui.joint_recovery.set(ui.hub().joint_recovery_pending());
             match result {
                 Ok(Ok(())) => {
                     ui.joint_preview.set(None);
@@ -271,6 +186,14 @@ impl Ui {
         let Some(Ok(plan)) = self.joint_preview.get() else {
             return;
         };
+        let request = plan.request.as_ref().map(|(id, version)| {
+            let name = self.thunderstore_packages.with(|packages| {
+                packages.iter().find(|item| item.full_name.eq_ignore_ascii_case(id))
+                    .map_or_else(|| id.clone(), |item| item.name.clone())
+            });
+            InstallRequest { id: id.clone(), name, version: version.clone() }
+        });
+        self.clear_report(Operation::Thunderstore);
         let hub = self.hub.clone();
         let ui = self.clone();
         self.joint_cancel
@@ -290,7 +213,6 @@ impl Ui {
             })
             .await;
             ui.remote_busy.set(None);
-            ui.joint_recovery.set(ui.hub().joint_recovery_pending());
             match result {
                 Ok(Ok(())) => {
                     ui.joint_preview.set(None);
@@ -299,136 +221,109 @@ impl Ui {
                     ui.notice.set(t!("remote.joint_applied"));
                 }
                 Ok(Err(error)) => {
-                    ui.task_failed(THUNDERSTORE_INSTALL_TASK, &error);
-                    ui.notice.set(t!("remote.failed", error = error));
-                }
-                Err(error) => ui.notice.set(error.to_string()),
-            }
-        });
-    }
-
-    pub fn recover_joint_deployment(&self) {
-        if self.install_preparing()
-            || self.profiles.is_busy()
-            || self.toggle_busy.get().is_some()
-            || self.bulk_busy.get()
-            || self.delete_busy.get()
-        {
-            return;
-        }
-        let hub = self.hub.clone();
-        let ui = self.clone();
-        self.remote_busy.set(Some("joint-recovery".into()));
-        self.spawn_worker(async move {
-            let result = blocking(move || {
-                hub.lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .recover_joint_transaction()
-            })
-            .await;
-            ui.remote_busy.set(None);
-            ui.joint_recovery.set(ui.hub().joint_recovery_pending());
-            match result {
-                Ok(Ok(())) => {
-                    ui.joint_preview.set(None);
-                    ui.joint_rollback.set(None);
-                    ui.refresh_mods();
-                    ui.profiles_refresh();
-                    ui.notice.set(t!("remote.joint_recovered"));
-                }
-                Ok(Err(error)) => ui.notice.set(t!("remote.failed", error = error)),
-                Err(error) => ui.notice.set(error.to_string()),
-            }
-        });
-    }
-
-    pub fn apply_thunderstore_dependencies(&self, confirm_local: bool) {
-        if self.mod_files_busy()
-            || self.profiles.is_busy()
-            || self.dependency_prompt.get().is_some()
-        {
-            self.notice.set(t!("notice.busy"));
-            return;
-        }
-        let Some(plan) = self.thunderstore_dependency_plan.get() else {
-            return;
-        };
-        if !plan.installable() {
-            return;
-        }
-        self.clear_task_failure(THUNDERSTORE_INSTALL_TASK);
-        let profile = plan.profile.clone();
-        let name = plan
-            .entries
-            .last()
-            .map(|entry| entry.package.clone())
-            .unwrap_or_default();
-        self.remote_busy.set(Some(format!("thunderstore:{name}")));
-        let hub = self.hub.clone();
-        let ui = self.clone();
-        self.spawn_worker(async move {
-            let mut tracker = DownloadTracker::start(name.clone());
-            let result = blocking(move || {
-                hub.lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .apply_thunderstore_dependencies(&plan, confirm_local, &mut |progress| {
-                        tracker.report(progress)
-                    })
-            })
-            .await;
-            ui.remote_busy.set(None);
-            let interrupted = ui.hub().interrupted_thunderstore_plan();
-            ui.thunderstore_recovery
-                .set(matches!(interrupted, Ok(Some(_))));
-            if let Ok(Some(plan)) = interrupted {
-                ui.thunderstore_dependency_plan.set(Some(plan));
-            }
-            match result {
-                Ok(Ok(())) => {
-                    if !ui.thunderstore_recovery.get() {
-                        ui.thunderstore_dependency_plan.set(None);
+                    if matches!(&error, HubError::Profile(
+                        cuprum_core::profiles::ProfileError::PlanChanged
+                        | cuprum_core::profiles::ProfileError::DuplicatePlugin { .. }
+                    )) {
+                        ui.joint_preview.set(None);
                     }
-                    ui.clear_task_failure(THUNDERSTORE_INSTALL_TASK);
-                    ui.refresh_mods();
-                    ui.profiles_refresh();
-                    ui.notice.set(t!(
-                        "remote.thunderstore_installed",
-                        name = name,
-                        profile = profile
-                    ));
+                    ui.record_error(Operation::Thunderstore, Stage::Apply, &error, request);
                 }
-                Ok(Err(error)) => {
-                    ui.task_failed(THUNDERSTORE_INSTALL_TASK, &error);
-                    ui.notice.set(t!("remote.failed", error = error));
-                }
-                Err(error) => {
-                    ui.thunderstore_worker_failed(error.is_cancelled());
-                    ui.notice.set(t!("remote.failed", error = error));
-                }
+                Err(error) => ui.report_worker_failed(Operation::Thunderstore, Stage::Apply, error.is_cancelled()),
             }
         });
     }
 
     pub fn refresh_thunderstore(&self) {
-        if self.thunderstore_refreshing.get() {
+        self.refresh_thunderstore_with_retry(None);
+    }
+
+    pub fn refresh_conflict_catalogue(&self) {
+        if let Some(request) = self.reported_install_request() {
+            self.refresh_thunderstore_with_retry(Some(request));
+        }
+    }
+
+    fn refresh_thunderstore_with_retry(&self, retry: Option<InstallRequest>) {
+        if self.thunderstore_refreshing.get()
+            || (retry.is_some() && (self.mod_files_busy() || self.profiles.is_busy()))
+        {
             return;
         }
         self.thunderstore_refreshing.set(true);
+        if retry.is_some() {
+            self.remote_busy.set(Some("thunderstore-conflict-refresh".into()));
+        }
         let catalogue = Catalogue::new(std::path::Path::new(&self.app_data));
         let ui = self.clone();
         self.spawn_worker(async move {
             let result = blocking(move || catalogue.refresh()).await;
+            ui.thunderstore_refreshing.set(false);
+            if retry.is_some() {
+                ui.remote_busy.set(None);
+            }
             match result {
                 Ok(Ok(packages)) => {
                     ui.thunderstore_packages.set(packages);
                     ui.thunderstore_error.set(None);
                     ui.refresh_mods();
                     ui.rebuild_remote();
+                    if let Some(request) = retry {
+                        ui.install_thunderstore(request.id, request.name, request.version);
+                    }
                 }
-                Ok(Err(error)) => ui.thunderstore_error.set(Some(error.to_string())),
-                Err(error) => ui.thunderstore_error.set(Some(error.to_string())),
+                Ok(Err(error)) => {
+                    ui.thunderstore_error.set(Some(error.to_string()));
+                    if retry.is_some() {
+                        ui.catalogue_refresh_failed(retry, &error);
+                    }
+                }
+                Err(error) => {
+                    ui.thunderstore_error.set(Some(error.to_string()));
+                    if retry.is_some() {
+                        ui.report_worker_failed(Operation::Thunderstore, Stage::Refresh, error.is_cancelled());
+                    }
+                }
             }
-            ui.thunderstore_refreshing.set(false);
+        });
+    }
+
+    fn reported_install_request(&self) -> Option<InstallRequest> {
+        self.reports.with(|reports| reports.get(&Operation::Thunderstore)?.request.clone())
+    }
+
+    pub fn retry_thunderstore_preview(&self) {
+        if let Some(request) = self.reported_install_request() {
+            self.install_thunderstore(request.id, request.name, request.version);
+        }
+    }
+
+    pub fn try_compatible_thunderstore(&self) {
+        if self.mod_files_busy() || self.profiles.is_busy() {
+            return;
+        }
+        let Some(request) = self.reported_install_request() else { return };
+        let hub = self.hub.clone();
+        let ui = self.clone();
+        let attempted = request.clone();
+        self.remote_busy.set(Some("thunderstore-alternatives".into()));
+        self.spawn_worker(async move {
+            let result = blocking(move || {
+                let hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                hub.preview_compatible_thunderstore(&attempted.id, &attempted.version)
+            }).await;
+            ui.remote_busy.set(None);
+            match result {
+                Ok(Ok(Some(plan))) => {
+                    ui.clear_report(Operation::Thunderstore);
+                    ui.joint_preview.set(Some(Ok(plan)));
+                    ui.task_focus.set(Some("joint-preview"));
+                    ui.task_open.set(true);
+                }
+                Ok(Ok(None)) => ui.no_compatible_version(),
+                Ok(Err(error)) => ui.record_error(Operation::Thunderstore, Stage::CheckVersions, &error, Some(request)),
+                Err(error) => ui.report_worker_failed(Operation::Thunderstore, Stage::CheckVersions, error.is_cancelled()),
+            }
         });
     }
 
@@ -457,69 +352,34 @@ impl Ui {
             self.notice.set(t!("dependency.resolve_first"));
             return;
         }
-        if self.thunderstore_recovery.get() {
-            self.task_focus.set(Some("thunderstore-dependencies"));
-            self.task_open.set(true);
-            return;
-        }
         self.clear_task_failure(THUNDERSTORE_INSTALL_TASK);
-        self.thunderstore_dependency_plan.set(None);
+        if !migrate {
+            self.joint_preview.set(None);
+            self.joint_rollback.set(None);
+        }
         self.remote_busy.set(Some(format!("thunderstore:{id}")));
         self.notice.set(t!("remote.preparing", name = name.clone()));
+        let request = InstallRequest { id: id.clone(), name: name.clone(), version: version.clone() };
         let hub = self.hub.clone();
         let ui = self.clone();
         self.spawn_worker(async move {
             let mut tracker = DownloadTracker::start(name.clone());
             let result = blocking(move || {
                 let hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                if let Some(receipt) = hub.interrupted_thunderstore_plan()? {
-                    return Ok(Prepared::Preview(receipt));
-                }
-                if !migrate && hub.generation_active()? {
+                if !migrate {
                     return Ok(Prepared::Joint(
                         hub.preview_thunderstore_transaction(&id, &version)?,
                     ));
                 }
-                if migrate
-                    || hub
-                        .thunderstore_installed()
-                        .iter()
-                        .any(|(name, _)| name.eq_ignore_ascii_case(&id))
-                {
-                    let game_running = hub.game_running()?;
-                    let package = if migrate {
-                        hub.prepare_thunderstore_migration(&id, &version, &mut |progress| {
-                            tracker.report(progress)
-                        })?
-                    } else {
-                        hub.prepare_thunderstore(&id, &version, &mut |progress| {
-                            tracker.report(progress)
-                        })?
-                    };
-                    return Ok(Prepared::Single(Box::new(PendingInstall {
-                        mod_name: name,
-                        package,
-                        notes: Vec::new(),
-                        game_running,
-                    })));
-                }
-                let mut dependencies = hub.plan_thunderstore_dependencies(&id, &version)?;
-                if !dependencies.ready_for_single_install() {
-                    return Ok(Prepared::Preview(dependencies));
-                }
-                dependencies.entries.pop();
                 let game_running = hub.game_running()?;
-                let package = hub.prepare_thunderstore(&id, &version, &mut |progress| {
-                    tracker.report(progress)
-                })?;
+                let package =
+                    hub.prepare_thunderstore_migration(&id, &version, &mut |progress| {
+                        tracker.report(progress)
+                    })?;
                 Ok::<_, HubError>(Prepared::Single(Box::new(PendingInstall {
                     mod_name: name,
                     package,
-                    notes: dependencies
-                        .entries
-                        .into_iter()
-                        .map(PendingNote::ThunderstoreDependency)
-                        .collect(),
+                    notes: Vec::new(),
                     game_running,
                 })))
             })
@@ -530,17 +390,6 @@ impl Ui {
                     ui.joint_rollback.set(None);
                     ui.joint_preview.set(Some(Ok(plan)));
                     ui.task_focus.set(Some("joint-preview"));
-                    ui.task_open.set(true);
-                }
-                Ok(Ok(Prepared::Preview(plan))) => {
-                    let recovering = ui
-                        .hub()
-                        .interrupted_thunderstore_plan()
-                        .is_ok_and(|p| p.is_some());
-                    ui.thunderstore_recovery.set(recovering);
-                    ui.clear_task_failure(THUNDERSTORE_INSTALL_TASK);
-                    ui.thunderstore_dependency_plan.set(Some(plan));
-                    ui.task_focus.set(Some("thunderstore-dependencies"));
                     ui.task_open.set(true);
                 }
                 Ok(Ok(Prepared::Single(pending))) => {
@@ -558,12 +407,11 @@ impl Ui {
                     ui.notice.set(t!("dependency.blocked"));
                 }
                 Ok(Err(error)) => {
-                    ui.task_failed(THUNDERSTORE_INSTALL_TASK, &error);
-                    ui.notice.set(t!("remote.failed", error = error));
+                    ui.record_error(Operation::Thunderstore, Stage::Prepare, &error, (!migrate).then_some(request));
+                    ui.focus_report(Operation::Thunderstore);
                 }
                 Err(error) => {
-                    ui.thunderstore_worker_failed(error.is_cancelled());
-                    ui.notice.set(t!("remote.failed", error = error));
+                    ui.report_worker_failed(Operation::Thunderstore, Stage::Prepare, error.is_cancelled());
                 }
             }
         });

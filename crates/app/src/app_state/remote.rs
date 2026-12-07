@@ -278,6 +278,7 @@ impl Ui {
     }
 
     pub fn check_remote_release(&self, repo: Repo) {
+        let revision = self.github_check_revision.get();
         let slug = repo.slug();
         let mut versions = self.remote_versions.get();
         if matches!(versions.get(&slug), Some(CheckState::Checking)) {
@@ -293,6 +294,9 @@ impl Ui {
                 hub.check_release(&repo)
             })
             .await;
+            if ui.github_check_revision.get() != revision {
+                return;
+            }
             let state = match result {
                 Ok(Ok(CheckOutcome::Release(release))) => CheckState::Release(release),
                 Ok(Ok(CheckOutcome::Failure(failure))) => CheckState::Failed(failure),

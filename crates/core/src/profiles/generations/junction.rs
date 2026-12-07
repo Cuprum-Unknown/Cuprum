@@ -28,6 +28,15 @@ unsafe extern "system" {
     ) -> i32;
 }
 
+pub(super) fn create(entry: &Path, target: &Path) -> io::Result<()> {
+    std::fs::create_dir(entry)?;
+    let result = set(entry, target);
+    if result.is_err() {
+        let _ = std::fs::remove_dir(entry);
+    }
+    result
+}
+
 pub(super) fn set(entry: &Path, target: &Path) -> io::Result<()> {
     let buffer = mount_point(target)?;
     let file = OpenOptions::new()

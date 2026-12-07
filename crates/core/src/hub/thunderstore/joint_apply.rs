@@ -1,6 +1,5 @@
 //! Confirmed joint upgrades publish a complete generation, never individual live plugins.
 use super::*;
-use crate::profiles::generations::GenerationStore;
 use crate::transactions::{PackageAction, TransactionPlan};
 
 impl Hub {
@@ -46,19 +45,12 @@ impl Hub {
     ) -> Result<(), HubError> {
         check_cancel(cancel)?;
         let _lock = self.thunderstore_apply_lock()?;
-        self.check_pending_install()?;
-        if !cfg!(target_os = "linux") {
-            return Err(plan_error(
-                "Joint deployment is experimental and currently Linux-only".into(),
-            ));
-        }
+        self.require_generation_deployment()?;
         if self.game_running()? {
             return Err(HubError::GameRunning);
         }
         let (package, version) = confirmed.request.as_ref().ok_or_else(changed)?;
-        if self.preview_thunderstore_transaction(package, version)? != *confirmed {
-            return Err(changed());
-        }
+        self.recheck_joint_plan(package, version, confirmed)?;
         if confirmed
             .changes
             .iter()
@@ -66,61 +58,32 @@ impl Hub {
         {
             return Ok(());
         }
-        let game = self.game_folder().ok_or(HubError::NoGameFolder)?;
-        let deployment = GenerationStore::open(&game)?;
-        let mut before = confirmed.before.clone();
-        if !before.active {
-            return Err(plan_error(
-                "Activate a managed profile before joint deployment".into(),
-            ));
+        let before = confirmed.before.clone();
+        if !before.active || self.profile_for_planning()? != before {
+            return Err(changed());
         }
-        if before.id.is_none() {
-            before = self
-                .profiles
-                .prepare_generation_profile(&before.name)
-                .map_err(HubError::Io)?;
-            let mut expected = confirmed.before.clone();
-            expected.id = before.id.clone();
-            if expected != before {
-                return Err(changed());
-            }
-        }
-        let old = match deployment.active_id()? {
-            Some(id) => {
-                let old = deployment.verify(&id)?;
-                let mut expected = before.clone();
-                expected.active = false;
-                if old.profile() != &expected {
-                    return Err(changed());
-                }
-                old
-            }
-            None => {
-                let old = deployment.build(&before, &self.store)?;
-                // Fail before downloads if the legacy directory contains unmanaged files.
-                deployment.preview_exact_migration(old.id())?;
-                old
-            }
-        };
         stage(self)?;
         check_cancel(cancel)?;
-        let mut expected = self.preview_thunderstore_transaction(package, version)?;
-        if expected.before != before || expected.after.id != before.id {
-            return Err(changed());
-        }
-        expected.before.id = confirmed.before.id.clone();
-        expected.after.id = confirmed.after.id.clone();
-        if expected != *confirmed {
-            return Err(changed());
-        }
+        self.recheck_joint_plan(package, version, confirmed)?;
         let mut after = confirmed.after.clone();
         after.id = before.id.clone();
         after.active = true;
-        self.validate_generation_dependencies(&after)?;
-        let next = deployment.build(&after, &self.store)?;
-        self.validate_generation_payload(&deployment, next.id())?;
-        check_cancel(cancel)?;
-        self.commit_generation(&deployment, old.id(), next.id(), &before, &after)
+        self.publish_v2(Some(&before), &after, || check_cancel(cancel))
+    }
+
+    fn recheck_joint_plan(
+        &self,
+        package: &str,
+        version: &str,
+        confirmed: &TransactionPlan,
+    ) -> Result<(), HubError> {
+        use crate::transactions::solver::SolveError;
+
+        match self.preview_thunderstore_transaction(package, version) {
+            Ok(plan) if plan == *confirmed => Ok(()),
+            Ok(_) | Err(HubError::DependencyResolution(SolveError::Conflict(_))) => Err(changed()),
+            Err(error) => Err(error),
+        }
     }
 
     fn stage_joint_changes(
@@ -224,7 +187,7 @@ fn changed() -> HubError {
 
 fn check_cancel(cancel: Option<&std::sync::atomic::AtomicBool>) -> Result<(), HubError> {
     if cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) {
-        return Err(plan_error("Joint transaction preparation cancelled".into()));
+        return Err(HubError::Cancelled);
     }
     Ok(())
 }

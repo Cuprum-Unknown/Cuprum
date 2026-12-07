@@ -8,12 +8,13 @@ pub(super) fn card(
     busy: bool,
     rollback: bool,
 ) -> TaskCard {
-    let can_apply = cfg!(target_os = "linux")
-        && result.as_ref().is_ok_and(|plan| {
-            plan.changes
+    let can_apply = result.as_ref().is_ok_and(|plan| {
+        (rollback || plan.generation_active)
+            && plan
+                .changes
                 .iter()
                 .any(|change| change.action != PackageAction::Keep)
-        });
+    });
     let mut buttons = vec![TaskButton {
         action: TaskAction::DismissJointPreview,
         label: t!("common.close"),
@@ -122,77 +123,6 @@ pub(super) fn card(
         buttons,
         busy,
         copy_details: Some(copy_details),
-    }
-}
-
-pub(super) fn recovery_card(busy: bool) -> TaskCard {
-    TaskCard {
-        key: "joint-recovery".into(),
-        kind: TaskKind::Failure,
-        title: t!("remote.joint_recovery"),
-        subtitle: t!("remote.joint_recovery"),
-        lines: vec![],
-        progress: None,
-        status: t!("remote.joint_recovery"),
-        buttons: vec![TaskButton {
-            action: TaskAction::RecoverJointDeployment,
-            label: t!("remote.joint_recovery"),
-            enabled: !busy,
-        }],
-        busy,
-        copy_details: None,
-    }
-}
-
-pub(super) fn legacy_card(
-    result: Result<cuprum_core::hub::LegacyMigrationPlan, String>,
-    busy: bool,
-) -> TaskCard {
-    let mut buttons = vec![TaskButton {
-        action: TaskAction::DismissLegacyMigration,
-        label: t!("common.close"),
-        enabled: !busy,
-    }];
-    let (subtitle, lines) = match result {
-        Ok(plan) => {
-            buttons.insert(
-                0,
-                TaskButton {
-                    action: TaskAction::ApplyLegacyMigration,
-                    label: t!("remote.legacy_apply"),
-                    enabled: !busy,
-                },
-            );
-            (
-                plan.plugins.display().to_string(),
-                plan.additions
-                    .iter()
-                    .map(|entry| {
-                        (
-                            format!(
-                                "{} · {}",
-                                entry.mod_id,
-                                entry.source.as_deref().unwrap_or_default()
-                            ),
-                            TEXT,
-                        )
-                    })
-                    .collect(),
-            )
-        }
-        Err(error) => (t!("remote.joint_unsolved"), vec![(error, DANGER)]),
-    };
-    TaskCard {
-        key: "legacy-migration".into(),
-        kind: TaskKind::Dependency,
-        title: t!("remote.legacy_preview"),
-        subtitle,
-        lines,
-        progress: None,
-        status: t!("remote.legacy_warning"),
-        buttons,
-        busy,
-        copy_details: None,
     }
 }
 

@@ -289,21 +289,9 @@ fn press_action(ui: &Ui, action: TaskAction) {
         TaskAction::Discard => ui.discard_pending(),
         TaskAction::InstallDependencies => ui.install_dependencies(),
         TaskAction::DismissDependencies => ui.dismiss_dependency_prompt(),
-        TaskAction::ApplyThunderstoreDependencies { confirm_local } => {
-            ui.apply_thunderstore_dependencies(confirm_local)
-        }
-        TaskAction::DismissThunderstoreDependencies => {
-            ui.thunderstore_dependency_plan.set(None);
-            ui.task_focus.set(None);
-        }
         TaskAction::ApplyStoreGc => ui.apply_store_gc(),
         TaskAction::DismissStoreGc => {
             ui.store_gc.set(None);
-            ui.task_focus.set(None);
-        }
-        TaskAction::ApplyLegacyMigration => ui.apply_legacy_migration(),
-        TaskAction::DismissLegacyMigration => {
-            ui.legacy_migration.set(None);
             ui.task_focus.set(None);
         }
         TaskAction::CancelJointPreparation => ui
@@ -311,7 +299,6 @@ fn press_action(ui: &Ui, action: TaskAction) {
             .store(true, std::sync::atomic::Ordering::Relaxed),
         TaskAction::ApplyJointPreview => ui.apply_joint_upgrade(),
         TaskAction::ApplyJointRollback => ui.apply_joint_rollback(),
-        TaskAction::RecoverJointDeployment => ui.recover_joint_deployment(),
         TaskAction::DismissJointPreview => {
             ui.joint_preview.set(None);
             ui.joint_rollback.set(None);
@@ -327,5 +314,22 @@ fn press_action(ui: &Ui, action: TaskAction) {
         }
         TaskAction::RetryGame => ui.mp_retry_game_control(),
         TaskAction::DismissFailure(operation) => ui.clear_task_failure(operation),
+        TaskAction::DismissReport(operation) => ui.clear_report(operation),
+        TaskAction::ToggleReportDetails(operation) => {
+            let next = (ui.report_details.get() != Some(operation)).then_some(operation);
+            ui.report_details.set(next);
+        }
+        TaskAction::OpenMultiplayerSettings => {
+            ui.task_open.set(false);
+            ui.open_multiplayer_settings.set(true);
+            ui.page.set(crate::shell::nav::SETTINGS);
+        }
+        TaskAction::OpenProfileSetup => {
+            ui.task_open.set(false);
+            crate::setup::open_profiles(ui);
+        }
+        TaskAction::TryCompatibleVersion => ui.try_compatible_thunderstore(),
+        TaskAction::RefreshConflictCatalogue => ui.refresh_conflict_catalogue(),
+        TaskAction::RetryThunderstorePreview => ui.retry_thunderstore_preview(),
     }
 }

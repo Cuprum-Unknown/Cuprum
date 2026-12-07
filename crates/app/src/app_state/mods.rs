@@ -67,7 +67,6 @@ impl Ui {
         }
         let item = row.item.clone();
         let managed = row.managed;
-        let target = item.source_path.clone();
         let name = item.name.clone();
         self.toggle_busy.set(Some(key));
         self.notice.set(if enabled {
@@ -89,22 +88,8 @@ impl Ui {
             })
             .await;
             match result {
-                Ok(Ok((count, updated))) => {
-                    if managed {
-                        let mut mods = ui.mods.get();
-                        mods.retain(|item| item.source_path != target);
-                        mods.extend(updated);
-                        let metadata = {
-                            let hub = ui.hub();
-                            hub.annotate_installed_mods(&mut mods);
-                            hub.metadata().to_vec()
-                        };
-                        ui.mods.set(mods);
-                        ui.rebuild_nexus(&metadata);
-                        ui.rebuild_local_rows();
-                    } else {
-                        ui.refresh_mods();
-                    }
+                Ok(Ok((count, _))) => {
+                    ui.refresh_mods();
                     ui.notice.set(if enabled {
                         t!("notice.enabled", name = name, count = count)
                     } else {
@@ -121,7 +106,6 @@ impl Ui {
                     .set(t!("notice.toggle_worker_stopped", error = error)),
             }
             ui.toggle_busy.set(None);
-            ui.joint_recovery.set(ui.hub().joint_recovery_pending());
         });
     }
 
@@ -157,7 +141,6 @@ impl Ui {
             })
             .await;
             ui.bulk_busy.set(false);
-            ui.joint_recovery.set(ui.hub().joint_recovery_pending());
             match result {
                 Ok(Ok(count)) => {
                     ui.refresh_mods();
@@ -197,6 +180,7 @@ impl Ui {
     }
 
     pub fn check_source(&self, key: String, repo: Repo) {
+        let revision = self.github_check_revision.get();
         let mut checks = self.checks.get();
         if checks.get(&key) == Some(&CheckState::Checking) {
             return;
@@ -215,6 +199,9 @@ impl Ui {
                 hub.check_release(&target)
             })
             .await;
+            if ui.github_check_revision.get() != revision {
+                return;
+            }
             let mut checks = ui.checks.get();
             match result {
                 Ok(Ok(CheckOutcome::Release(release))) => {
@@ -414,6 +401,7 @@ impl Ui {
                     "notice.game_folder_set",
                     path = path.display().to_string()
                 ));
+                self.profiles_refresh();
                 self.refresh_mods();
                 self.refresh_bepinex();
             }

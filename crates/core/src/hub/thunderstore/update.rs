@@ -110,8 +110,10 @@ impl Hub {
         plan: &PackagePlan,
         plugins: &Path,
     ) -> Result<(), HubError> {
-        self.check_link_index()?;
-        let profile = packages::active_or_default(&self.profiles, &self.links)?;
+        if !self.generation_active()? {
+            self.check_link_index()?;
+        }
+        let profile = self.profile_for_planning()?;
         let mut expected = plan.clone();
         expected.managed_previous = None;
         expected.warnings.clear();

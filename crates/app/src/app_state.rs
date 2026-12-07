@@ -15,6 +15,7 @@ mod multiplayer_rules;
 mod nexus;
 mod profiles;
 mod remote;
+mod reports;
 mod rows;
 mod sources;
 mod state;
@@ -28,8 +29,9 @@ pub(crate) use multiplayer_rules::{
     GamePhase, HOST_ADDRESS, detected_port, game_address, game_status_key, host_port, join_port,
     port_mismatch, port_source_key,
 };
-pub(crate) use profiles::{MigrationResult, ProfileRow, ProfilesBusy};
+pub(crate) use profiles::ProfileRow;
 pub(crate) use remote::{RemoteFilter, RemoteRow};
+pub(crate) use reports::{Operation, Stage};
 pub(crate) use rows::{CheckState, LocalModRow, NEXUS_PAGE_SIZE, NexusModRow, nexus_page_count};
 pub(crate) use state::Ui;
 pub(crate) use tasks::{

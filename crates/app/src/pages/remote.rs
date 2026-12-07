@@ -51,11 +51,16 @@ pub fn cur(ui: &Ui) -> impl IntoElement {
             move || total.get() == 0,
             move || remote_empty(&empty_z, &empty_ui),
         ))
-        .child(each(
-            rows,
-            |row| row.row_key(),
-            move |row, _| row::catalogue(&list_z, &row.get(), &rows_ui),
-        ))
+        .child(
+            view()
+                .flex_col()
+                .gap(scaled(&z, 6.0))
+                .child(each(
+                    rows,
+                    |row| row.row_key(),
+                    move |row, _| row::catalogue(&list_z, &row.get(), &rows_ui),
+                )),
+        )
         .child(when(
             move || total.get() > 0,
             move || remote_pager(&z, &pager_ui),

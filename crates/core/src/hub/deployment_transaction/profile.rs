@@ -3,10 +3,7 @@ use super::*;
 
 impl Hub {
     pub fn generation_active(&self) -> Result<bool, HubError> {
-        let Some(game) = self.game_folder() else {
-            return Ok(false);
-        };
-        Ok(GenerationStore::managed_installation(&game)?)
+        Ok(self.active_runtime(false)?.is_some())
     }
 
     pub(in crate::hub) fn apply_generation_profile_change(
@@ -23,23 +20,10 @@ impl Hub {
         expected_before: &Profile,
         after: &Profile,
     ) -> Result<(), HubError> {
-        self.check_pending_install()?;
-        if self.game_running()? {
-            return Err(HubError::GameRunning);
-        }
-        let game = self.game_folder().ok_or(HubError::NoGameFolder)?;
-        let deployment = GenerationStore::open(&game)?;
-        let active = deployment.active_id()?.ok_or_else(changed)?;
-        let old = deployment.verify(&active)?;
-        let mut before = old.profile().clone();
-        before.active = true;
-        if &before != expected_before || before.name != after.name || before.id != after.id {
+        if expected_before.name != after.name || expected_before.id != after.id {
             return Err(changed());
         }
-        self.validate_generation_dependencies(after)?;
-        let next = deployment.build(after, &self.store)?;
-        self.validate_generation_payload(&deployment, next.id())?;
-        self.commit_generation(&deployment, &active, next.id(), &before, after)
+        self.publish_v2(Some(expected_before), after, || Ok(()))
     }
 
     pub(in crate::hub) fn apply_generation_package(
@@ -47,7 +31,6 @@ impl Hub {
         plan: &PackagePlan,
     ) -> Result<packages::PackageReport, HubError> {
         let _lock = self.thunderstore_apply_lock()?;
-        self.check_pending_install()?;
         if self.game_running()? {
             return Err(HubError::GameRunning);
         }
@@ -63,7 +46,7 @@ impl Hub {
         let (_, mut after) = self.active_profile().ok_or_else(changed)?;
         let before = after.clone();
         let previous = if let Some(replacement) = &plan.replacement {
-            self.check_thunderstore_plan(plan, &plugins, true)?;
+            self.check_thunderstore_plan(plan, &plugins)?;
             Some(
                 after
                     .entries
@@ -103,7 +86,7 @@ impl Hub {
             return Err(changed());
         }
         if plan.source == crate::hub::local_import::SOURCE {
-            self.check_local_import(plan, &plugins, false)?;
+            self.check_local_import(plan, &plugins)?;
         }
         if self.catalogs.identities.for_alias(&plan.source).is_some() {
             self.check_identity_conflicts(plan, &self.scan_mods()?)?;
@@ -119,6 +102,17 @@ impl Hub {
             after.entries.push(entry);
         }
         self.apply_generation_profile_change_locked(&before, &after)?;
+        let plugins = self.plugins_dir()?;
+        let target = profiles::entry_target(
+            after
+                .entries
+                .iter()
+                .find(|entry| entry.mod_id == plan.mod_id)
+                .ok_or_else(changed)?,
+            &self.store,
+            &plugins,
+        )
+        .ok_or_else(changed)?;
         let applied = profiles::ApplyReport {
             applied: vec![profiles::ApplyOp::Deploy {
                 target,
@@ -140,14 +134,19 @@ impl Hub {
         &self,
         name: &str,
     ) -> Result<Vec<profiles::ApplyOp>, HubError> {
-        self.check_pending_install()?;
-        let game = self.game_folder().ok_or(HubError::NoGameFolder)?;
-        let deployment = GenerationStore::open(&game)?;
-        let active = deployment.active_id()?.ok_or_else(changed)?;
-        let old = deployment.verify(&active)?;
-        let target = self.profiles.load(name).ok_or_else(changed)?;
+        let old = self
+            .active_runtime(true)?
+            .map(|(_, profile)| profile)
+            .unwrap_or_default();
+        let target = self.desktop_profile(name)?;
         self.validate_generation_dependencies(&target)?;
-        let plugins = self.plugins_dir()?;
+        let plugins = if old.active {
+            self.plugins_dir()?
+        } else {
+            let game = self.game_folder().ok_or(HubError::NoGameFolder)?;
+            let loader = crate::paths::resolve_child(&game, "BepInEx");
+            crate::paths::resolve_child(&loader, "plugins")
+        };
         let targets = |profile: &Profile| -> Result<
             std::collections::BTreeMap<PathBuf, (String, String)>,
             HubError,
@@ -165,7 +164,7 @@ impl Hub {
             }
             Ok(result)
         };
-        let before = targets(old.profile())?;
+        let before = targets(&old)?;
         let after = targets(&target)?;
         let mut ops = vec![];
         for path in before.keys() {
@@ -193,44 +192,27 @@ impl Hub {
         confirmed: &[profiles::ApplyOp],
     ) -> Result<profiles::ApplyReport, HubError> {
         let _lock = self.thunderstore_apply_lock()?;
-        self.check_pending_install()?;
         if self.game_running()? {
             return Err(HubError::GameRunning);
         }
         if self.plan_generation_profile(name)? != confirmed {
             return Err(changed());
         }
-        let game = self.game_folder().ok_or(HubError::NoGameFolder)?;
-        let deployment = GenerationStore::open(&game)?;
-        let active = deployment.active_id()?.ok_or_else(changed)?;
-        let old = deployment.verify(&active)?;
-        let mut before = old.profile().clone();
-        before.active = true;
-        let mut after = self
-            .profiles
-            .prepare_generation_profile(name)
-            .map_err(HubError::Io)?;
-        after.active = true;
-        let next = deployment.build(&after, &self.store)?;
-        self.validate_generation_payload(&deployment, next.id())?;
-        if self.plan_generation_profile(name)? != confirmed {
-            return Err(changed());
-        }
-        self.commit_generation(&deployment, &active, next.id(), &before, &after)?;
+        let before = self.active_runtime(true)?.map(|(_, profile)| profile);
+        let after = self.desktop_profile(name)?;
+        self.publish_v2(before.as_ref(), &after, || Ok(()))?;
         Ok(profiles::ApplyReport {
             applied: confirmed.to_vec(),
             remaining: vec![],
         })
     }
 
-    pub(in crate::hub) fn validate_generation_payload(
+    pub(in crate::hub) fn validate_runtime_payload(
         &self,
-        deployment: &GenerationStore,
-        id: &str,
+        plugins: &std::path::Path,
     ) -> Result<(), HubError> {
-        let plugins = deployment.verified_plugins(id)?;
         let mods = crate::mods::scan(
-            &plugins,
+            plugins,
             &self.metadata,
             &self.catalogs,
             &self.settings.ignored_dependency_names,
@@ -338,52 +320,43 @@ impl Hub {
     pub fn joint_rollback_candidates(
         &self,
     ) -> Result<Vec<profiles::generations::Generation>, HubError> {
-        let game = self.game_folder().ok_or(HubError::NoGameFolder)?;
-        let deployment = GenerationStore::open(&game)?;
-        let Some(id) = deployment.active_id()? else {
-            return Ok(vec![]);
+        let Some(installation) = self.v2_installation()? else {
+            return Ok(Vec::new());
         };
-        let active = deployment.verify(&id)?;
-        Ok(deployment
-            .history(active.profile())?
+        let Some((active, profile)) = self.active_runtime(true)? else {
+            return Ok(Vec::new());
+        };
+        let profile_id = profile.id.as_deref().ok_or_else(changed)?;
+        Ok(self
+            .profile_catalog()
+            .snapshot_history(&installation, profile_id)?
             .into_iter()
-            .filter(|g| {
-                g.id() != id
-                    && g.profile().name == active.profile().name
-                    && g.profile() != active.profile()
+            .filter(|(id, generation)| {
+                id != &active && generation.profile().entries != profile.entries
             })
+            .map(|(_, generation)| generation)
             .collect())
     }
 
-    /// The caller must show the complete target profile before confirming rollback.
     pub fn rollback_joint_generation(
         &self,
         generation: &str,
         confirmed: &Profile,
     ) -> Result<(), HubError> {
         let _lock = self.thunderstore_apply_lock()?;
-        self.check_pending_install()?;
-        if self.game_running()? {
-            return Err(HubError::GameRunning);
-        }
-        let game = self.game_folder().ok_or(HubError::NoGameFolder)?;
-        let deployment = GenerationStore::open(&game)?;
-        let active = deployment.active_id()?.ok_or_else(changed)?;
-        let old = deployment.verify(&active)?;
-        let next = deployment.verify(generation)?;
-        if old.profile().id != next.profile().id
-            || old.profile().name != next.profile().name
-            || next.profile() != confirmed
-        {
-            return Err(changed());
-        }
-        self.validate_generation_dependencies(next.profile())?;
-        let mut before = old.profile().clone();
-        before.active = true;
-        let mut after = next.profile().clone();
-        after.active = true;
-        let rebuilt = deployment.build(&after, &self.store)?;
-        self.validate_generation_payload(&deployment, rebuilt.id())?;
-        self.commit_generation(&deployment, &active, rebuilt.id(), &before, &after)
+        let installation = self.v2_installation()?.ok_or_else(changed)?;
+        let (_, active) = self.active_runtime(true)?.ok_or_else(changed)?;
+        let profile_id = active.id.as_deref().ok_or_else(changed)?;
+        let catalog = self.profile_catalog();
+        let (runtime_id, snapshot) = catalog
+            .snapshot_history(&installation, profile_id)?
+            .into_iter()
+            .find(|(_, candidate)| candidate.id() == generation && candidate.profile() == confirmed)
+            .ok_or_else(changed)?;
+        catalog.verify_runtime(&installation, &runtime_id)?;
+        let mut restored = snapshot.profile().clone();
+        restored.name.clone_from(&active.name);
+        restored.active = true;
+        self.publish_v2(Some(&active), &restored, || Ok(()))
     }
 }

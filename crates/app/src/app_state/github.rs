@@ -1,5 +1,6 @@
-//! GitHub token handling.
+//! GitHub service settings and token handling.
 
+use super::rows::CheckState;
 use super::state::Ui;
 use nsh_core::prelude::*;
 
@@ -12,7 +13,17 @@ impl Ui {
             hub.save_settings(&settings).map(|()| settings)
         };
         match saved {
-            Ok(settings) => self.settings.set(settings),
+            Ok(settings) => {
+                self.settings.set(settings);
+                self.github_check_revision.update(|revision| *revision += 1);
+                self.checks.update(|checks| {
+                    checks.retain(|_, state| matches!(state, CheckState::Release(_)))
+                });
+                self.remote_versions.update(|checks| {
+                    checks.retain(|_, state| matches!(state, CheckState::Release(_)))
+                });
+                self.rebuild_local_rows();
+            }
             Err(error) => self
                 .notice
                 .set(t!("notice.save_settings_failed", error = error)),

@@ -1,42 +1,11 @@
-# profiles 模块
+# 模组档案与部署
 
-## 职责
+## 档案 v2 与独立运行目录
 
-一个 profile 是一份「哪些 Store 版本该出现在 Plugins 里」的清单。模块负责：读写 `Profiles/<name>.json`、记录当前激活的 profile、把清单与 `Links.json` 现状做差得到 `ApplyOp`，再执行并写回索引。
+`Profiles-v2.json` 记录 `schemaVersion: 2`、按稳定 ID 索引的 `profiles` 和 `installations`。档案记录名称及模组版本、启停、来源和依赖。改名修改名称字段。每条安装记录绑定游戏目录。活动档案从该安装的 `doorstop_config.ini` 目标与对应运行目录清单读取。没有全局激活标记。安装的运行副本发布至应用数据下的 `Runtimes/<installationId>/<runtimeId>`。新目录使用 `i-<16 位十六进制>` 和 `r-<16 位十六进制>`。已发布目录保留原 ID。
 
-## 结构
+发布和选用是两个操作。选用前检查副本存在并属于该档案，随后原子写入 Doorstop 配置。首次切换在游戏目录保留 `doorstop_config.ini.cuprum-original`。桌面回滚使用历史模组快照和当前配置重新构建，其他安装的选择独立保存。v2 写入原子替换整份文件，写入之间由文件锁串行化。读取拒绝其他版本及无法识别的字段。桌面应用使用 v2 构建、切档和更新。活动档案的模组清单以所选运行目录的快照为准。
 
-- `profiles.rs` 管理档案存储和激活标记，定义部署操作与错误类型。`profiles/deployment.rs` 负责部署差异、目标预检、Store 载荷校验和普通部署的账本更新。
-- `profiles/tests.rs`：临时目录上的真实文件测试，无 mock。
-- `profiles/generations.rs`：构建、校验和切换独立插件部署快照的 core 接口，见[部署快照](generations.md)。
+设置向导和模组档案页提供 Windows/Linux 首次迁移。确认前读取旧档案、现有 Plugins 和加载器配置。迁移从库重建现有条目，保留散装文件和目录，在新运行副本中复制 config 与 patchers，最后复核目录内容再切换 Doorstop。旧档案文件、原 Plugins 和原加载器配置继续留在原处。存在待恢复事务、目录内容改变或无法无损复制的链接时停止。纯净安装可用同一入口创建并启用空的 Default 档案。
 
-## 部署与提交
-
-| 入口 | 确认后的复核 | 写入及失败处理 |
-| --- | --- | --- |
-| 普通单包、更新、迁移 | Hub 执行适用的来源检查，`packages` 核对部署差异是否落在已确认的包和旧目标范围内 | 先入 Store，有确认过的散装旧件时先备份。部署并保存 `Links.json` 后保存档案。失败报告已完成的操作和适用的备份恢复结果。 |
-| 档案切换 | Hub 重算部署差异并与用户确认的操作列表比较 | `profiles` 应用并保存 `Links.json`，Hub 随后切换活动档案。部署阶段失败报告已完成的操作，档案提交阶段失败单独报告。 |
-| Thunderstore 多包 | Thunderstore 重新核对依赖、版本、目标和本地复用证据 | 先入 Store，准备部署副本并保存续装记录，再发布副本。全部发布后保存 `Links.json` 和档案，最后清理续装记录。中断后核对记录、档案和磁盘状态，校验通过才继续。 |
-
-普通部署和 Thunderstore 续装使用同一套 Store 清单、载荷校验和文件或目录部署规则。跨进程的档案切换恢复仍是待审核提案。 [单包安装](../packages/overview.md) · [Thunderstore](../thunderstore/overview.md) · [路线图](../../ROADMAP.md#待审提案)
-
-## 关键决定
-
-- `Profiles/active.txt` 决定哪个档案处于激活状态。切换时先提交激活标记，再尝试同步有变化的 JSON `active` 镜像。镜像失败会记诊断日志，切换结果以标记写入为准。向已经激活的档案提交部署结果时，只更新该档案的 JSON。读取时始终用激活标记计算 `Profile::active`。
-- 部署单元看 Store 的 manifest：恰好一个单段 `.dll` → 文件单元（`Plugins/<文件名>`），否则目录单元（`Plugins/<mod_id>`）。source 在 apply 时从 Store 重算，`ApplyOp` 只带目标。
-- `plan_apply` 只处理 `Links.json` 里位于 Plugins 下一层的条目；BepInEx/config 等部署不受 profile 切换影响。
-- 托管模组单项启停只生成该条目的部署或移除操作。仍检查目标路径、归属、启用条目的目标冲突和同 ID 冲突。其余模组的部署内容由档案切换校验。界面只重读目标模组的 DLL，并从已加载的条目重算依赖和兼容提示。
-- 写盘前校验即将部署的 Store 载荷，核对完整文件清单与哈希。
-- 目标路径统一由 `deployment_target` 计算（单 DLL 用文件名，否则 `Plugins/<mod_id>`）；`plan_apply`、Hub 的托管判定与禁用条目补全共用它，避免规则漂移。
-- `checkpoint` 供 Hub 迁移收尾调用：以当前激活档案为底，同 mod id 的条目被迁移结果替换，再补齐 `Links.json` 里尚未覆盖的条目，生成 active 档案；名称由 Hub 给（`adopt_%Y%m%d-%H%M%S`，重名加 `-序号`）。
-- `rename` 先按新名保存再删旧文件：激活档案改名时 `active.txt` 已由 `save` 指向新名，删旧文件不会清空激活；目标重名返回 `AlreadyExists`，旧档案原样保留。
-- `enabled=false` 的条目不部署，但留在档案里；Hub 把这类条目补进本地列表（`source_path` 为目标路径，`disabled=true`），因此禁用后行仍保留、可再启用。
-- 部分失败用 `ProfileError::Apply { report, source }` 返回：已成功的链接先写回 `Links.json`，`report.applied` 与 `report.remaining` 加起来等于输入 op 数，界面展示已完成操作数、总数和失败原因。索引保存失败也保留操作报告。
-- 预览和执行都核对账本与磁盘。目标缺失时可补建，遇到身份无法确认的目标时保留文件并报告路径。确认后计划变化需要重新预览。相同路径的替换记为一次操作，建新链接失败时尝试恢复旧目标。
-- 账本落盘后才提交托管条目的档案变更或更新活动标记。索引保存失败时，进程内保留待写状态，即使重试时无需再动文件也会补写。档案提交失败单独报告。
-
-## 边界
-
-configOverrides 只持久化不执行；`ProfileEntry::link`/`source` 是元数据，链接种类仍由 `LinkIndex::deploy` 决定。`source` 用 `github:owner/repo` 或 `nexus:<id>` 记录来源，Hub 只按 `github:` 解析身份；`link` 记录部署时的链接种类，供展示与后续阶段使用。
-
-Thunderstore 安装记录清单声明的精确依赖和安装原因。旧档案缺省视为显式安装。档案页从显式条目遍历已记录的依赖，包括禁用的显式条目；未被引用的自动条目显示为孤立提示，由玩家决定是否保留。
+手工验证使用 `cargo run --locked -p cuprum-core --example profile_catalog -- <app-data> <命令> …`。使用 `create <名称>` 和 `register <游戏目录>` 取得档案 ID 与安装 ID。用 `entries <档案 ID> <模组清单 JSON>` 设置模组条目，再用 `build <安装 ID> <档案 ID> <Store> [配置来源运行目录 ID]` 构建。用 `select <安装 ID> <档案 ID> <运行目录 ID>` 保存选择，`selected <安装 ID>` 查看原游戏 EXE 与档案预加载器路径，`list` 查看状态。构建或选用均不会启动游戏。`launch <安装 ID>` 经 Steam 常规入口启动。

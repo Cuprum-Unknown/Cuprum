@@ -361,7 +361,13 @@ fn rejects_reusing_a_version_with_different_bytes() {
     let error = run_apply(&case, &second).unwrap_err();
     assert!(matches!(
         error,
-        PackageError::PayloadConflict { mod_id, version }
-            if mod_id == "goodmod" && version == "1.2.3"
+        PackageError::PayloadConflict { mod_id, version, file }
+            if mod_id == "goodmod" && version == "1.2.3" && file == "GoodMod.dll"
     ));
+    let store = Store::new(case.appdata.join("Store"));
+    let payload = store.resolve("goodmod", "1.2.3").unwrap();
+    assert_eq!(
+        fs::read(payload.join("GoodMod.dll")).unwrap(),
+        b"old payload"
+    );
 }

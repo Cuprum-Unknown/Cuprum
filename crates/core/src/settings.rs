@@ -193,7 +193,7 @@ impl Settings {
     }
 
     pub fn setup_due(&self) -> bool {
-        !self.setup_completed && self.game_path.trim().is_empty()
+        !self.setup_completed
     }
 }
 
@@ -302,12 +302,11 @@ mod tests {
     }
 
     #[test]
-    fn setup_is_due_without_a_game_folder_or_completion() {
+    fn setup_is_due_until_completion_even_if_a_game_folder_was_saved() {
         let mut settings = Settings::default();
         assert!(settings.setup_due());
         settings.game_path = "/games/Casualties Unknown".to_owned();
-        assert!(!settings.setup_due());
-        settings.game_path.clear();
+        assert!(settings.setup_due());
         settings.setup_completed = true;
         assert!(!settings.setup_due());
     }

@@ -1,4 +1,7 @@
-//! First-run setup wizard: six steps over hub settings, mounted over the shell.
+//! First-run setup wizard, mounted over the shell.
+
+mod profile;
+use self::profile::ProfileStep;
 
 use crate::app_state::Ui;
 use crate::components::{button, fade_in, panel, pix, pix_c, rise_in, scaled, text_input};
@@ -10,7 +13,8 @@ use cuprum_core::settings::Settings;
 use nsh_core::file_dialog::OpenDialog;
 use nsh_core::prelude::*;
 
-const LAST_STEP: usize = 5;
+const PROFILE_STEP: usize = 4;
+const LAST_STEP: usize = 6;
 const STEPS: usize = LAST_STEP + 1;
 
 #[derive(Clone)]
@@ -22,6 +26,7 @@ pub struct Setup {
     pub store_draft: Signal<String>,
     pub store_error: Signal<String>,
     pub error: Signal<String>,
+    profile: Signal<ProfileStep>,
 }
 
 impl Setup {
@@ -34,6 +39,7 @@ impl Setup {
             store_draft: signal(settings.store_path.clone()),
             store_error: signal(String::new()),
             error: signal(String::new()),
+            profile: signal(ProfileStep::Idle),
         }
     }
 }
@@ -45,8 +51,15 @@ pub fn open(ui: &Ui) {
     ui.setup.store_draft.set(settings.store_path);
     ui.setup.store_error.set(String::new());
     ui.setup.error.set(String::new());
+    ui.setup.profile.set(ProfileStep::Idle);
     ui.setup.step.set(0);
     ui.setup.open.set(true);
+}
+
+pub(crate) fn open_profiles(ui: &Ui) {
+    open(ui);
+    ui.setup.step.set(PROFILE_STEP);
+    profile::inspect(ui);
 }
 
 pub fn wizard(ui: &Ui) -> impl IntoElement {
@@ -121,7 +134,8 @@ fn step_content(ui: &Ui) -> View {
         1 => game(ui),
         2 => bepinex(ui),
         3 => downloads(ui),
-        4 => appearance(ui),
+        PROFILE_STEP => profile::content(ui),
+        5 => appearance(ui),
         _ => done(ui),
     }
 }
@@ -349,12 +363,19 @@ fn done(ui: &Ui) -> View {
     };
     let scale = move || t!("wizard.done.scale", scale = settings.get().ui_scale);
     let language = move || i18n::language_label(&settings.get().language);
+    let profile = ui.setup.profile;
     view()
         .flex_col()
         .gap(scaled(&z, 6.0))
         .child(pix(move || t!("wizard.done.title"), 14.0, ACCENT, &z))
         .child(pix(move || t!("wizard.done.body"), 12.0, TEXT, &z))
         .child(summary_row(&z, move || t!("wizard.done.game"), game))
+        .child(summary_row(&z, move || t!("wizard.profile.title"), move || {
+            match profile.get() {
+                ProfileStep::Active(name) => name,
+                _ => t!("wizard.profile.later"),
+            }
+        }))
         .child(summary_row(
             &z,
             move || t!("wizard.done.downloads"),
@@ -404,6 +425,7 @@ fn folder_input(
 fn footer(ui: &Ui) -> View {
     let z = ui.zoom;
     let step = ui.setup.step;
+    let profile = ui.setup.profile;
     let back_ui = ui.clone();
     let skip_ui = ui.clone();
     let finish_ui = ui.clone();
@@ -414,7 +436,7 @@ fn footer(ui: &Ui) -> View {
         .justify_between()
         .w_full()
         .child(when(
-            move || step.get() > 0,
+            move || step.get() > 0 && !profile.with(ProfileStep::busy),
             move || {
                 let ui = back_ui.clone();
                 button(&z, move || t!("wizard.back"), true, move || back(&ui))
@@ -426,7 +448,7 @@ fn footer(ui: &Ui) -> View {
                 .items_center()
                 .gap(scaled(&z, 8.0))
                 .child(when(
-                    move || step.get() < LAST_STEP,
+                    move || step.get() < LAST_STEP && !profile.with(ProfileStep::busy),
                     move || {
                         let ui = skip_ui.clone();
                         button(&z, move || t!("wizard.skip"), true, move || skip(&ui))
@@ -442,7 +464,23 @@ fn footer(ui: &Ui) -> View {
                     )
                     .otherwise(move || {
                         let ui = next_ui.clone();
-                        button(&z, move || t!("wizard.next"), true, move || next(&ui))
+                        dynamic(move || {
+                            let ui = ui.clone();
+                            button(
+                                &z,
+                                move || {
+                                    if step.get() == PROFILE_STEP
+                                        && !profile.with(|state| matches!(state, ProfileStep::Active(_)))
+                                    {
+                                        t!("wizard.profile.defer")
+                                    } else {
+                                        t!("wizard.next")
+                                    }
+                                },
+                                !profile.with(ProfileStep::busy),
+                                move || next(&ui),
+                            )
+                        })
                     }),
                 ),
         )
@@ -450,11 +488,20 @@ fn footer(ui: &Ui) -> View {
 
 fn back(ui: &Ui) {
     let step = ui.setup.step.get();
+    if ui.setup.profile.with(ProfileStep::busy) {
+        return;
+    }
     ui.setup.step.set(step.saturating_sub(1));
     ui.setup.error.set(String::new());
+    if ui.setup.step.get() == PROFILE_STEP {
+        profile::inspect(ui);
+    }
 }
 
 fn next(ui: &Ui) {
+    if ui.setup.profile.with(ProfileStep::busy) {
+        return;
+    }
     let step = ui.setup.step.get();
     let saved = match step {
         1 => ui.save_setup_game(&ui.setup.game_draft.get()),
@@ -480,12 +527,18 @@ fn next(ui: &Ui) {
             ui.setup.error.set(String::new());
             ui.setup.store_error.set(String::new());
             ui.setup.step.set((step + 1).min(LAST_STEP));
+            if ui.setup.step.get() == PROFILE_STEP {
+                profile::inspect(ui);
+            }
         }
         Err(error) => ui.setup.error.set(error),
     }
 }
 
 fn skip(ui: &Ui) {
+    if ui.setup.profile.with(ProfileStep::busy) {
+        return;
+    }
     if let Err(error) = ui.mark_setup_completed() {
         ui.setup.error.set(error);
         return;

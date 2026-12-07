@@ -12,21 +12,57 @@ impl Hub {
         package: &str,
         version: &str,
     ) -> Result<TransactionPlan, HubError> {
-        let requested =
-            ExactRequirement::parse(&format!("{package}-{version}")).map_err(plan_error)?;
-        let mut catalogue = self
-            .thunderstore_catalogue()
-            .cached()
-            .map_err(HubError::Io)?;
+        let catalogue = self.thunderstore_catalogue().cached().map_err(HubError::Io)?;
         let plugins = self.plugins_dir()?;
-        let profile = packages::active_or_default(&self.profiles, &self.links)?;
+        let profile = self.profile_for_planning()?;
+        self.check_transaction_deployment(&profile, &plugins)?;
+        self.solve_thunderstore_snapshot(package, version, &catalogue, &plugins, &profile)
+    }
+
+    pub fn preview_compatible_thunderstore(
+        &self,
+        package: &str,
+        version: &str,
+    ) -> Result<Option<TransactionPlan>, HubError> {
+        use crate::version::HubVersion;
+
+        let catalogue = self.thunderstore_catalogue().cached().map_err(HubError::Io)?;
+        let plugins = self.plugins_dir()?;
+        let profile = self.profile_for_planning()?;
+        self.check_transaction_deployment(&profile, &plugins)?;
+        let mut alternatives = catalogue
+            .iter()
+            .find(|candidate| candidate.full_name.eq_ignore_ascii_case(package))
+            .into_iter()
+            .flat_map(|candidate| &candidate.versions)
+            .filter(|candidate| candidate.version_number != version)
+            .filter_map(|candidate| {
+                Some((HubVersion::parse(&candidate.version_number)?, candidate.version_number.as_str()))
+            })
+            .collect::<Vec<_>>();
+        alternatives.sort_unstable_by(|a, b| b.cmp(a));
+        for candidate in std::iter::once(version).chain(
+            alternatives.into_iter().take(12).map(|(_, version)| version),
+        ) {
+            match self.solve_thunderstore_snapshot(package, candidate, &catalogue, &plugins, &profile) {
+                Ok(plan) if plan.changes.iter().any(|change| {
+                    change.action != crate::transactions::PackageAction::Keep
+                }) => return Ok(Some(plan)),
+                Ok(_) | Err(HubError::DependencyResolution(solver::SolveError::Conflict(_))) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(None)
+    }
+
+    fn check_transaction_deployment(&self, profile: &Profile, plugins: &Path) -> Result<(), HubError> {
         for entry in &profile.entries {
             if entry.enabled
                 && entry
                     .source
                     .as_deref()
                     .is_some_and(|source| source.starts_with(SOURCE_PREFIX))
-                && !self.thunderstore_entry_deployed(entry, &plugins)
+                && !self.thunderstore_entry_deployed(entry, plugins)
             {
                 return Err(plan_error(format!(
                     "Cannot verify existing deployment {}",
@@ -34,19 +70,33 @@ impl Hub {
                 )));
             }
         }
-        let external =
-            self.transaction_external_providers(&profile, &plugins, &mut catalogue, &requested)?;
+        Ok(())
+    }
+
+    fn solve_thunderstore_snapshot(
+        &self,
+        package: &str,
+        version: &str,
+        catalogue: &[Package],
+        plugins: &Path,
+        profile: &Profile,
+    ) -> Result<TransactionPlan, HubError> {
+        let requested =
+            ExactRequirement::parse(&format!("{package}-{version}")).map_err(plan_error)?;
+        let mut catalogue = catalogue.to_vec();
+        let external = self.transaction_external_providers(profile, plugins, &mut catalogue, &requested)?;
         let universe = CandidateUniverse::build(
-            &profile,
+            profile,
             &catalogue,
             vec![requested],
             external,
             &self.catalogs.identities,
         )
         .map_err(plan_error)?;
-        let mut plan = solver::solve(&universe).map_err(plan_error)?;
+        let mut plan = solver::solve(&universe).map_err(HubError::DependencyResolution)?;
         plan.request = Some((package.to_owned(), version.to_owned()));
-        plan.deployment_context = Some((plugins, self.store.root().to_owned()));
+        plan.deployment_context = Some((plugins.to_owned(), self.store.root().to_owned()));
+        plan.generation_active = self.generation_active()?;
         Ok(plan)
     }
 

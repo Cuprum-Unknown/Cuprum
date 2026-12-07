@@ -73,29 +73,11 @@ fn version_actions(
 ) -> View {
     let z = ui.zoom;
     let install_ui = ui.clone();
-    let preview_ui = ui.clone();
     view()
         .flex_row()
         .flex_wrap()
         .gap(scaled(&z, 6.0))
         .child(version_menu(&z, item, chosen, version))
-        .child(dynamic(move || {
-            let busy = preview_ui.remote_busy.get().is_some()
-                || preview_ui.pending_install.get().is_some();
-            let ui = preview_ui.clone();
-            button(
-                &z,
-                move || t!("remote.joint_preview"),
-                !busy && version.with(Option::is_some),
-                move || {
-                    if let Some((package, release)) =
-                        item.with(|row| row.thunderstore.clone()).zip(version.get())
-                    {
-                        ui.preview_joint_upgrade(package.full_name, release.version_number);
-                    }
-                },
-            )
-        }))
         .child(when(
             move || {
                 item.with(|row| {
