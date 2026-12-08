@@ -241,7 +241,7 @@ async fn discard_prepared(hub: &Arc<Mutex<Hub>>, prepared: Vec<Option<PendingIns
 
 fn run_batch(ui: &Ui, hub: Arc<Mutex<Hub>>, targets: Vec<BatchTarget>) {
     let ui = ui.clone();
-    ui.remote_busy.set(Some(String::from("batch")));
+    ui.remote_busy.set(Some(crate::app_state::state::RemoteWork::Batch));
     let worker = ui.clone();
     worker.spawn_worker(async move {
         let total = targets.len();

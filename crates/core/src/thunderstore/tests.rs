@@ -13,7 +13,7 @@ const INDEX_FIXTURE: &str = r#"[{
     "versions":[
         {"version_number":"1.2.0","description":"older","dependencies":[],
          "file_size":500,"download_url":"https://thunderstore.io/package/download/Example/TestMod/1.2.0/"},
-        {"version_number":"1.10.0","description":"newer","dependencies":["Other-Team-Library-1.0.0"],
+        {"version_number":"1.10.0","description":"newer","icon":"https://ccdn.thunderstore.io/live/repository/icons/Example-TestMod-1.10.0.png","dependencies":["Other-Team-Library-1.0.0"],
          "file_size":500,"download_url":"https://thunderstore.io/package/download/Example/TestMod/1.10.0/"}
     ]
 }]"#;
@@ -26,6 +26,14 @@ fn caches_exact_package_versions_and_sorts_numerically() {
     let packages = catalogue.cached().unwrap();
     assert_eq!(packages[0].mod_id(), "thunderstore.example-testmod");
     assert_eq!(packages[0].versions[0].version_number, "1.10.0");
+    assert!(
+        packages[0].versions[0]
+            .icon
+            .as_deref()
+            .unwrap()
+            .ends_with("Example-TestMod-1.10.0.png")
+    );
+    assert_eq!(packages[0].versions[1].icon, None);
     assert_eq!(
         dependency("Other-Team-Library-1.0.0"),
         Some(("Other-Team-Library", "1.0.0"))

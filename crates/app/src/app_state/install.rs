@@ -396,7 +396,7 @@ impl Ui {
         }
         let target = prompt.target.clone();
         let fallback_target = prompt.target.clone();
-        self.remote_busy.set(Some(String::from("dependencies")));
+        self.remote_busy.set(Some(crate::app_state::state::RemoteWork::Dependencies));
         self.notice.set(t!("dependency.installing"));
         let hub = self.hub.clone();
         let ui = self.clone();

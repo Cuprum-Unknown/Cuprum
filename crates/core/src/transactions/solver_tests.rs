@@ -19,6 +19,7 @@ fn pkg(name: &str, releases: &[(&str, &[&str])]) -> Package {
             .map(|(version, deps)| Version {
                 version_number: (*version).into(),
                 description: String::new(),
+                icon: None,
                 dependencies: deps.iter().map(|d| (*d).into()).collect(),
                 download_url: String::new(),
                 file_size: 1,

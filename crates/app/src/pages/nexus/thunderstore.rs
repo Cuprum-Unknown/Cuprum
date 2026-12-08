@@ -1,11 +1,13 @@
 use nsh_core::prelude::*;
 
-use crate::app_state::{NEXUS_PAGE_SIZE, RemoteFilter, RemoteRow, Ui, nexus_page_count};
+use crate::app_state::{NEXUS_PAGE_SIZE, RemoteFilter, RemoteRow, Ui};
 use crate::components::{button, choice_button, focus_ring, pix, pix_c, scaled};
 use crate::palette::*;
 
 use super::{
-    ListPosition,
+    ListPosition, ResultsPage,
+    card::catalogue_cover,
+    catalogue_columns,
     layout::{DetailSelection, split_view},
 };
 
@@ -17,7 +19,7 @@ use detail::detail;
 #[derive(Clone, Copy)]
 pub(super) struct Browse {
     filter: Signal<RemoteFilter>,
-    page: Signal<usize>,
+    page: ResultsPage,
     current: Memo<usize>,
     rows: Memo<Vec<RemoteRow>>,
     total: Memo<usize>,
@@ -28,7 +30,6 @@ pub(super) struct Browse {
 impl Browse {
     pub fn new(ui: &Ui, query: Signal<String>) -> Self {
         let filter = signal(RemoteFilter::All);
-        let page = signal(0usize);
         let catalogue = ui.remote_all;
         let settings = ui.settings;
         let results = computed(move || {
@@ -53,7 +54,8 @@ impl Browse {
             })
         });
         let total = computed(move || results.with(Vec::len));
-        let current = computed(move || page.get().min(nexus_page_count(total.get()) - 1));
+        let page = ResultsPage::new(total);
+        let current = page.current;
         let rows = computed(move || {
             results.with(|rows| {
                 rows.iter()
@@ -69,15 +71,13 @@ impl Browse {
             current,
             rows,
             total,
-            scroll: ListPosition::new(),
-            detail: DetailSelection::new(),
+            scroll: page.scroll,
+            detail: page.detail,
         }
     }
 
     pub fn go_to(self, page: usize) {
-        self.detail.clear();
-        self.page.set(page);
-        self.scroll.reset();
+        self.page.go_to(page);
     }
 }
 
@@ -126,6 +126,17 @@ fn catalogue_list(ui: &Ui, browse: Browse) -> View {
     let z = ui.zoom;
     let busy = ui.thunderstore_refreshing;
     let all = ui.remote_all;
+    let width = signal(0.0_f32);
+    let artwork = ui.clone();
+    effect(move || {
+        let urls = if busy.get() {
+            Vec::new()
+        } else {
+            browse.rows.with(|rows| rows.iter().filter_map(cover_source).collect())
+        };
+        artwork.request_catalogue_covers(urls);
+    });
+    let cards = ui.clone();
     view()
         .flex_col()
         .flex_1()
@@ -137,6 +148,13 @@ fn catalogue_list(ui: &Ui, browse: Browse) -> View {
         .child(
             browse.scroll.view().child(
                 view()
+                    .flex_col()
+                    .min_w(px(0.0))
+                    .on_layout(move |bounds: &Bounds<Points>| {
+                        if width.get_untracked() != bounds.size.width.0 {
+                            width.set(bounds.size.width.0);
+                        }
+                    })
                     .child(when(
                         move || browse.total.get() == 0,
                         move || {
@@ -158,11 +176,17 @@ fn catalogue_list(ui: &Ui, browse: Browse) -> View {
                             )
                         },
                     ))
-                    .child(each(
-                        browse.rows,
-                        |row| row.key.clone(),
-                        move |item, _| row(&z, item, browse.detail),
-                    )),
+                    .child(
+                        view()
+                            .grid()
+                            .grid_cols(move || catalogue_columns(width.get(), z.get()))
+                            .gap(scaled(&z, 8.0))
+                            .child(each(
+                                browse.rows,
+                                |row| row.key.clone(),
+                                move |item, _| card(&cards, item, browse.detail),
+                            )),
+                    ),
             ),
         )
         .child(when(
@@ -238,8 +262,12 @@ pub(super) fn refresh_error(z: &Signal<u8>, ui: &Ui) -> View {
     ))
 }
 
-fn row(z: &Signal<u8>, item: ReadSignal<RemoteRow>, selection: DetailSelection) -> View {
-    let z = *z;
+fn cover_source(row: &RemoteRow) -> Option<String> {
+    row.thunderstore.as_ref()?.versions.first()?.icon.clone()
+}
+
+fn card(ui: &Ui, item: ReadSignal<RemoteRow>, selection: DetailSelection) -> View {
+    let z = ui.zoom;
     let anchor = element_ref();
     let selected = move || {
         selection
@@ -247,20 +275,14 @@ fn row(z: &Signal<u8>, item: ReadSignal<RemoteRow>, selection: DetailSelection) 
             .with(|id| item.with(|row| id.as_ref() == Some(&row.key)))
     };
     view()
-        .flex_row()
-        .items_center()
-        .gap(scaled(&z, 8.0))
-        .p(scaled(&z, 8.0))
+        .flex_col()
         .min_w(px(0.0))
-        .border_b(scaled(&z, 1.0))
-        .border_b_color(theme_color(BORDER_DIM))
-        .border_l(scaled(&z, 2.0))
-        .border_l_color(theme_color_with(
-            move || if selected() { ACCENT } else { SURFACE },
-        ))
-        .bg(theme_color_with(move || {
-            if selected() { SURFACE_RAISED } else { SURFACE }
+        .border(scaled(&z, 1.0))
+        .border_color(theme_color_with(move || {
+            if selected() { ACCENT } else { BORDER_DIM }
         }))
+        .bg(theme_color(SURFACE))
+        .cursor(Cursor::Pointer)
         .hover(|style| style.bg(theme_color(SURFACE_RAISED)))
         .focus_visible(focus_ring(&z))
         .focusable(true)
@@ -276,39 +298,72 @@ fn row(z: &Signal<u8>, item: ReadSignal<RemoteRow>, selection: DetailSelection) 
             item.with(|row| selection.restore_row(&row.key, anchor))
         })
         .on_press(move || selection.open(item.with(|row| row.key.clone()), anchor))
+        .child(catalogue_cover(
+            &z,
+            move || item.with(cover_source),
+            ui,
+            101.0,
+            ResizeMode::Contain,
+        ))
+        .child(card_info(&z, item))
+}
+
+fn card_info(z: &Signal<u8>, item: ReadSignal<RemoteRow>) -> View {
+    let z = *z;
+    view()
+        .flex_col()
+        .min_w(px(0.0))
+        .gap(scaled(&z, 4.0))
+        .p(scaled(&z, 8.0))
         .child(
-            view()
-                .flex_col()
-                .flex_1()
-                .min_w(px(0.0))
-                .gap(scaled(&z, 4.0))
-                .child(
-                    pix(
-                        move || item.with(|row| row.name().to_owned()),
-                        12.0,
-                        TEXT,
-                        &z,
-                    )
-                    .truncate(),
-                )
-                .child(
-                    pix(
-                        move || {
-                            item.with(|row| {
-                                row.thunderstore
-                                    .as_ref()
-                                    .map(|package| package.owner.clone())
-                                    .unwrap_or_default()
-                            })
-                        },
-                        10.0,
-                        TEXT_MUTED,
-                        &z,
-                    )
-                    .truncate(),
-                ),
+            pix(
+                move || item.with(|row| row.name().to_owned()),
+                12.0,
+                TEXT,
+                &z,
+            )
+            .truncate(),
         )
-        .child(install_status(&z, item))
+        .child(
+            pix(
+                move || {
+                    item.with(|row| {
+                        row.thunderstore
+                            .as_ref()
+                            .map(|package| package.owner.clone())
+                            .unwrap_or_default()
+                    })
+                },
+                10.0,
+                TEXT_MUTED,
+                &z,
+            )
+            .truncate(),
+        )
+        .child(
+            pix(
+                move || {
+                    item.with(|row| {
+                        row.thunderstore
+                            .as_ref()
+                            .and_then(|package| package.versions.first())
+                            .map(|version| {
+                                version
+                                    .description
+                                    .split_whitespace()
+                                    .collect::<Vec<_>>()
+                                    .join(" ")
+                            })
+                            .unwrap_or_default()
+                    })
+                },
+                10.0,
+                TEXT_MUTED,
+                &z,
+            )
+            .truncate(),
+        )
+        .child(install_status(&z, item).truncate())
 }
 
 fn install_status(z: &Signal<u8>, item: ReadSignal<RemoteRow>) -> Text {

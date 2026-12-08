@@ -58,7 +58,7 @@ impl Ui {
         }
         let hub = self.hub.clone();
         let ui = self.clone();
-        self.remote_busy.set(Some("store-gc-preview".into()));
+        self.remote_busy.set(Some(crate::app_state::state::RemoteWork::StorePreview));
         self.spawn_worker(async move {
             let result = blocking(move || {
                 hub.lock()
@@ -84,7 +84,7 @@ impl Ui {
         };
         let hub = self.hub.clone();
         let ui = self.clone();
-        self.remote_busy.set(Some("store-gc".into()));
+        self.remote_busy.set(Some(crate::app_state::state::RemoteWork::StoreCleanup));
         self.spawn_worker(async move {
             let result = blocking(move || {
                 hub.lock()
@@ -108,7 +108,7 @@ impl Ui {
         }
         let hub = self.hub.clone();
         let ui = self.clone();
-        self.remote_busy.set(Some("joint-rollback-preview".into()));
+        self.remote_busy.set(Some(crate::app_state::state::RemoteWork::RollbackPreview));
         self.spawn_worker(async move {
             let result = blocking(move || {
                 let hub = hub.lock().unwrap_or_else(|p| p.into_inner());
@@ -154,7 +154,7 @@ impl Ui {
         };
         let hub = self.hub.clone();
         let ui = self.clone();
-        self.remote_busy.set(Some("joint-rollback".into()));
+        self.remote_busy.set(Some(crate::app_state::state::RemoteWork::Rollback));
         self.spawn_worker(async move {
             let result = blocking(move || {
                 let hub = hub.lock().unwrap_or_else(|p| p.into_inner());
@@ -207,7 +207,7 @@ impl Ui {
         self.joint_cancel
             .store(false, std::sync::atomic::Ordering::Relaxed);
         let cancel = self.joint_cancel.clone();
-        self.remote_busy.set(Some("joint-upgrade".into()));
+        self.remote_busy.set(Some(crate::app_state::state::RemoteWork::JointApply));
         self.spawn_worker(async move {
             let mut tracker = DownloadTracker::start("Thunderstore");
             let result = blocking(move || {
@@ -260,7 +260,7 @@ impl Ui {
         }
         self.thunderstore_refreshing.set(true);
         if retry.is_some() {
-            self.remote_busy.set(Some("thunderstore-conflict-refresh".into()));
+            self.remote_busy.set(Some(crate::app_state::state::RemoteWork::ConflictRefresh));
         }
         let catalogue = Catalogue::new(std::path::Path::new(&self.app_data));
         let ui = self.clone();
@@ -314,7 +314,7 @@ impl Ui {
         let hub = self.hub.clone();
         let ui = self.clone();
         let attempted = request.clone();
-        self.remote_busy.set(Some("thunderstore-alternatives".into()));
+        self.remote_busy.set(Some(crate::app_state::state::RemoteWork::Alternatives));
         self.spawn_worker(async move {
             let result = blocking(move || {
                 let hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -365,7 +365,7 @@ impl Ui {
             self.joint_preview.set(None);
             self.joint_rollback.set(None);
         }
-        self.remote_busy.set(Some(format!("thunderstore:{id}")));
+        self.remote_busy.set(Some(crate::app_state::state::RemoteWork::Prepare));
         self.notice.set(t!("remote.preparing", name = name.clone()));
         let request = InstallRequest { id: id.clone(), name: name.clone(), version: version.clone() };
         let hub = self.hub.clone();

@@ -54,6 +54,64 @@ impl ListPosition {
     }
 }
 
+#[derive(Clone, Copy)]
+struct ResultsPage {
+    requested: Signal<usize>,
+    current: Memo<usize>,
+    scroll: ListPosition,
+    detail: layout::DetailSelection,
+}
+
+impl ResultsPage {
+    fn new(total: Memo<usize>) -> Self {
+        let requested = signal(0usize);
+        Self {
+            requested,
+            current: computed(move || requested.get().min(nexus_page_count(total.get()) - 1)),
+            scroll: ListPosition::new(),
+            detail: layout::DetailSelection::new(),
+        }
+    }
+
+    fn go_to(self, page: usize) {
+        self.detail.clear();
+        self.requested.set(page);
+        self.scroll.reset();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[component]
+    fn Probe() -> impl IntoElement {
+        let page = ResultsPage::new(computed(|| 200));
+        page.scroll.offset.set(320.0);
+        page.detail.open("package".into(), element_ref());
+        page.detail.back(false, true);
+        assert_eq!(page.scroll.offset.get(), 320.0);
+        page.go_to(1);
+        assert_eq!(page.current.get(), 1);
+        assert_eq!(page.scroll.offset.get(), 0.0);
+        assert!(page.detail.id.get().is_none());
+        ran();
+        view()
+    }
+
+    thread_local! { static RAN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+
+    fn ran() { RAN.set(true); }
+
+    #[test]
+    fn narrow_detail_preserves_scroll_until_the_results_page_changes() {
+        let mut core = nsh_core::Core::new(nsh_core::ApproxTextEngine, size(px(320.0), px(480.0)));
+        core.mount_root(&nsh_core::element::Root::of::<Probe>());
+        core.commit();
+        assert!(RAN.get(), "browser probe did not finish");
+    }
+}
+
 pub fn mod_browser(ui: &Ui) -> impl IntoElement {
     let z = ui.zoom;
     let query = signal(String::new());
@@ -157,6 +215,10 @@ fn nexus(ui: &Ui, browse: Browse, wide: Memo<bool>) -> View {
     )
 }
 
+fn catalogue_columns(width: f32, zoom: u8) -> u16 {
+    ((width / (185.0 * f32::from(zoom))) as u16).clamp(1, 6)
+}
+
 fn nexus_list(ui: &Ui, browse: Browse) -> View {
     let z = ui.zoom;
     let width = signal(0.0_f32);
@@ -166,11 +228,12 @@ fn nexus_list(ui: &Ui, browse: Browse) -> View {
     let grid_ui = ui.clone();
     let list_ui = ui.clone();
     let settings = ui.settings;
-    let columns = move || ((width.get() / (185.0 * f32::from(z.get()))) as u16).clamp(1, 6);
+    let columns = move || catalogue_columns(width.get(), z.get());
     let covers = ui.clone();
     let page = ui.page;
+    let refreshing = ui.nexus_refreshing;
     effect(move || {
-        let urls = if page.get() == crate::shell::nav::BROWSE {
+        let urls = if page.get() == crate::shell::nav::BROWSE && !refreshing.get() {
             rows.get()
                 .iter()
                 .filter_map(|row| row.cover.clone())
@@ -178,7 +241,7 @@ fn nexus_list(ui: &Ui, browse: Browse) -> View {
         } else {
             Vec::new()
         };
-        covers.request_nexus_covers(urls);
+        covers.request_catalogue_covers(urls);
     });
     view()
         .flex_col()

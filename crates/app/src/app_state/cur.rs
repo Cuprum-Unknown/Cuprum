@@ -29,7 +29,7 @@ impl Ui {
         }
         let ui = self.clone();
         let hub = self.hub.clone();
-        self.remote_busy.set(Some("cur-preview".into()));
+        self.remote_busy.set(Some(crate::app_state::state::RemoteWork::CurPreview));
         self.spawn_worker(async move {
             let result = blocking(move || {
                 hub.lock()
@@ -52,7 +52,7 @@ impl Ui {
         let hub = self.hub.clone();
         let cancel = self.joint_cancel.clone();
         cancel.store(false, std::sync::atomic::Ordering::Relaxed);
-        self.remote_busy.set(Some("joint-upgrade".into()));
+        self.remote_busy.set(Some(crate::app_state::state::RemoteWork::JointApply));
         self.spawn_worker(async move {
             let mut tracker = DownloadTracker::start("CUR");
             let result = blocking(move || {

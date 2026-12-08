@@ -4,6 +4,8 @@
 
 目录存于应用数据目录 `Cache/Thunderstore/packages.json`。分块全部读取、合并并通过校验后，才原子替换旧缓存。已有整表 JSON 缓存可继续离线浏览，安装需要获取选中版本的 ZIP。
 
+版本可包含可选的 `icon`；旧目录缓存缺少此字段时仍可读取。浏览页仅请求当前结果页各包的最新版本图标，复用 `IconCache`。图标请求不发送凭据、不跟随重定向，限于 Thunderstore CDN 的 `/live/repository/icons/` 下的 PNG 地址，响应上限 2 MiB。图标失败不影响目录或安装。
+
 详情按目录中的命名空间、包名和精确版本匿名请求 Thunderstore 的 `/api/experimental/package/.../{readme,changelog}/`，重定向限于 `thunderstore.io`。独立读取每份 JSON，响应上限 512 KiB；空文档或 404 显示为未提供。应用只在需要时读取，并在内存缓存最近 24 次不同文档查询。README 与更新日志仅显示 Markdown 文本，关闭 HTML、可点击链接和远程图像。详情请求失败保留目录、版本选择与安装入口，失败项可手动重试。
 
 来源记录为 `thunderstore:<namespace>-<name>`。Store 在现有目录模型内使用小写、来源限定的 `thunderstore.<namespace>-<name>` ID，版本取发布版本。包身份、插件 GUID 和 DLL 版本分别处理。

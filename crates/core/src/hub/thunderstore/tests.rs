@@ -66,6 +66,7 @@ impl Fixture {
         let version = Version {
             version_number: number.to_owned(),
             description: String::new(),
+            icon: None,
             dependencies,
             download_url: String::new(),
             file_size: 0,
@@ -241,6 +242,7 @@ fn catalogue_package(owner: &str, name: &str, version: &str, dependencies: &[&st
         versions: vec![Version {
             version_number: version.to_owned(),
             description: String::new(),
+            icon: None,
             dependencies: dependencies.iter().map(|id| (*id).to_owned()).collect(),
             download_url: format!(
                 "https://thunderstore.io/package/download/{owner}/{name}/{version}/"

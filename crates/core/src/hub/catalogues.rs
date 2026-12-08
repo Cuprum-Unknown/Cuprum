@@ -26,7 +26,7 @@ impl Hub {
         &self.metadata
     }
 
-    pub fn nexus_covers(&self) -> Option<crate::metadata::CoverCache> {
+    pub fn catalogue_covers(&self) -> Option<crate::metadata::CoverCache> {
         Some(crate::metadata::CoverCache::new(
             &self.app_data,
             self.network.clone()?,

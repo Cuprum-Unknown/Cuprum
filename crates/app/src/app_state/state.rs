@@ -36,6 +36,12 @@ use super::batch::BatchProgress;
 
 const STORE_PROBE_FILE: &str = ".cuprum-write-check";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RemoteWork {
+    Batch, CurPreview, Dependencies, StorePreview, StoreCleanup, RollbackPreview, Rollback,
+    JointApply, ConflictRefresh, Alternatives, Prepare,
+}
+
 #[derive(Clone)]
 pub struct Ui {
     pub page: Signal<&'static str>,
@@ -51,7 +57,7 @@ pub struct Ui {
     pub settings: Signal<Settings>,
     pub(crate) custom_theme: Option<Palette>,
     pub mods: Signal<Vec<InstalledMod>>,
-    pub(super) nexus_covers: super::nexus::NexusCovers,
+    pub(super) catalogue_covers: super::nexus::CatalogueCovers,
     pub nexus_rows: Signal<Vec<NexusModRow>>,
     pub nexus_total: Signal<usize>,
     pub nexus_refreshing: Signal<bool>,
@@ -76,7 +82,8 @@ pub struct Ui {
     pub sources_refreshing: Signal<bool>,
     pub announcement: Signal<Option<String>>,
     pub joint_cancel: Arc<std::sync::atomic::AtomicBool>,
-    pub remote_busy: Signal<Option<String>>,
+    pub(crate) remote_busy: Signal<Option<RemoteWork>>,
+    pub(super) launch_busy: Signal<bool>,
     pub local_import_busy: Signal<bool>,
     pub pending_install: Signal<Option<PendingInstall>>,
     pub store_gc: Signal<Option<Result<cuprum_core::hub::StoreGcPlan, String>>>,
@@ -226,7 +233,7 @@ impl Ui {
             hub: Arc::new(Mutex::new(hub)),
             settings: signal(settings),
             mods: signal(mods),
-            nexus_covers: super::nexus::NexusCovers::new(),
+            catalogue_covers: super::nexus::CatalogueCovers::new(),
             nexus_rows: signal(nexus_rows),
             nexus_total: signal(nexus_total),
             nexus_refreshing: signal(false),
@@ -254,7 +261,8 @@ impl Ui {
             sources_refreshing: signal(false),
             announcement: signal(announcement),
             joint_cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            remote_busy: signal(None::<String>),
+            remote_busy: signal(None),
+            launch_busy: signal(false),
             local_import_busy: signal(false),
             pending_install: signal(None::<PendingInstall>),
             store_gc: signal(None),

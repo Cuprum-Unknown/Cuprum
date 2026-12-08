@@ -213,7 +213,7 @@ pub fn cards(ui: &Ui) -> Vec<TaskCard> {
             ui.mod_files_busy(),
             ui.joint_rollback.get().is_some(),
         );
-        if ui.remote_busy.get().as_deref() == Some("joint-upgrade") {
+        if ui.remote_busy.get() == Some(super::state::RemoteWork::JointApply) {
             card.buttons.push(TaskButton {
                 action: TaskAction::CancelJointPreparation,
                 label: t!("remote.joint_cancel"),

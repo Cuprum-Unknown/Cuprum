@@ -35,7 +35,7 @@ If you use the Bridge, move the old Bridge folder out of BepInEx's plugins direc
 
 ## Build from source
 
-Install stable Rust, [nsh](https://nsh.dev) 0.7.1, and `just`. On Linux, use Clang to build and GTK 4.14+ to run the app.
+Install stable Rust, [nsh](https://nsh.dev) 0.8.1, and `just`. On Linux, use Clang to build and GTK 4.14+ to run the app.
 
 ```sh
 git clone https://github.com/naroxeno/Cuprum.git

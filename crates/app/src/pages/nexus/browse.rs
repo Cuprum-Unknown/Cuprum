@@ -1,13 +1,13 @@
 //! Catalogue filters, sorting and controls.
 
-use crate::app_state::{NEXUS_PAGE_SIZE, NexusModRow, Ui, nexus_page_count};
+use crate::app_state::{NEXUS_PAGE_SIZE, NexusModRow, Ui};
 use crate::components::{button, pix, scaled, spinner};
 use crate::palette::*;
 use cuprum_core::mods::ModStatus;
 use nsh_base::{menu, menu_item};
 use nsh_core::prelude::*;
 
-use super::{ListPosition, layout::DetailSelection};
+use super::{ListPosition, ResultsPage, layout::DetailSelection};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Filter {
@@ -42,7 +42,7 @@ const SORTS: [(Sort, &str); 4] = [
 pub(super) struct Browse {
     filter: Signal<Filter>,
     sort: Signal<Sort>,
-    page: Signal<usize>,
+    page: ResultsPage,
     pub current: Memo<usize>,
     pub results: Memo<Vec<NexusModRow>>,
     pub rows: Memo<Vec<NexusModRow>>,
@@ -54,7 +54,6 @@ impl Browse {
     pub fn new(ui: &Ui, query: Signal<String>) -> Self {
         let filter = signal(Filter::All);
         let sort = signal(Sort::Downloads);
-        let page = signal(0usize);
         let all = ui.nexus_rows;
         let settings = ui.settings;
         let results = computed(move || {
@@ -66,7 +65,8 @@ impl Browse {
                 settings.get().dashboard_show_adult_mods,
             )
         });
-        let current = computed(move || page.get().min(nexus_page_count(results.get().len()) - 1));
+        let page = ResultsPage::new(computed(move || results.with(Vec::len)));
+        let current = page.current;
         let rows = computed(move || {
             results
                 .get()
@@ -82,15 +82,13 @@ impl Browse {
             current,
             results,
             rows,
-            detail: DetailSelection::new(),
-            scroll: ListPosition::new(),
+            detail: page.detail,
+            scroll: page.scroll,
         }
     }
 
     pub fn go_to(self, page: usize) {
-        self.detail.clear();
-        self.page.set(page);
-        self.scroll.reset();
+        self.page.go_to(page);
     }
 }
 

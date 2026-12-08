@@ -1,4 +1,4 @@
-//! Community catalogue cover cache and approved Nexus browser destinations.
+//! Public catalogue artwork cache and approved Nexus browser destinations.
 
 use std::path::{Path, PathBuf};
 
@@ -71,11 +71,27 @@ impl CoverCache {
 
 pub(crate) fn is_cover_url(url: &reqwest::Url) -> bool {
     url.scheme() == "https"
-        && url.host_str() == Some("staticdelivery.nexusmods.com")
         && url.port().is_none()
         && url.username().is_empty()
         && url.password().is_none()
-        && url.path().starts_with("/mods/")
+        && match url.host_str() {
+            Some("staticdelivery.nexusmods.com") => url.path().starts_with("/mods/"),
+            Some("ccdn.thunderstore.io" | "gcdn.thunderstore.io") => {
+                url.query().is_none()
+                    && url.fragment().is_none()
+                    && url
+                        .path()
+                        .strip_prefix("/live/repository/icons/")
+                        .is_some_and(|name| {
+                            name.ends_with(".png")
+                                && name.bytes().all(|byte| {
+                                    byte.is_ascii_alphanumeric()
+                                        || matches!(byte, b'.' | b'_' | b'-')
+                                })
+                        })
+            }
+            _ => false,
+        }
 }
 
 #[cfg(test)]
@@ -98,6 +114,24 @@ mod tests {
         assert!(is_cover_url(&allowed));
         assert!(!is_cover_url(&unsafe_host));
         assert!(!is_cover_url(&other_path));
+    }
+
+    #[test]
+    fn confines_thunderstore_artwork_to_public_cdn_icons() {
+        let origin = "https://ccdn.thunderstore.io";
+        let icon = "/live/repository/icons/Test-Mod-1.0.0.png";
+        assert!(is_cover_url(
+            &reqwest::Url::parse(&format!("{origin}{icon}")).unwrap()
+        ));
+        for value in [
+            format!("{origin}.invalid{icon}"),
+            format!("{origin}{icon}?token=x"),
+            format!("{origin}/live/repository/icons/sub/Test.png"),
+            format!("{origin}/live/repository/icons/Test%2fMod.png"),
+            format!("{origin}/package/download/Test/Mod/1.0.0/"),
+        ] {
+            assert!(!is_cover_url(&reqwest::Url::parse(&value).unwrap()));
+        }
     }
 
     #[test]

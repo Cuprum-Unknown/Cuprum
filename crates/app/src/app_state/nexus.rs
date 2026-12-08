@@ -159,52 +159,65 @@ impl Ui {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct NexusCovers {
+pub(super) struct CatalogueCovers {
     requested: Signal<Vec<String>>,
-    paths: Signal<std::collections::BTreeMap<String, Option<String>>>,
+    paths: Signal<std::collections::BTreeMap<String, String>>,
     busy: Signal<bool>,
+    generation: Signal<u64>,
 }
 
-impl NexusCovers {
+impl CatalogueCovers {
     pub(super) fn new() -> Self {
         Self {
             requested: signal(Vec::new()),
             paths: signal(std::collections::BTreeMap::new()),
             busy: signal(false),
+            generation: signal(0),
         }
     }
 }
 
 impl Ui {
-    pub fn nexus_cover_path(&self, source: &str) -> Option<String> {
-        self.nexus_covers.paths.get().get(source).cloned().flatten()
+    pub fn catalogue_cover_path(&self, source: &str) -> Option<String> {
+        self.catalogue_covers
+            .paths
+            .with(|paths| paths.get(source).cloned())
     }
 
-    pub fn request_nexus_covers(&self, sources: Vec<String>) {
-        let covers = self.nexus_covers;
+    pub fn request_catalogue_covers(&self, sources: Vec<String>) {
+        let covers = self.catalogue_covers;
         let page = self.page;
         covers.requested.set(sources);
+        covers.generation.update(|generation| *generation = generation.wrapping_add(1));
         if covers.busy.get_untracked() {
             return;
         }
-        let Some(cache) = self.hub().nexus_covers() else {
-            return;
-        };
+        let hub = self.hub.clone();
         covers.busy.set(true);
         self.spawn_worker(async move {
+            let cache = blocking(move || hub.lock().unwrap_or_else(|error| error.into_inner()).catalogue_covers()).await;
+            let Ok(Some(cache)) = cache else {
+                covers.busy.set(false);
+                return;
+            };
+            let mut tried = std::collections::BTreeMap::new();
             while page.get_untracked() == crate::shell::nav::BROWSE {
                 let paths = covers.paths.get_untracked();
+                let generation = covers.generation.get_untracked();
                 let mut unique = std::collections::BTreeSet::new();
                 let pending: Vec<_> = covers
                     .requested
                     .get_untracked()
                     .into_iter()
-                    .filter(|url| !paths.contains_key(url) && unique.insert(url.clone()))
+                    .filter(|url| !paths.contains_key(url)
+                            && tried.get(url) != Some(&generation)
+                            && unique.insert(url.clone()))
                     .take(4)
                     .collect();
                 if pending.is_empty() {
                     break;
                 }
+                tried.extend(pending.iter().cloned().map(|url| (url, generation)));
                 let worker_cache = cache.clone();
                 let batch = pending.clone();
                 let results = blocking(move || {
@@ -225,14 +238,13 @@ impl Ui {
                     })
                 })
                 .await;
-                let mut paths = paths;
-                for url in pending {
-                    paths.insert(url, None);
-                }
                 if let Ok(results) = results {
-                    paths.extend(results);
+                    covers.paths.update(|paths| {
+                        paths.extend(results.into_iter().filter_map(|(url, path)| {
+                            path.map(|path| (url, path))
+                        }));
+                    });
                 }
-                covers.paths.set(paths);
             }
             covers.busy.set(false);
         });

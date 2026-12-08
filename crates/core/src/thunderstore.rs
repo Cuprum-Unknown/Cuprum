@@ -35,6 +35,8 @@ pub struct Package {
 pub struct Version {
     pub version_number: String,
     pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     pub dependencies: Vec<String>,
     pub(crate) download_url: String,
     pub(crate) file_size: u64,

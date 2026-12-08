@@ -362,29 +362,34 @@ impl Ui {
     }
 
     pub fn launch_game(&self) {
-        let (result, bridge) = {
-            let mut hub = self.hub();
-            let result = hub.launch_game();
-            let bridge = if result.is_ok() {
-                Some(hub.start_bridge())
-            } else {
-                None
-            };
-            (result, bridge)
-        };
-        match result {
-            Ok(app_id) => {
-                let mut text = t!("notice.launched", app = app_id);
-                if let Some(Err(error)) = bridge {
-                    text.push(' ');
-                    text.push_str(&t!("notice.bridge_failed", error = error));
-                }
-                self.notice.set(text);
-            }
-            Err(error) => self.notice.set(t!("notice.launch_failed", error = error)),
+        if self.launch_busy.get_untracked() {
+            return;
         }
+        self.launch_busy.set(true);
+        let hub = self.hub.clone();
+        let ui = self.clone();
+        self.spawn_worker(async move {
+            let result = blocking(move || {
+                let mut hub = hub.lock().unwrap_or_else(|error| error.into_inner());
+                let result = hub.launch_game();
+                let bridge = result.is_ok().then(|| hub.start_bridge());
+                (result, bridge)
+            }).await;
+            ui.launch_busy.set(false);
+            match result {
+                Ok((Ok(app_id), bridge)) => {
+                    let mut text = t!("notice.launched", app = app_id);
+                    if let Some(Err(error)) = bridge {
+                        text.push(' ');
+                        text.push_str(&t!("notice.bridge_failed", error = error));
+                    }
+                    ui.notice.set(text);
+                }
+                Ok((Err(error), _)) => ui.notice.set(t!("notice.launch_failed", error = error)),
+                Err(error) => ui.notice.set(t!("notice.launch_failed", error = error)),
+            }
+        });
     }
-
     pub fn detect_game(&self) {
         let found = {
             let mut hub = self.hub();

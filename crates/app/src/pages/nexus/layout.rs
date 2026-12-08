@@ -50,7 +50,7 @@ impl DetailSelection {
         self.id.set(None);
     }
 
-    fn back(self, wide: bool, in_results: bool) {
+    pub(super) fn back(self, wide: bool, in_results: bool) {
         self.return_to.set(if !wide && in_results {
             self.id.get_untracked()
         } else {
@@ -73,6 +73,41 @@ impl DetailSelection {
             self.return_to.set(None);
             trigger.focus();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[component]
+    fn Probe() -> impl IntoElement {
+        let selection = DetailSelection::new();
+        let trigger = element_ref();
+        selection.open("package".into(), trigger);
+        assert_eq!(selection.current().as_deref(), Some("package"));
+        selection.back(false, true);
+        assert!(selection.current().is_none());
+        assert_eq!(selection.return_to.get().as_deref(), Some("package"));
+        assert!(!selection.return_to_list.get());
+        selection.open("removed".into(), trigger);
+        selection.back(false, false);
+        assert!(selection.return_to.get().is_none());
+        assert!(selection.return_to_list.get());
+        ran();
+        view()
+    }
+
+    thread_local! { static RAN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+
+    fn ran() { RAN.set(true); }
+
+    #[test]
+    fn narrow_back_targets_the_original_row_or_results() {
+        let mut core = nsh_core::Core::new(nsh_core::ApproxTextEngine, size(px(320.0), px(480.0)));
+        core.mount_root(&nsh_core::element::Root::of::<Probe>());
+        core.commit();
+        assert!(RAN.get(), "browser probe did not finish");
     }
 }
 

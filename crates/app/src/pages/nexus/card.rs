@@ -252,9 +252,19 @@ fn cover(
         CoverSize::Thumb => (43.0, ResizeMode::Cover),
         CoverSize::Detail => (60.0, ResizeMode::Contain),
     };
+    catalogue_cover(z, source, ui, height, fit)
+}
+
+pub(super) fn catalogue_cover(
+    z: &Signal<u8>,
+    source: impl Fn() -> Option<String> + 'static,
+    ui: &Ui,
+    height: f32,
+    fit: ResizeMode,
+) -> View {
     let z = *z;
     let ui = ui.clone();
-    let path = computed(move || source().and_then(|source| ui.nexus_cover_path(&source)));
+    let path = computed(move || source().and_then(|source| ui.catalogue_cover_path(&source)));
     let failed = signal(None::<String>);
     view()
         .w_full()
