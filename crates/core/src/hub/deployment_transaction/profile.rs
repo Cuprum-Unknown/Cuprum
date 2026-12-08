@@ -241,6 +241,22 @@ impl Hub {
         profile: &Profile,
     ) -> Result<(), HubError> {
         let plan = TransactionPlan::between(profile, profile).map_err(plan_error)?;
+        let declared: Vec<_> = profile
+            .entries
+            .iter()
+            .filter(|entry| entry.cur.is_some())
+            .collect();
+        for (index, first) in declared.iter().enumerate() {
+            for second in &declared[index + 1..] {
+                if crate::cur::conflicts(first, second) {
+                    return Err(plan_error(format!(
+                        "{} conflicts with {}",
+                        first.source.as_deref().unwrap_or(&first.mod_id),
+                        second.source.as_deref().unwrap_or(&second.mod_id),
+                    )));
+                }
+            }
+        }
         for edge in &plan.dependencies {
             if matches!(edge.state, DependencyState::Matched { .. }) {
                 continue;

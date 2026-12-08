@@ -1,0 +1,280 @@
+//! Read-only CUR preview and confirmed Profile v2 deployment.
+
+use super::{Hub, HubError, unique_download_dir};
+use crate::cur::{BRIDGE_ID, INDEX_URL, Index, MAX_INDEX_BYTES, PREFIX, Release};
+use crate::install::{self, PackageFile, StagedArchive};
+use crate::network::{DownloadProgress, Fetch, Network};
+use crate::packages::{self, PackagePlan};
+use crate::profiles::{Profile, ProfileError};
+use crate::transactions::{
+    DependencyState, PackageAction, TransactionPlan, solver,
+    universe::{CandidateUniverse, ExactRequirement, VerifiedProvider},
+};
+use std::fs;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+impl Hub {
+    pub fn fetch_cur_index() -> Result<Index, HubError> {
+        let network = Network::same_host("raw.githubusercontent.com")?;
+        if let Fetch::Fetched { body, .. } = network.get(INDEX_URL, None, None, MAX_INDEX_BYTES)? {
+            return Index::parse(&body).map_err(HubError::Plan);
+        }
+        Err(HubError::Plan("CUR registry returned no index".into()))
+    }
+
+    pub fn preview_cur_transaction(
+        &self,
+        index: &Index,
+        id: &str,
+        version: &str,
+    ) -> Result<TransactionPlan, HubError> {
+        self.require_generation_deployment()?;
+        let (_, before) = self
+            .active_runtime(true)?
+            .ok_or(ProfileError::PlanChanged)?;
+        self.validate_generation_dependencies(&before)?;
+        let context = (self.plugins_dir()?, self.store.root().to_owned());
+        let mut plan = self.solve_cur(index, &before, id, version)?;
+        plan.generation_active = true;
+        plan.deployment_context = Some(context);
+        Ok(plan)
+    }
+
+    fn solve_cur(
+        &self,
+        index: &Index,
+        before: &Profile,
+        id: &str,
+        version: &str,
+    ) -> Result<TransactionPlan, HubError> {
+        if !index
+            .available()
+            .any(|release| release.package.id == id && release.package.version == version)
+        {
+            return Err(HubError::Plan(format!(
+                "Unavailable CUR release {id}@{version}"
+            )));
+        }
+        let request =
+            ExactRequirement::parse(&format!("{id}@{version}")).map_err(HubError::Plan)?;
+        let current = TransactionPlan::between(before, before).map_err(HubError::Plan)?;
+        let mut external = std::collections::BTreeMap::new();
+        for edge in current.dependencies {
+            if edge.requirement.starts_with(PREFIX)
+                || matches!(edge.state, DependencyState::Matched { .. })
+            {
+                continue;
+            }
+            // Preview requires the existing profile's runtime and external evidence to pass validation first.
+            let requirement = ExactRequirement::parse(&edge.requirement).map_err(HubError::Plan)?;
+            external.insert(
+                requirement.clone(),
+                VerifiedProvider {
+                    requirement,
+                    evidence: edge.requirement,
+                },
+            );
+        }
+        let universe = CandidateUniverse::build_cur(
+            before,
+            index,
+            request,
+            external.into_values().collect(),
+            &self.catalogs.identities,
+        )
+        .map_err(HubError::Plan)?;
+        let mut plan = solver::solve(&universe).map_err(HubError::DependencyResolution)?;
+        plan.request = Some((id.to_owned(), version.to_owned()));
+        for change in &plan.changes {
+            if !matches!(
+                change.action,
+                PackageAction::Install | PackageAction::Upgrade
+            ) {
+                continue;
+            }
+            let entry = change.after.as_ref().ok_or(ProfileError::PlanChanged)?;
+            let release = index
+                .available()
+                .find(|release| {
+                    Some(&release.package.id) == entry.source.as_ref()
+                        && release.package.version == entry.version
+                })
+                .ok_or(ProfileError::PlanChanged)?;
+            plan.cur_releases.push(release.clone());
+        }
+        Ok(plan)
+    }
+
+    pub fn apply_cur_transaction(
+        &self,
+        confirmed: &TransactionPlan,
+        progress: &mut dyn FnMut(DownloadProgress),
+        cancel: &AtomicBool,
+    ) -> Result<(), HubError> {
+        self.apply_cur_with(confirmed, cancel, Self::fetch_cur_index, |release| {
+            let network = Network::cur_artifacts()?;
+            let dir = unique_download_dir(&self.download_cache())?;
+            let result = (|| {
+                let file = dir.join("artifact.zip");
+                network.download_with_timeout_control(
+                    &release.publication.artifact,
+                    &file,
+                    install::MAX_ARCHIVE_BYTES,
+                    Duration::from_secs(180),
+                    progress,
+                    Some(cancel),
+                )?;
+                check_cancel(cancel)?;
+                self.import_cur_zip(release, &file, &dir)
+            })();
+            let _ = fs::remove_dir_all(&dir);
+            result
+        })
+    }
+
+    fn apply_cur_with(
+        &self,
+        confirmed: &TransactionPlan,
+        cancel: &AtomicBool,
+        refresh: impl FnOnce() -> Result<Index, HubError>,
+        mut import: impl FnMut(&Release) -> Result<(), HubError>,
+    ) -> Result<(), HubError> {
+        check_cancel(cancel)?;
+        let _lock = self.thunderstore_apply_lock()?;
+        self.ensure_game_closed()?;
+        let (id, version) = confirmed
+            .request
+            .as_ref()
+            .ok_or(ProfileError::PlanChanged)?;
+        let fresh = refresh()?;
+        let current = match self.preview_cur_transaction(&fresh, id, version) {
+            Err(HubError::Plan(_) | HubError::DependencyResolution(_)) => {
+                return Err(ProfileError::PlanChanged.into());
+            }
+            result => result?,
+        };
+        if current != *confirmed {
+            return Err(ProfileError::PlanChanged.into());
+        }
+        if current
+            .changes
+            .iter()
+            .all(|change| change.action == PackageAction::Keep)
+        {
+            return Ok(());
+        }
+        for release in &current.cur_releases {
+            check_cancel(cancel)?;
+            import(release)?;
+        }
+        self.publish_v2(Some(&current.before), &current.after, || {
+            check_cancel(cancel)
+        })
+    }
+
+    fn import_cur_zip(&self, release: &Release, zip: &Path, dir: &Path) -> Result<(), HubError> {
+        install::verify_sha256(zip, &release.publication.sha256)
+            .map_err(|error| HubError::Install(error.to_string()))?;
+        let staged = self.stage_download(zip, &dir.join("archive"))?;
+        let package = &release.package;
+        let files = if package.id == BRIDGE_ID {
+            bridge_payload(&staged, &package.version)?
+        } else {
+            plugin_payload(&staged)?
+        };
+        let deployment = crate::profiles::deployment_from_paths(
+            files.iter().filter_map(|file| file.relative.to_str()),
+        );
+        let mod_id = package.store_id();
+        let plan = PackagePlan {
+            target: deployment.target(&mod_id, &self.plugins_dir()?),
+            target_existed: false,
+            previous: None,
+            managed_previous: None,
+            replacement: None,
+            mod_id,
+            version: package.version.clone(),
+            source: package.id.clone(),
+            staging: dir.to_owned(),
+            files,
+            single: matches!(deployment, crate::profiles::Deployment::File(_)),
+            warnings: Vec::new(),
+            dependencies: package.dependencies.clone(),
+        };
+        packages::import_package(&plan, &self.store)?;
+        if !self
+            .store
+            .read_entry(&plan.mod_id, &plan.version)
+            .is_some_and(|entry| entry.source == plan.source)
+        {
+            return Err(ProfileError::PlanChanged.into());
+        }
+        Ok(())
+    }
+}
+
+fn plugin_payload(archive: &StagedArchive) -> Result<Vec<PackageFile>, HubError> {
+    let mut files = Vec::new();
+    for file in &archive.files {
+        if let Ok(relative) = file.relative.strip_prefix("BepInEx/plugins") {
+            if !relative.as_os_str().is_empty() {
+                files.push(PackageFile {
+                    relative: relative.to_owned(),
+                    staged: file.path.clone(),
+                    size: file.size,
+                });
+                continue;
+            }
+        }
+        if !["cuprum.toml", "README.md", "LICENSE", "LICENSE.txt"]
+            .iter()
+            .any(|name| file.relative == Path::new(name))
+        {
+            return Err(HubError::Plan(format!(
+                "Unsupported CUR payload path {}",
+                file.relative.display()
+            )));
+        }
+    }
+    if !files
+        .iter()
+        .any(|file| install::is_dll_file(&file.relative))
+    {
+        return Err(HubError::Plan("CUR ZIP must contain a plugin DLL".into()));
+    }
+    Ok(files)
+}
+
+fn bridge_payload(archive: &StagedArchive, version: &str) -> Result<Vec<PackageFile>, HubError> {
+    use crate::bridge::{BRIDGE_GUID, install as bridge, proto};
+    use crate::mods;
+
+    let payload =
+        install::plan_package(archive).map_err(|error| HubError::Plan(error.to_string()))?;
+    let files = bridge::validate_payload(&payload).map_err(HubError::Plan)?;
+    let guid = mods::read_identity(&files.plugin).and_then(|(_, guid)| guid);
+    let protocol = mods::bridge_protocol(&files.core);
+    if guid.as_deref() != Some(BRIDGE_GUID)
+        || mods::read_mod_version(&files.plugin).as_deref() != Some(version)
+        || !protocol.is_some_and(|(major, minor)| {
+            major == proto::PROTO_MAJOR && minor >= proto::PROTO_MINOR
+        })
+    {
+        return Err(HubError::Plan(format!(
+            "CuprumBridge payload does not match version {version}, GUID {BRIDGE_GUID}, or the supported protocol"
+        )));
+    }
+    Ok(payload.files)
+}
+
+fn check_cancel(cancel: &AtomicBool) -> Result<(), HubError> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(HubError::Cancelled);
+    }
+    Ok(())
+}
+
+#[cfg(all(test, any(windows, target_os = "linux")))]
+mod tests;

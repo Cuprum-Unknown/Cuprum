@@ -70,6 +70,25 @@ impl Network {
         )
     }
 
+    pub(crate) fn cur_artifacts() -> Result<Self, NetworkError> {
+        Self::with_redirect(
+            concat!("Cuprum/", env!("CARGO_PKG_VERSION")),
+            Policy::custom(|attempt| {
+                let url = attempt.url();
+                if attempt.previous().len() >= MAX_REDIRECTS
+                    || url.scheme() != "https"
+                    || url.host_str() != Some("release-assets.githubusercontent.com")
+                    || url.port().is_some()
+                    || !url.username().is_empty()
+                    || url.password().is_some()
+                {
+                    return attempt.error("redirect left GitHub Release assets");
+                }
+                attempt.follow()
+            }),
+        )
+    }
+
     fn with_redirect(user_agent: &str, policy: Policy) -> Result<Self, NetworkError> {
         let build = |redirect| {
             Client::builder()

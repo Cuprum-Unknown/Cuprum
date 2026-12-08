@@ -1,4 +1,4 @@
-//! CUR catalogue backed by the existing GitHub source manifest.
+//! CUR community packages and the GitHub source catalogue.
 
 use crate::app_state::{RemoteFilter, Ui, nexus_page_count};
 use crate::components::{button, choice_button, panel, pix, rise_in, scaled, text_input};
@@ -6,6 +6,7 @@ use crate::palette::*;
 use crate::shell::nav;
 use nsh_core::prelude::*;
 
+mod community;
 mod row;
 
 pub fn cur(ui: &Ui) -> impl IntoElement {
@@ -40,6 +41,7 @@ pub fn cur(ui: &Ui) -> impl IntoElement {
                 )
                 .child(refresh_button(&z, ui)),
         )
+        .child(community::catalogue(ui))
         .child(remote_filters(&z, ui))
         .child(pix(
             move || t!("remote.total", count = count.remote_total.get()),

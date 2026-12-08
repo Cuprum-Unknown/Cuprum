@@ -58,6 +58,8 @@ pub struct ProfileEntry {
     pub automatic: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dependencies: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cur: Option<crate::cur::Relations>,
 }
 
 impl Default for Profile {
@@ -94,9 +96,28 @@ impl Profile {
             .iter()
             .filter(|entry| !entry.automatic)
             .collect();
+        let by_id: std::collections::BTreeMap<_, _> = self
+            .entries
+            .iter()
+            .map(|entry| (&entry.mod_id, entry))
+            .collect();
+        let mut cur_providers = std::collections::BTreeMap::<_, Vec<_>>::new();
+        for edge in crate::transactions::cur_edges(self) {
+            if let crate::transactions::DependencyState::Matched { provider } = edge.state
+                && let Some(entry) = by_id.get(&provider)
+            {
+                cur_providers
+                    .entry(edge.dependent)
+                    .or_default()
+                    .push(*entry);
+            }
+        }
         let mut required = BTreeSet::new();
         while let Some(entry) = pending.pop() {
             if required.insert(&entry.mod_id) {
+                if let Some(providers) = cur_providers.get(&entry.mod_id) {
+                    pending.extend(providers);
+                }
                 pending.extend(
                     entry
                         .dependencies
@@ -112,7 +133,10 @@ impl Profile {
                 entry
                     .source
                     .as_deref()
-                    .and_then(|s| s.strip_prefix(crate::thunderstore::SOURCE_PREFIX))
+                    .and_then(|s| {
+                        s.strip_prefix(crate::thunderstore::SOURCE_PREFIX)
+                            .or_else(|| crate::cur::valid_id(s).then_some(s))
+                    })
                     .unwrap_or(&entry.mod_id)
                     .to_owned()
             })
@@ -137,6 +161,7 @@ impl Default for ProfileEntry {
             link: None,
             automatic: false,
             dependencies: Vec::new(),
+            cur: None,
         }
     }
 }

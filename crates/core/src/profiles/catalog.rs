@@ -35,6 +35,8 @@ pub struct ModVersion {
     pub automatic: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dependencies: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cur: Option<crate::cur::Relations>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -277,6 +279,7 @@ impl ProfileCatalog {
                 source: entry.source.clone(),
                 automatic: entry.automatic,
                 dependencies: entry.dependencies.clone(),
+                cur: entry.cur.clone(),
             })
             .collect()
     }
@@ -294,6 +297,7 @@ impl ProfileCatalog {
                 source: entry.source.clone(),
                 automatic: entry.automatic,
                 dependencies: entry.dependencies.clone(),
+                cur: entry.cur.clone(),
                 link: None,
             })
             .collect();

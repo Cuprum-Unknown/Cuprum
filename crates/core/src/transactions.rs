@@ -50,6 +50,7 @@ pub struct TransactionPlan {
     pub after: Profile,
     pub changes: Vec<PackageChange>,
     pub dependencies: Vec<DependencyEdge>,
+    pub cur_releases: Vec<crate::cur::Release>,
 }
 
 impl TransactionPlan {
@@ -78,6 +79,7 @@ impl TransactionPlan {
             after: after.clone(),
             changes,
             dependencies: dependency_edges(after),
+            cur_releases: Vec::new(),
         })
     }
 
@@ -111,13 +113,11 @@ fn entries(profile: &Profile) -> Result<BTreeMap<String, &ProfileEntry>, String>
         {
             return Err(format!("Empty or duplicate package ID: {}", entry.mod_id));
         }
-        if let Some(source) = entry
-            .source
-            .as_deref()
-            .and_then(|source| source.strip_prefix(SOURCE_PREFIX))
-            && !sources.insert(source.to_ascii_lowercase())
+        if let Some(source) = entry.source.as_deref().filter(|source| {
+            source.starts_with(SOURCE_PREFIX) || source.starts_with(crate::cur::PREFIX)
+        }) && !sources.insert(source.to_ascii_lowercase())
         {
-            return Err(format!("Duplicate Thunderstore package: {source}"));
+            return Err(format!("Duplicate package source: {source}"));
         }
     }
     Ok(entries)
@@ -189,6 +189,50 @@ fn dependency_edges(profile: &Profile) -> Vec<DependencyEdge> {
                     state,
                 }
             })
+        })
+        .chain(cur_edges(profile))
+        .collect()
+}
+
+pub(crate) fn cur_edges(profile: &Profile) -> Vec<DependencyEdge> {
+    let entries = profile
+        .entries
+        .iter()
+        .filter(|entry| entry.enabled && entry.source.as_deref().is_some_and(crate::cur::valid_id));
+    let mut providers = BTreeMap::new();
+    for entry in entries.clone().filter(|entry| !entry.automatic) {
+        if let Some(relations) = &entry.cur {
+            for exact in &relations.provides {
+                providers
+                    .entry(exact.clone())
+                    .or_insert(entry.mod_id.clone());
+            }
+        }
+    }
+    for entry in entries.clone() {
+        if let Some(source) = &entry.source {
+            providers.insert(format!("{source}@{}", entry.version), entry.mod_id.clone());
+        }
+    }
+    entries
+        .flat_map(|entry| {
+            let providers = &providers;
+            entry
+                .dependencies
+                .iter()
+                .map(move |requirement| DependencyEdge {
+                    dependent: entry.mod_id.clone(),
+                    requirement: requirement.clone(),
+                    state: if crate::cur::exact(requirement).is_none() {
+                        DependencyState::Invalid
+                    } else if let Some(provider) = providers.get(requirement) {
+                        DependencyState::Matched {
+                            provider: provider.clone(),
+                        }
+                    } else {
+                        DependencyState::NoManagedProvider
+                    },
+                })
         })
         .collect()
 }

@@ -8,6 +8,11 @@ pub(super) fn card(
     busy: bool,
     rollback: bool,
 ) -> TaskCard {
+    let cur = result.as_ref().is_ok_and(|plan| {
+        plan.request
+            .as_ref()
+            .is_some_and(|(id, _)| id.starts_with(cuprum_core::cur::PREFIX))
+    });
     let can_apply = result.as_ref().is_ok_and(|plan| {
         (rollback || plan.generation_active)
             && plan
@@ -49,7 +54,13 @@ pub(super) fn card(
                     .after
                     .as_ref()
                     .or(change.before.as_ref())
-                    .map(|entry| entry.mod_id.as_str())
+                    .map(|entry| {
+                        entry
+                            .source
+                            .as_deref()
+                            .filter(|source| source.starts_with(cuprum_core::cur::PREFIX))
+                            .unwrap_or(&entry.mod_id)
+                    })
                     .unwrap_or("?");
                 let old = change
                     .before
@@ -82,7 +93,22 @@ pub(super) fn card(
                 lines.push((t!("remote.joint_no_changes"), TEXT_MUTED));
             }
             for edge in plan.dependencies {
-                if let DependencyState::ExternalVerified { evidence } = edge.state {
+                if let Some(evidence) = match edge.state {
+                    DependencyState::ExternalVerified { evidence } => Some(evidence),
+                    DependencyState::Matched { provider }
+                        if edge.requirement.starts_with(cuprum_core::cur::PREFIX) =>
+                    {
+                        Some(
+                            plan.after
+                                .entries
+                                .iter()
+                                .find(|entry| entry.mod_id == provider)
+                                .and_then(|entry| entry.source.clone())
+                                .unwrap_or(provider),
+                        )
+                    }
+                    _ => None,
+                } {
                     lines.push((
                         format!("{} → {} · {evidence}", edge.dependent, edge.requirement),
                         TEXT_MUTED,
@@ -109,6 +135,8 @@ pub(super) fn card(
         kind: TaskKind::Dependency,
         title: if rollback {
             t!("remote.joint_rollback")
+        } else if cur {
+            t!("cur.transaction")
         } else {
             t!("remote.joint_preview")
         },

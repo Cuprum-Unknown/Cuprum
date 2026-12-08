@@ -1,0 +1,7 @@
+[package]
+id = "cur:cuprum/cuprumbridge"
+version = "0.1.1"
+name = "CuprumBridge"
+category = "mod"
+source = "https://github.com/Cuprum-Unknown/Cuprum/tree/v0.1.0-pre.2/mods/cuprum-bridge"
+license = "AGPL-3.0-or-later"

@@ -186,6 +186,14 @@ impl Ui {
         let Some(Ok(plan)) = self.joint_preview.get() else {
             return;
         };
+        if plan
+            .request
+            .as_ref()
+            .is_some_and(|(id, _)| id.starts_with(cuprum_core::cur::PREFIX))
+        {
+            self.apply_cur(plan);
+            return;
+        }
         let request = plan.request.as_ref().map(|(id, version)| {
             let name = self.thunderstore_packages.with(|packages| {
                 packages.iter().find(|item| item.full_name.eq_ignore_ascii_case(id))

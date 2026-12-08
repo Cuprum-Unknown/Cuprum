@@ -9,6 +9,7 @@
 | 模组管理 | 支持 GitHub、Nexus、本地文件与 Thunderstore。常规单包经暂存、Store、Plugins、Links、活动档案落地。档案切换会复核已确认的操作。见[安装](core/install/overview.md)、[档案部署](core/profiles/overview.md)。 |
 | GitHub 备用线路 | 服务设置可启用公开 Release 的 GH-Proxy 回退。独立处理版本查询和资产下载，代理资产在解包前核对可信摘要。见[GitHub Releases](core/github/overview.md)。 |
 | Thunderstore | 联合安装及更新通过世代事务提交，旧逐包写入及多包续装已移除。见[Thunderstore](core/thunderstore/overview.md)。 |
+| CUR | 社区 ZIP 通过静态索引、Resolvo 和档案 v2 提供插件安装预览及事务提交，首个真实发布与桌面验收待完成。见 [CUR](core/cur/overview.md)。 |
 | 首次接管 | 设置向导和模组档案页可确认迁移旧插件、档案和加载器配置，或创建并启用默认档案。见[档案部署](core/profiles/overview.md)。 |
 | 联机 | EasyTier 2.6.4、C1 房间码、房主发现、客人回环转发和 Bridge 端口读数已接线。完整双机、实装插件与 QuickTest 的适用范围仍需验收。见[联机](core/multiplayer/overview.md)、[双机工单](bridge/w4-tickets/README.md)。 |
 | 游戏与加载器 | Steam 启动、游戏目录识别与 BepInEx 本体准备和安装各有入口。见[启动](core/launch/overview.md)、[BepInEx 安装](core/install/overview.md#bepinex-本体)。 |
@@ -53,6 +54,8 @@
 - 先实现[只读事务模型](core/transactions/overview.md)与精确依赖图；求解器选型、任务中心接线和实验性 Linux Generation 部署衔接已实施。
 
 ## 待审提案
+
+- **CUR 预加载补丁。** 经档案 v2 部署包内 patchers 的写入与冲突规则待评审。默认配置合并及 `.pacnew` 延后。
 
 - **统一错误上报与依赖冲突展示（已接线，待发行包验收）。** 覆盖 EasyTier 下载、档案设置和 Thunderstore 安装。任务卡与日志通过事件编号关联，冲突卡显示相关依赖要求。
   1. **上报。** 保留 `HubError` 的类型与原因链。在操作边界生成事件 ID、操作与阶段、本地化摘要、可用操作和可分享详情。用同一个 ID 关联页面、任务中心和日志，提示可直接打开对应卡片。

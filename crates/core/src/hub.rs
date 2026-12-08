@@ -36,6 +36,7 @@ use crate::bridge::server::BridgeServer;
 mod bepinex;
 mod bridge_host;
 mod catalogues;
+mod cur;
 mod deployment_transaction;
 mod store_gc;
 pub use store_gc::{StoreGcCandidate, StoreGcPlan};

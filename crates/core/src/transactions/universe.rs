@@ -16,8 +16,12 @@ pub struct ExactRequirement {
 
 impl ExactRequirement {
     pub fn parse(value: &str) -> Result<Self, String> {
-        let (package, version) = thunderstore::dependency(value)
-            .ok_or_else(|| format!("Invalid exact dependency: {value}"))?;
+        let (package, version) = if value.starts_with(crate::cur::PREFIX) {
+            crate::cur::exact(value)
+        } else {
+            thunderstore::dependency(value)
+        }
+        .ok_or_else(|| format!("Invalid exact dependency: {value}"))?;
         Ok(Self {
             package: package.to_ascii_lowercase(),
             version: version.to_owned(),
@@ -50,6 +54,57 @@ pub struct CandidateUniverse {
 }
 
 impl CandidateUniverse {
+    pub(crate) fn build_cur(
+        before: &Profile,
+        index: &crate::cur::Index,
+        request: ExactRequirement,
+        external: Vec<VerifiedProvider>,
+        identities: &PackageIdentities,
+    ) -> Result<Self, String> {
+        let mut universe = Self::build(before, &[], vec![request.clone()], external, identities)?;
+        for release in index.available() {
+            let package = &release.package;
+            let mod_id = package.store_id();
+            let requested = package.id == request.package && package.version == request.version;
+            let old = before
+                .entries
+                .iter()
+                .find(|entry| entry.mod_id.eq_ignore_ascii_case(&mod_id));
+            if let Some(old) = old {
+                if old.source.as_deref() != Some(package.id.as_str()) {
+                    if requested {
+                        return Err(format!("Store ID already in use: {mod_id}"));
+                    }
+                    continue;
+                }
+                if requested && !old.enabled {
+                    return Err(format!("Enable {} before updating it", package.id));
+                }
+                if !requested || old.version == package.version {
+                    continue;
+                }
+                if HubVersion::parse(&package.version) <= HubVersion::parse(&old.version) {
+                    return Err(format!("Cannot downgrade {}", package.id));
+                }
+            }
+            universe.candidates.push(candidate(
+                ProfileEntry {
+                    mod_id,
+                    version: package.version.clone(),
+                    source: Some(package.id.clone()),
+                    automatic: !requested,
+                    dependencies: package.dependencies.clone(),
+                    cur: Some(package.relations.clone()),
+                    ..Default::default()
+                },
+                false,
+            )?);
+        }
+        universe.check_unique()?;
+        universe.record_cur_conflicts();
+        Ok(universe)
+    }
+
     pub fn build(
         before: &Profile,
         catalogue: &[Package],
@@ -145,7 +200,40 @@ impl CandidateUniverse {
         });
         universe.check_unique()?;
         universe.record_conflicts(identities);
+        universe.record_cur_conflicts();
         Ok(universe)
+    }
+
+    fn record_cur_conflicts(&mut self) {
+        let mut by_source = std::collections::BTreeMap::<_, Vec<_>>::new();
+        for (index, candidate) in self.candidates.iter().enumerate() {
+            if candidate.entry.enabled
+                && let Some(source) = candidate
+                    .entry
+                    .source
+                    .as_deref()
+                    .filter(|source| crate::cur::valid_id(source))
+            {
+                by_source.entry(source).or_default().push(index);
+            }
+        }
+        for (index, candidate) in self.candidates.iter().enumerate() {
+            if !candidate.entry.enabled {
+                continue;
+            }
+            if let Some(relations) = &candidate.entry.cur {
+                for other in relations
+                    .conflicts
+                    .iter()
+                    .filter_map(|source| by_source.get(source.as_str()))
+                    .flatten()
+                    .copied()
+                    .filter(|other| *other != index)
+                {
+                    self.conflicts.insert((index.min(other), index.max(other)));
+                }
+            }
+        }
     }
 
     fn check_unique(&self) -> Result<(), String> {
@@ -202,15 +290,49 @@ impl CandidateUniverse {
             .iter()
             .enumerate()
             .filter_map(|(id, candidate)| {
+                (candidate.provides.as_ref() == Some(requirement)
+                    || self.aliases(candidate).any(|alias| alias == *requirement))
+                .then_some(id)
+            })
+            .collect()
+    }
+
+    pub(crate) fn matching_direct(&self, requirement: &ExactRequirement) -> Vec<usize> {
+        self.candidates
+            .iter()
+            .enumerate()
+            .filter_map(|(id, candidate)| {
                 (candidate.provides.as_ref() == Some(requirement)).then_some(id)
             })
             .collect()
+    }
+
+    fn aliases<'a>(
+        &'a self,
+        candidate: &'a Candidate,
+    ) -> impl Iterator<Item = ExactRequirement> + 'a {
+        candidate
+            .entry
+            .cur
+            .as_ref()
+            .into_iter()
+            .filter(|_| {
+                candidate.entry.enabled
+                    && (!candidate.entry.automatic
+                        || candidate
+                            .provides
+                            .as_ref()
+                            .is_some_and(|package| self.requested.contains(package)))
+            })
+            .flat_map(|relations| &relations.provides)
+            .filter_map(|value| ExactRequirement::parse(value).ok())
     }
 
     pub fn validate(&self, selected: &[usize]) -> Result<TransactionPlan, String> {
         let mut seen = BTreeSet::new();
         let mut selected_ids = BTreeSet::new();
         let mut provided = BTreeSet::new();
+        let mut direct = BTreeSet::new();
         let mut requirements = Vec::new();
         let mut after = self.before.clone();
         after.entries.clear();
@@ -225,10 +347,12 @@ impl CandidateUniverse {
             }
             if let Some(exact) = &candidate.provides {
                 provided.insert(exact.clone());
+                direct.insert(exact.clone());
             }
+            provided.extend(self.aliases(candidate));
             requirements.extend(candidate.requirements.iter().cloned());
             let mut entry = candidate.entry.clone();
-            if !candidate.installed
+            if (!candidate.installed || candidate.entry.cur.is_some())
                 && self
                     .requested
                     .iter()
@@ -250,7 +374,7 @@ impl CandidateUniverse {
             }
         }
         for request in &self.requested {
-            if !provided.contains(request) {
+            if !direct.contains(request) {
                 return Err(format!(
                     "Requested version not selected: {}@{}",
                     request.package, request.version
@@ -303,20 +427,23 @@ fn candidate(entry: ProfileEntry, installed: bool) -> Result<Candidate, String> 
     let mut requirements = Vec::new();
     let mut provides = None;
     if entry.enabled
-        && let Some(package) = entry
-            .source
-            .as_deref()
-            .and_then(|source| source.strip_prefix(SOURCE_PREFIX))
+        && let Some(source) = entry.source.as_deref()
     {
-        provides = Some(ExactRequirement::parse(&format!(
-            "{package}-{}",
-            entry.version
-        ))?);
-        requirements = entry
-            .dependencies
-            .iter()
-            .map(|dependency| ExactRequirement::parse(dependency))
-            .collect::<Result<_, _>>()?;
+        let identity = if let Some(package) = source.strip_prefix(SOURCE_PREFIX) {
+            Some(format!("{package}-{}", entry.version))
+        } else if source.starts_with(crate::cur::PREFIX) {
+            Some(format!("{source}@{}", entry.version))
+        } else {
+            None
+        };
+        if let Some(identity) = identity {
+            provides = Some(ExactRequirement::parse(&identity)?);
+            requirements = entry
+                .dependencies
+                .iter()
+                .map(|dependency| ExactRequirement::parse(dependency))
+                .collect::<Result<_, _>>()?;
+        }
     }
     Ok(Candidate {
         entry,

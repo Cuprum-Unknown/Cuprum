@@ -67,8 +67,12 @@ impl<'a> Adapter<'a> {
         }
     }
 
-    fn exact(&self, requirement: &ExactRequirement) -> ConditionalRequirement {
-        let matches = self.universe.matching(requirement);
+    fn exact(&self, requirement: &ExactRequirement, direct: bool) -> ConditionalRequirement {
+        let matches = if direct {
+            self.universe.matching_direct(requirement)
+        } else {
+            self.universe.matching(requirement)
+        };
         let mut groups = BTreeMap::<String, Vec<usize>>::new();
         for index in matches {
             groups
@@ -91,8 +95,13 @@ impl<'a> Adapter<'a> {
             return self
                 .pool
                 .intern_version_set(
-                    self.pool
-                        .intern_package_name(format!("thunderstore.{}", requirement.package)),
+                    self.pool.intern_package_name(
+                        if requirement.package.starts_with(crate::cur::PREFIX) {
+                            requirement.package.clone()
+                        } else {
+                            format!("thunderstore.{}", requirement.package)
+                        },
+                    ),
                     Set::Exact(requirement.clone(), Vec::new()),
                 )
                 .into();
@@ -117,7 +126,7 @@ impl<'a> Adapter<'a> {
                 self.universe
                     .requested
                     .iter()
-                    .map(|request| self.exact(request)),
+                    .map(|request| self.exact(request, true)),
             )
             .collect()
     }
@@ -210,7 +219,7 @@ impl DependencyProvider for Adapter<'_> {
                     provider.requirement == **requirement && !provider.evidence.trim().is_empty()
                 })
             })
-            .map(|req| self.exact(req))
+            .map(|req| self.exact(req, false))
             .collect();
         let constrains = self
             .universe

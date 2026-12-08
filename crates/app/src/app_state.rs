@@ -4,6 +4,7 @@ pub mod batch;
 mod bepinex;
 mod bridge;
 mod bridge_install;
+mod cur;
 mod delete;
 mod github;
 mod install;

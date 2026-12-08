@@ -5,6 +5,7 @@ mod atomic;
 pub mod adopt;
 pub mod bridge;
 pub mod catalogs;
+pub mod cur;
 pub mod easytier;
 pub mod github;
 pub mod hub;
