@@ -143,7 +143,7 @@ fn context_action(
 
 fn copy_link(url: Option<String>, notice: Signal<String>) {
     if let Some(url) = url {
-        drop(set_clipboard(url));
+        drop(set_clipboard_text(url));
         notice.set(t!("nexus.link_copied"));
     }
 }
@@ -252,23 +252,22 @@ fn cover(
         CoverSize::Thumb => (43.0, ResizeMode::Cover),
         CoverSize::Detail => (60.0, ResizeMode::Contain),
     };
-    catalogue_cover(z, source, ui, height, fit)
+    catalogue_cover(z, source, ui, view().h(scaled(z, height)), fit)
 }
 
 pub(super) fn catalogue_cover(
     z: &Signal<u8>,
     source: impl Fn() -> Option<String> + 'static,
     ui: &Ui,
-    height: f32,
+    slot: View,
     fit: ResizeMode,
 ) -> View {
     let z = *z;
     let ui = ui.clone();
     let path = computed(move || source().and_then(|source| ui.catalogue_cover_path(&source)));
     let failed = signal(None::<String>);
-    view()
-        .w_full()
-        .h(scaled(&z, height))
+    slot.w_full()
+        .flex_shrink_0()
         .overflow_hidden()
         .bg(theme_color(SURFACE_RAISED))
         .child(
@@ -279,6 +278,7 @@ pub(super) fn catalogue_cover(
                 },
                 move || {
                     image(move || ImageSrc::from(path.get().unwrap_or_default()))
+                        .absolute()
                         .w_full()
                         .h_full()
                         .object_fit(fit)
@@ -287,6 +287,7 @@ pub(super) fn catalogue_cover(
             )
             .otherwise(move || {
                 view()
+                    .absolute()
                     .w_full()
                     .h_full()
                     .items_center()

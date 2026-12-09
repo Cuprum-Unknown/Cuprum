@@ -17,7 +17,7 @@ pub fn copy_button(
         true,
         move || {
             if let Some(text) = value() {
-                let result = set_clipboard(text);
+                let result = set_clipboard_text(text);
                 spawn(async move {
                     feedback.set(match result.await {
                         ClipboardWrite::Written => "task.copy_done",

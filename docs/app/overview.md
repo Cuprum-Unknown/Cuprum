@@ -1,6 +1,6 @@
 # 桌面应用
 
-运行入口为 `crates/app/src/lib.rs` 的 `App`，使用 `nsh.json` 声明的 Rust 模式。依赖版本以 [Cargo.toml](../../crates/app/Cargo.toml) 为准。页面、共享控件、导航和任务状态分别从这些入口查找：
+运行入口为 `crates/app/src/lib.rs` 的 `App`，使用 `nsh.json` 声明的 Rust 模式。依赖版本以 [Cargo.toml](../../crates/app/Cargo.toml) 为准；CLI 使用对应版本。NSH 0.9 起，Linux／Windows 的直接 Cargo 构建需显式启用 `webp`，以保留目录封面解码。页面、共享控件、导航和任务状态分别从这些入口查找：
 
 | 任务 | 源码 |
 | --- | --- |
@@ -17,4 +17,4 @@
 
 文案按语言放在 [英语](../../locales/en.yml)、[简体中文](../../locales/zh-CN.yml) 和 [日语](../../locales/ja.yml) 文件。各语言使用相同的文案键和命名占位符。新增语言时在 `locales/` 下以语言标签命名 YAML 文件，并更新[设置页的语言列表](../../crates/app/src/i18n.rs)。开发、测试和打包入口见[验证指南](../TEST-PLAN.md)。
 
-Thunderstore 结果使用与 Nexus 相同的网格列宽和封面渲染组件，方形图标按比例完整显示。当前结果页的封面由应用级工作队列加载、本地缓存，缺图不改变卡片尺寸；刷新或重新进入结果可重试失败图片，同一轮最多尝试一次。Thunderstore 的说明和更新日志在打开对应详情后读取。[文档状态](../../crates/app/src/app_state/thunderstore_docs.rs)按来源、包、精确版本和文档类型保存结果，只并发执行一份文档请求；失败可重试。模组的安装状态仍来自现有模组扫描和活动档案，成功应用后同一份刷新结果供浏览、CUR 和已安装页使用。
+[Thunderstore 结果](../../crates/app/src/pages/nexus/thunderstore.rs)独立计算网格列宽和上限，使用 1:1 图位完整展示包图标，简介最多两行；与 Nexus 只共用图片加载与占位渲染，不共用封面比例。当前结果页的封面由应用级工作队列加载、本地缓存，缺图不改变卡片尺寸；刷新或重新进入结果可重试失败图片，同一轮最多尝试一次。Thunderstore 的说明和更新日志在打开对应详情后读取。[文档状态](../../crates/app/src/app_state/thunderstore_docs.rs)按来源、包、精确版本和文档类型保存结果，只并发执行一份文档请求；失败可重试。模组的安装状态仍来自现有模组扫描和活动档案，成功应用后同一份刷新结果供浏览、CUR 和已安装页使用。

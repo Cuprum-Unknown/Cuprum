@@ -1,4 +1,4 @@
-use nsh_core::prelude::*;
+use nsh_core::{EllipsizeMode, prelude::*};
 
 use crate::app_state::{NEXUS_PAGE_SIZE, RemoteFilter, RemoteRow, Ui};
 use crate::components::{button, choice_button, focus_ring, pix, pix_c, scaled};
@@ -7,7 +7,6 @@ use crate::palette::*;
 use super::{
     ListPosition, ResultsPage,
     card::catalogue_cover,
-    catalogue_columns,
     layout::{DetailSelection, split_view},
 };
 
@@ -122,17 +121,51 @@ pub(super) fn catalogue(ui: &Ui, browse: Browse, wide: Memo<bool>) -> View {
     )
 }
 
+const CARD_GAP: f32 = 8.0;
+const CARD_MIN_WIDTH: f32 = 160.0;
+const CARD_MAX_WIDTH: f32 = 192.0;
+
+fn grid_columns(width: f32, zoom: u8) -> u16 {
+    let width = width / f32::from(zoom);
+    (((width + CARD_GAP) / (CARD_MIN_WIDTH + CARD_GAP)) as u16).clamp(1, 6)
+}
+
+fn grid_max_width(columns: u16) -> f32 {
+    let columns = f32::from(columns);
+    columns * CARD_MAX_WIDTH + (columns - 1.0) * CARD_GAP
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{grid_columns, grid_max_width};
+
+    #[test]
+    fn square_card_grid_accounts_for_gaps_and_zoom() {
+        assert_eq!(grid_columns(327.0, 1), 1);
+        assert_eq!(grid_columns(328.0, 1), 2);
+        assert_eq!(grid_columns(655.0, 2), 1);
+        assert_eq!(grid_columns(656.0, 2), 2);
+        assert_eq!(grid_columns(984.0, 3), 2);
+        assert_eq!(grid_columns(1600.0, 1), 6);
+        assert_eq!(grid_max_width(1), 192.0);
+        assert_eq!(grid_max_width(2), 392.0);
+    }
+}
+
 fn catalogue_list(ui: &Ui, browse: Browse) -> View {
     let z = ui.zoom;
     let busy = ui.thunderstore_refreshing;
     let all = ui.remote_all;
     let width = signal(0.0_f32);
+    let columns = computed(move || grid_columns(width.get(), z.get()));
     let artwork = ui.clone();
     effect(move || {
         let urls = if busy.get() {
             Vec::new()
         } else {
-            browse.rows.with(|rows| rows.iter().filter_map(cover_source).collect())
+            browse
+                .rows
+                .with(|rows| rows.iter().filter_map(cover_source).collect())
         };
         artwork.request_catalogue_covers(urls);
     });
@@ -179,8 +212,10 @@ fn catalogue_list(ui: &Ui, browse: Browse) -> View {
                     .child(
                         view()
                             .grid()
-                            .grid_cols(move || catalogue_columns(width.get(), z.get()))
-                            .gap(scaled(&z, 8.0))
+                            .grid_cols(move || columns.get())
+                            .w_full()
+                            .max_w(move || px(grid_max_width(columns.get()) * f32::from(z.get())))
+                            .gap(scaled(&z, CARD_GAP))
                             .child(each(
                                 browse.rows,
                                 |row| row.key.clone(),
@@ -302,7 +337,7 @@ fn card(ui: &Ui, item: ReadSignal<RemoteRow>, selection: DetailSelection) -> Vie
             &z,
             move || item.with(cover_source),
             ui,
-            101.0,
+            view().aspect_square(),
             ResizeMode::Contain,
         ))
         .child(card_info(&z, item))
@@ -361,7 +396,8 @@ fn card_info(z: &Signal<u8>, item: ReadSignal<RemoteRow>) -> View {
                 TEXT_MUTED,
                 &z,
             )
-            .truncate(),
+            .number_of_lines(2u32)
+            .text_overflow(EllipsizeMode::Tail),
         )
         .child(install_status(&z, item).truncate())
 }

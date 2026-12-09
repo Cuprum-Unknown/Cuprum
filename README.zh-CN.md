@@ -35,7 +35,7 @@
 
 ## 从源码构建
 
-需要稳定版 Rust、[nsh](https://nsh.dev) 0.8.1 和 `just`。Linux 构建需要 Clang，运行需要 GTK 4.14+。
+需要稳定版 Rust、[nsh](https://nsh.dev) 0.9.0 和 `just`。Linux 构建需要 Clang，运行需要 GTK 4.14+。
 
 ```sh
 git clone https://github.com/naroxeno/Cuprum.git
