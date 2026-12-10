@@ -4,12 +4,14 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use reqwest::Url;
+pub mod images;
 use serde::{Deserialize, Serialize};
 
 pub const PREFIX: &str = "cur:";
 pub(crate) const BRIDGE_ID: &str = "cur:cuprum/cuprumbridge";
 pub const INDEX_URL: &str =
     "https://raw.githubusercontent.com/Cuprum-Unknown/Cuprum-Store/main/cur/index.json";
+pub const MAX_DESCRIPTION_BYTES: usize = 16 * 1024;
 pub const MAX_INDEX_BYTES: u64 = 2 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +35,8 @@ pub struct Package {
     pub category: Category,
     pub source: String,
     pub license: String,
+    #[serde(default, deserialize_with = "description_field")]
+    pub description: Option<String>,
     #[serde(default)]
     pub fork_of: Option<String>,
     #[serde(default)]
@@ -116,6 +120,12 @@ impl Package {
             && valid_version(&self.version)
             && valid_text(&self.name, 128)
             && valid_text(&self.license, 128)
+            && self.description.as_ref().is_none_or(|text| {
+                text.len() <= MAX_DESCRIPTION_BYTES
+                    && !text
+                        .chars()
+                        .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+            })
             && clean_https(&self.source).is_some()
             && self.fork_of.as_ref().is_none_or(|upstream| {
                 (valid_id(upstream) && upstream != &self.id) || clean_https(upstream).is_some()
@@ -168,6 +178,12 @@ impl Publication {
                 .bytes()
                 .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
     }
+}
+
+fn description_field<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    String::deserialize(deserializer).map(Some)
 }
 
 fn valid_text(value: &str, max: usize) -> bool {

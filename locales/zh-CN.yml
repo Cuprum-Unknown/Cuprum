@@ -812,3 +812,7 @@ remote.gc_apply: "确认删除所列版本"
 remote.gc_summary: "{count} 个版本，预计释放 {size}；保留 {protected} 个版本"
 remote.gc_warning: "永久删除所列内容库版本。所有已知档案、部署快照及未完成操作中的引用均受保护；不会删除游戏文件。若曾在未列出的游戏目录使用同一内容库，请勿确认清理。"
 remote.gc_done: "已清理 {count} 个未使用版本。"
+
+cur.description: "描述"
+cur.load_image: "加载图片"
+cur.image_unavailable: "图片不可用"

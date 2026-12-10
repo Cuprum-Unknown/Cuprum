@@ -11,3 +11,7 @@ Cuprum-Store 的 `cur/index.json` 提供版本化的静态索引。测试期间�
 CuprumBridge 兼容既有的双 DLL ZIP。导入时核对插件 GUID、包版本与 Bridge 协议，继续部署到 `Plugins/CuprumBridge`，联机组件卡片按原路径识别。测试安装使用无 Bridge 的独立档案，已有其他来源占用该位置时安装中止。
 
 真实发布包的回归测试在临时档案里运行。将 `CUPRUM_CUR_TEST_INDEX` 和 `CUPRUM_CUR_TEST_ZIP` 设为测试索引和 ZIP 的本地路径，然后运行 `cargo test --locked -p cuprum-core --lib installs_the_published_bridge_as_the_only_test_package -- --ignored`。普通测试无需联网。
+
+v1 可选 `package.description` 是最大 16 KiB UTF-8 的 Markdown 字符串（允许换行、制表符）。旧索引可省略。GUI 使用 NSH TextView，HTML 按文字显示，不执行脚本或 CSS；仅通过既有 HTTPS 外部链接入口打开链接。描述折叠时不加载图片，点击图片加载按钮才通过 core 网络层获取。当前图片限制为 raw.githubusercontent.com 的 PNG，无凭据、查询、片段或非默认端口；同主机 HTTPS 重定向，最大 2 MiB、2048×2048。应用自有 CurDescriptionImages 缓存最多 64 个文件，满时拒绝新增；加载或解码失败保留替代文字。此限制不影响包安装。
+
+兼容方向：更新后的客户端可读旧 v1 索引，但旧客户端对未知字段严格拒绝，不能读取含 description 的新索引。先更新客户端，再接纳含 description 的公开索引条目。

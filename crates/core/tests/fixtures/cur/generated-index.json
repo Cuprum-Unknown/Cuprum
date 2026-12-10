@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "releases": [
+    {
+      "package": {
+        "id": "cur:alice/inventory-fix",
+        "version": "1.0.0",
+        "name": "Inventory Fix",
+        "category": "patch",
+        "source": "https://github.com/alice/inventory-fix",
+        "license": "MIT",
+        "dependencies": [],
+        "description": "# Inventory Fix\n\n- Fixes inventory behaviour.\n- See the [source](https://github.com/alice/inventory-fix).\n",
+        "relations": {
+          "provides": [],
+          "conflicts": []
+        }
+      },
+      "publication": {
+        "artifact": "https://github.com/test/example/releases/download/v1/fixture.zip",
+        "sha256": "c286b36cc68fc46f69d725edc202fc10e10307333b273fff198c3c6eb0e2920e",
+        "published_at": "2026-12-08T00:00:00Z"
+      }
+    }
+  ]
+}

@@ -61,42 +61,81 @@ pub(super) fn catalogue(ui: &Ui) -> View {
                 let snapshot = index.clone();
                 let preview = ui.clone();
                 let enabled = !ui.mod_files_busy();
+                let description = package.description.clone();
+                let detail_ui = ui.clone();
                 list = list.child(
                     view()
-                        .flex_row()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(scaled(&z, 6.0))
+                        .flex_col()
                         .child(
                             view()
-                                .flex_col()
-                                .flex_1()
-                                .child(pix(
+                                .flex_row()
+                                .flex_wrap()
+                                .items_center()
+                                .gap(scaled(&z, 6.0))
+                                .child(
+                                    view()
+                                        .flex_col()
+                                        .flex_1()
+                                        .child(pix(
+                                            move || {
+                                                let kind = match category {
+                                                    Category::Mod => t!("cur.kind_mod"),
+                                                    Category::Patch => t!("cur.kind_patch"),
+                                                    Category::Fork => t!("cur.kind_fork"),
+                                                };
+                                                upstream.as_ref().map_or_else(
+                                                    || format!("{title} · {kind}"),
+                                                    |id| format!("{title} · {kind} · {id}"),
+                                                )
+                                            },
+                                            12.0,
+                                            TEXT,
+                                            &z,
+                                        ))
+                                        .child(pix(
+                                            move || attribution.clone(),
+                                            10.0,
+                                            TEXT_MUTED,
+                                            &z,
+                                        )),
+                                )
+                                .child(button(
+                                    &z,
+                                    move || t!("cur.preview"),
+                                    enabled,
                                     move || {
-                                        let kind = match category {
-                                            Category::Mod => t!("cur.kind_mod"),
-                                            Category::Patch => t!("cur.kind_patch"),
-                                            Category::Fork => t!("cur.kind_fork"),
-                                        };
-                                        upstream.as_ref().map_or_else(
-                                            || format!("{title} · {kind}"),
-                                            |id| format!("{title} · {kind} · {id}"),
+                                        preview.preview_cur(
+                                            snapshot.clone(),
+                                            id.clone(),
+                                            version.clone(),
                                         )
                                     },
-                                    12.0,
-                                    TEXT,
-                                    &z,
-                                ))
-                                .child(pix(move || attribution.clone(), 10.0, TEXT_MUTED, &z)),
+                                )),
                         )
-                        .child(button(
-                            &z,
-                            move || t!("cur.preview"),
-                            enabled,
-                            move || {
-                                preview.preview_cur(snapshot.clone(), id.clone(), version.clone())
-                            },
-                        )),
+                        .child(dynamic(move || {
+                            let body = description.clone()?;
+                            let detail_ui = detail_ui.clone();
+                            let expanded = signal(false);
+                            Some(
+                                view()
+                                    .flex_col()
+                                    .child(button(
+                                        &z,
+                                        move || t!("cur.description"),
+                                        true,
+                                        move || expanded.update(|v| *v = !*v),
+                                    ))
+                                    .child(when(
+                                        move || expanded.get(),
+                                        move || {
+                                            crate::components::markdown(
+                                                detail_ui.clone(),
+                                                body.clone().into(),
+                                            )
+                                        },
+                                    )),
+                            )
+                        })),
                 );
             }
             list

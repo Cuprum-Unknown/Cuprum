@@ -1,6 +1,8 @@
 //! Shared pixel controls, typography and motion.
 mod clipboard;
 mod fx;
+mod markdown;
+pub(crate) use markdown::markdown;
 mod widgets;
 
 pub(crate) use clipboard::copy_button;

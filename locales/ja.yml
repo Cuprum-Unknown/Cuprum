@@ -812,3 +812,7 @@ remote.gc_apply: "一覧のバージョンを削除"
 remote.gc_summary: "{count} 件、約 {size}、保護対象 {protected} 件"
 remote.gc_warning: "一覧のライブラリを完全に削除します。既知のプロファイル、配置スナップショット、未完了の操作からの参照は保護されます。ゲームファイルは削除しません。一覧外のゲームフォルダーが同じライブラリを使用している場合は実行しないでください。"
 remote.gc_done: "未使用バージョンを {count} 件削除しました。"
+
+cur.description: "説明"
+cur.load_image: "画像を読み込む"
+cur.image_unavailable: "画像を表示できません"
