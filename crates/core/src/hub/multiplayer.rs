@@ -98,39 +98,39 @@ impl Hub {
     }
 
     pub fn tunnel_state(&mut self) -> TunnelState {
-        if self.tunnel_started.is_none() {
-            return TunnelState::Idle;
-        }
-        let Some(tunnel) = self.tunnel.as_mut() else {
-            return TunnelState::Idle;
-        };
-        if !tunnel.is_alive() {
-            return TunnelState::Failed(
-                "The EasyTier core exited. Open the log for the reason.".to_owned(),
-            );
-        }
-        let role = tunnel.role();
+        self.poll_tunnel().0
+    }
 
-        let candidate = match tunnel.poll() {
-            Ok(candidate) => candidate,
-            Err(error) => return TunnelState::Failed(error.to_string()),
+    pub fn poll_tunnel(&mut self) -> (TunnelState, Vec<EasyTierMember>) {
+        let Some(tunnel) = self.tunnel.as_mut() else {
+            return (
+                self.tunnel_failure
+                    .clone()
+                    .map_or(TunnelState::Idle, TunnelState::Failed),
+                Vec::new(),
+            );
         };
-        if role == Role::Guest
+        let role = tunnel.role();
+        let (candidate, peers) = match tunnel.poll_snapshot() {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                let reason = error.to_string();
+                self.fail_multiplayer(reason.clone());
+                return (TunnelState::Failed(reason), Vec::new());
+            }
+        };
+        let state = if role == Role::Guest
             && let (Some(host), Some((local_port, port))) = (&candidate, tunnel.forwarded_ports())
         {
-            return TunnelState::Connected {
+            TunnelState::Connected {
                 virtual_ip: host.address,
                 port,
                 local_port: Some(local_port),
-            };
-        }
-        let port = tunnel.port();
-        let peers = if candidate.is_none() && role == Role::Host {
-            tunnel.peers().map(|peers| peers.len()).unwrap_or(0)
+            }
         } else {
-            0
+            Self::polled_tunnel_state(role, tunnel.port(), peers.len())
         };
-        Self::polled_tunnel_state(role, port, peers)
+        (state, peers)
     }
 
     pub fn start_host(&mut self, port: u16) -> Result<String, HubError> {
@@ -145,7 +145,6 @@ impl Hub {
         let tunnel = self.start_tunnel(room, Role::Host, choice.port)?;
         self.tunnel = Some(tunnel);
         self.room = Some(room);
-        self.tunnel_started = Some(Instant::now());
         self.remember_room(RoomRole::Host, &code);
         self.logs.activity(
             "Multiplayer",
@@ -161,10 +160,8 @@ impl Hub {
         let tunnel = self.start_tunnel(room, Role::Guest, port)?;
         self.tunnel = Some(tunnel);
         self.room = Some(room);
-        self.tunnel_started = Some(Instant::now());
         self.remember_room(RoomRole::Guest, &code);
-        self.logs
-            .activity("Multiplayer", "Joined a room.");
+        self.logs.activity("Multiplayer", "Joined a room.");
         Ok(code)
     }
 
@@ -247,7 +244,15 @@ impl Hub {
             tunnel.stop();
         }
         self.room = None;
-        self.tunnel_started = None;
+        self.tunnel_failure = None;
+        self.port_watch.reset();
+    }
+
+    fn fail_multiplayer(&mut self, reason: String) {
+        self.stop_multiplayer();
+        self.logs
+            .error("Multiplayer", &io::Error::other(reason.clone()));
+        self.tunnel_failure = Some(reason);
     }
 
     pub fn restart_host_port(&mut self, port: u16) -> Result<String, HubError> {
@@ -276,16 +281,12 @@ impl Hub {
                 &io::Error::other(format!("Could not move the tunnel to port {port}: {error}")),
             );
             if let Err(rollback) = tunnel.restart(old_port) {
-                self.logs.error(
-                    "Multiplayer",
-                    &io::Error::other(format!(
-                        "Could not restore the tunnel on port {old_port}: {rollback}"
-                    )),
-                );
+                self.fail_multiplayer(format!(
+                    "Could not restore the tunnel on port {old_port}: {rollback}"
+                ));
             }
             return Err(HubError::Tunnel(error));
         }
-        self.tunnel_started = Some(Instant::now());
         self.logs
             .activity("Multiplayer", &format!("Moved the room to port {port}."));
         Ok(code)
@@ -380,35 +381,4 @@ impl Hub {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_connected_host_reports_the_tunnel_port() {
-        let state = Hub::polled_tunnel_state(Role::Host, 25566, 2);
-        assert_eq!(
-            state,
-            TunnelState::Connected {
-                virtual_ip: Ipv4Addr::new(10, 144, 144, 1),
-                port: 25566,
-                local_port: None,
-            }
-        );
-    }
-
-    #[test]
-    fn a_host_alone_is_still_waiting() {
-        assert_eq!(
-            Hub::polled_tunnel_state(Role::Host, 25565, 1),
-            TunnelState::WaitingPeer
-        );
-    }
-
-    #[test]
-    fn a_guest_without_a_forward_is_waiting() {
-        assert_eq!(
-            Hub::polled_tunnel_state(Role::Guest, 25565, 3),
-            TunnelState::WaitingPeer
-        );
-    }
-}
+mod tests;

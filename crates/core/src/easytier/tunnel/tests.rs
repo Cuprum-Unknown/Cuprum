@@ -125,19 +125,25 @@ fn fake_core(
     args: &std::path::Path,
     executable: bool,
 ) -> std::path::PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let core = dir.join("fake-core.sh");
     let script = format!(
         r#"#!/bin/sh
 printf '%s\n' "$@" > '{}'
-sleep 30
+exec sleep 30
 "#,
         args.display()
     );
-    std::fs::write(&core, script).unwrap();
-    let mode = if executable { 0o755 } else { 0o644 };
-    std::fs::set_permissions(&core, std::fs::Permissions::from_mode(mode)).unwrap();
+    write_script(&core, &script, executable);
     core
+}
+
+#[cfg(unix)]
+fn write_script(path: &std::path::Path, script: &str, executable: bool) {
+    use std::os::unix::fs::PermissionsExt;
+
+    std::fs::write(path, script).unwrap();
+    let mode = if executable { 0o755 } else { 0o644 };
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
 }
 
 #[cfg(unix)]
@@ -161,11 +167,20 @@ fn wait_for_arguments(path: &std::path::Path, needle: &str) -> Vec<String> {
 
 #[cfg(unix)]
 fn host_tunnel(dir: &std::path::Path, core: &std::path::Path) -> Tunnel {
+    let cli = dir.join("fake-cli.sh");
+    write_script(
+        &cli,
+        r#"#!/bin/sh
+hostname=$(sed -n '/^cuprum-host-/p' "${0%/*}/args.txt") || exit 1
+printf '[{"hostname":"%s","ipv4":"10.144.144.1","cost":"Local","nat_type":"Unknown"}]\n' "$hostname"
+"#,
+        true,
+    );
     let logs = std::sync::Arc::new(crate::logs::Logs::start(dir));
     Tunnel::start(
         TunnelConfig {
             core: core.to_path_buf(),
-            cli: core.to_path_buf(),
+            cli,
             room: room(),
             role: Role::Host,
             port: PORT,
@@ -257,8 +272,6 @@ fn restart_failure_keeps_the_old_port() {
 #[cfg(unix)]
 #[test]
 fn guest_discovers_and_retargets_without_reserving_the_hosts_port() {
-    use std::os::unix::fs::PermissionsExt;
-
     let occupied = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let host_port = occupied.local_addr().unwrap().port();
     let dir = restart_dir("guest-retarget");
@@ -266,8 +279,11 @@ fn guest_discovers_and_retargets_without_reserving_the_hosts_port() {
     let core = fake_core(&dir, &args, true);
     let peers = dir.join("peers.json");
     let cli = dir.join("fake-cli.sh");
-    std::fs::write(&cli, format!("#!/bin/sh\ncat '{}'\n", peers.display())).unwrap();
-    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_script(
+        &cli,
+        &format!("#!/bin/sh\ncat '{}'\n", peers.display()),
+        true,
+    );
     let advertise = |port| {
         std::fs::write(&peers, format!(
             r#"[{{"route":[{{"hostname":"cuprum-host-{port}","ipv4":"10.42.0.7","cost":"1 ms","nat_type":"Unknown"}}]}}]"#
@@ -288,14 +304,21 @@ fn guest_discovers_and_retargets_without_reserving_the_hosts_port() {
     )
     .unwrap();
     assert!(tunnel.poll().unwrap().is_none());
-    let (local, remote) = tunnel.forwarded_ports().unwrap();
-    assert_eq!(remote, host_port);
+    assert_eq!(tunnel.forwarded_ports(), None);
+    let local = tunnel.local_port.unwrap();
     assert_ne!(local, host_port);
     wait_for_arguments(
         &args,
         &format!("--port-forward=udp://127.0.0.1:{local}/10.42.0.7:{host_port}"),
     );
+    let local_address = (Ipv4Addr::LOCALHOST, local);
+    assert!(tunnel.poll().unwrap().is_none());
+    let tcp = TcpListener::bind(local_address).unwrap();
+    assert!(tunnel.poll().unwrap().is_none());
+    let udp = UdpSocket::bind(local_address).unwrap();
     assert!(tunnel.poll().unwrap().is_some());
+    assert_eq!(tunnel.forwarded_ports(), Some((local, host_port)));
+    drop((tcp, udp));
 
     let next = if host_port == 24444 { 24445 } else { 24444 };
     advertise(next);
@@ -304,6 +327,8 @@ fn guest_discovers_and_retargets_without_reserving_the_hosts_port() {
         &args,
         &format!("--port-forward=udp://127.0.0.1:{local}/10.42.0.7:{next}"),
     );
+    let _tcp = TcpListener::bind(local_address).unwrap();
+    let _udp = UdpSocket::bind(local_address).unwrap();
     assert!(tunnel.poll().unwrap().is_some());
     assert_eq!(tunnel.forwarded_ports(), Some((local, next)));
 

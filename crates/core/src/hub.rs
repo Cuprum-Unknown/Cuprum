@@ -4,7 +4,6 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
 
 use chrono::Utc;
 
@@ -81,7 +80,7 @@ pub struct Hub {
     multiplayer: MultiplayerState,
     tunnel: Option<Tunnel>,
     room: Option<RoomCode>,
-    tunnel_started: Option<Instant>,
+    tunnel_failure: Option<String>,
     port_watch: PortWatch,
     bridge: Option<BridgeServer>,
     bridge_seen_game: bool,
@@ -187,7 +186,7 @@ impl Hub {
             multiplayer,
             tunnel: None,
             room: None,
-            tunnel_started: None,
+            tunnel_failure: None,
             port_watch: PortWatch::new(),
             bridge: None,
             bridge_seen_game: false,

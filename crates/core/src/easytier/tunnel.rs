@@ -1,9 +1,11 @@
-//! EasyTier tunnel facade. Guests replace the core when the forwarding destination changes, because this crate has no EasyTier gRPC linkage.
+//! EasyTier tunnel lifecycle, host discovery and loopback forwarding readiness.
 
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, UdpSocket};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use crate::easytier::argument::{Argument, PortForward, Proto};
 use crate::easytier::process::{EasyTierProcess, LaunchConfig, ProcessError, spawn};
@@ -20,6 +22,9 @@ pub const DEFAULT_RELAYS: [&str; 4] = [
 
 const HOST_ADDRESS: Ipv4Addr = Ipv4Addr::new(10, 144, 144, 1);
 const STATUS_MESSAGE: &str = "cannot parse the EasyTier peer list";
+const CORE_EXITED: &str = "The EasyTier core exited. Open the log for the reason.";
+const READY_TIMEOUT: Duration = Duration::from_secs(6);
+const STARTUP_RETRY: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
@@ -99,7 +104,16 @@ pub(crate) fn guest_arguments(
     arguments
 }
 
-fn local_forward_port() -> io::Result<u16> {
+fn local_forward_port(preferred: Option<u16>) -> io::Result<u16> {
+    if let Some(port) = preferred {
+        let address = (Ipv4Addr::LOCALHOST, port);
+        if TcpListener::bind(address)
+            .and_then(|_tcp| UdpSocket::bind(address))
+            .is_ok()
+        {
+            return Ok(port);
+        }
+    }
     for _ in 0..16 {
         let tcp = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let port = tcp.local_addr()?.port();
@@ -113,6 +127,14 @@ fn local_forward_port() -> io::Result<u16> {
         io::ErrorKind::AddrInUse,
         "no local TCP/UDP forwarding port",
     ))
+}
+
+fn forward_is_listening(port: u16) -> bool {
+    let address = (Ipv4Addr::LOCALHOST, port);
+    // EasyTier 2.6.4 registers the instance RPC after binding its startup forwards.
+    // The socket probes also catch custom builds that silently omit forwarding.
+    matches!(TcpListener::bind(address), Err(error) if error.kind() == io::ErrorKind::AddrInUse)
+        && matches!(UdpSocket::bind(address), Err(error) if error.kind() == io::ErrorKind::AddrInUse)
 }
 
 fn base_arguments(room: &RoomCode, relays: &[String]) -> Vec<Argument> {
@@ -140,6 +162,7 @@ pub struct Tunnel {
     missed_host: u8,
     missed_rpc: u8,
     last_remote: Option<SocketAddr>,
+    forward_deadline: Option<Instant>,
     logs: Arc<Logs>,
 }
 
@@ -165,7 +188,7 @@ impl Tunnel {
             },
             Arc::clone(&logs),
         )?;
-        Ok(Self {
+        let tunnel = Self {
             process,
             role,
             port,
@@ -178,8 +201,13 @@ impl Tunnel {
             missed_host: 0,
             missed_rpc: 0,
             last_remote: None,
+            forward_deadline: None,
             logs,
-        })
+        };
+        if role == Role::Host {
+            tunnel.wait_for_host(port)?;
+        }
+        Ok(tunnel)
     }
 
     pub fn restart(&mut self, port: u16) -> Result<(), TunnelError> {
@@ -188,16 +216,61 @@ impl Tunnel {
             Role::Guest => guest_arguments(&self.room, &self.relays, port, None),
         };
         self.replace_process(arguments)?;
+        if self.role == Role::Host
+            && let Err(error) = self.wait_for_host(port)
+        {
+            self.process.kill();
+            return Err(error);
+        }
         self.port = port;
         self.host = None;
         self.local_port = None;
         self.missed_host = 0;
         self.last_remote = None;
+        self.forward_deadline = None;
         Ok(())
+    }
+
+    fn wait_for_host(&self, port: u16) -> Result<(), TunnelError> {
+        let deadline = Instant::now() + READY_TIMEOUT;
+        let expected = host_hostname(port);
+        loop {
+            if !self.is_alive() {
+                return Err(TunnelError::Status(CORE_EXITED.to_owned()));
+            }
+            let peers = self.parse_members(
+                self.process
+                    .peers_json_with_timeout(deadline.saturating_duration_since(Instant::now())),
+            );
+            let reason = match peers {
+                Ok(peers)
+                    if peers.iter().any(|peer| {
+                        peer.is_local
+                            && peer.hostname == expected
+                            && peer.address == Some(HOST_ADDRESS)
+                    }) && self.is_alive() =>
+                {
+                    return Ok(());
+                }
+                Ok(_) => "the expected local host was absent from the peer list".to_owned(),
+                Err(error) => error.to_string(),
+            };
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(TunnelError::Status(format!(
+                    "EasyTier did not become ready for host port {port}: {reason}"
+                )));
+            }
+            thread::sleep(STARTUP_RETRY.min(remaining));
+        }
     }
 
     fn replace_process(&mut self, arguments: Vec<Argument>) -> Result<(), TunnelError> {
         self.process.kill();
+        self.spawn_replacement(arguments)
+    }
+
+    fn spawn_replacement(&mut self, arguments: Vec<Argument>) -> Result<(), TunnelError> {
         self.missed_rpc = 0;
         self.process = spawn(
             LaunchConfig {
@@ -214,19 +287,43 @@ impl Tunnel {
         if self.role == Role::Host {
             return Ok(None);
         }
-        let peers = match self.members() {
+        self.poll_snapshot().map(|(host, _)| host)
+    }
+
+    pub(crate) fn poll_snapshot(
+        &mut self,
+    ) -> Result<(Option<HostCandidate>, Vec<EasyTierMember>), TunnelError> {
+        if !self.is_alive() {
+            return Err(TunnelError::Status(CORE_EXITED.to_owned()));
+        }
+        let result = self.members();
+        if !self.is_alive() {
+            return Err(TunnelError::Status(CORE_EXITED.to_owned()));
+        }
+        let peers = match result {
             Ok(peers) => {
                 self.missed_rpc = 0;
                 peers
             }
             Err(_) if self.missed_rpc < 2 => {
                 self.missed_rpc += 1;
-                return Ok(self.host.clone());
+                return Ok((self.host.clone(), Vec::new()));
             }
             Err(error) => return Err(error),
         };
+        let host = match self.role {
+            Role::Host => None,
+            Role::Guest => self.update_guest(&peers)?,
+        };
+        Ok((host, peers))
+    }
+
+    fn update_guest(
+        &mut self,
+        peers: &[EasyTierMember],
+    ) -> Result<Option<HostCandidate>, TunnelError> {
         let port_override = (self.port != 0).then_some(self.port);
-        let discovered = match discover_host(&peers, port_override) {
+        let discovered = match discover_host(peers, port_override) {
             Ok(discovered) => discovered,
             Err(()) => {
                 self.process.kill();
@@ -240,32 +337,48 @@ impl Tunnel {
             self.missed_host = self.missed_host.saturating_add(1);
             if self.missed_host >= 3 && self.last_remote.take().is_some() {
                 self.host = None;
+                self.forward_deadline = None;
                 self.replace_process(guest_arguments(&self.room, &self.relays, 0, None))?;
             }
             return Ok(self.host.clone());
         };
         self.missed_host = 0;
         let remote = SocketAddr::from((host.address, remote_port));
-        let unchanged = self.last_remote == Some(remote);
-        if !unchanged {
-            let local_port = match self.local_port {
-                Some(port) => port,
-                None => {
-                    local_forward_port().map_err(|error| TunnelError::Status(error.to_string()))?
-                }
-            };
-            let arguments = guest_arguments(&self.room, &self.relays, local_port, Some(remote));
-            self.replace_process(arguments)?;
-            self.local_port = Some(local_port);
-            self.last_remote = Some(remote);
-            self.host = None;
+        if self.last_remote != Some(remote) {
+            self.start_guest_forward(remote)?;
             return Ok(None);
+        }
+        if let (Some(deadline), Some(port)) = (self.forward_deadline, self.local_port) {
+            if !forward_is_listening(port) {
+                if Instant::now() < deadline {
+                    return Ok(None);
+                }
+                return Err(TunnelError::Status(format!(
+                    "EasyTier TCP/UDP forwarding did not become ready on 127.0.0.1:{port}."
+                )));
+            }
+            self.forward_deadline = None;
         }
         self.host = Some(host.clone());
         Ok(Some(host))
     }
 
+    fn start_guest_forward(&mut self, remote: SocketAddr) -> Result<(), TunnelError> {
+        self.process.kill();
+        self.host = None;
+        let local_port = local_forward_port(self.local_port).map_err(|error| {
+            TunnelError::Status(format!("Could not find a free forwarding port: {error}"))
+        })?;
+        let arguments = guest_arguments(&self.room, &self.relays, local_port, Some(remote));
+        self.spawn_replacement(arguments)?;
+        self.local_port = Some(local_port);
+        self.last_remote = Some(remote);
+        self.forward_deadline = Some(Instant::now() + READY_TIMEOUT);
+        Ok(())
+    }
+
     pub fn forwarded_ports(&self) -> Option<(u16, u16)> {
+        self.host.as_ref()?;
         Some((self.local_port?, self.last_remote?.port()))
     }
 
@@ -294,13 +407,14 @@ impl Tunnel {
     }
 
     fn members(&self) -> Result<Vec<EasyTierMember>, TunnelError> {
-        let json = self
-            .process
-            .peers_json()
-            .map_err(|source| TunnelError::Io {
-                path: self.cli.clone(),
-                source,
-            })?;
+        self.parse_members(self.process.peers_json())
+    }
+
+    fn parse_members(&self, json: io::Result<String>) -> Result<Vec<EasyTierMember>, TunnelError> {
+        let json = json.map_err(|source| TunnelError::Io {
+            path: self.cli.clone(),
+            source,
+        })?;
         parse_peers(&json).ok_or_else(|| TunnelError::Status(STATUS_MESSAGE.to_owned()))
     }
 }

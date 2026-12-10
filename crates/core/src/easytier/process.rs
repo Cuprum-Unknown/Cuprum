@@ -13,6 +13,8 @@ use crate::easytier::argument::{Argument, command_arguments};
 use crate::easytier::ports::PortRequest;
 use crate::logs::Logs;
 
+mod cli;
+
 const AREA: &str = "EasyTier";
 const EXIT_LINES: usize = 500;
 const POLL: Duration = Duration::from_millis(100);
@@ -161,41 +163,6 @@ impl EasyTierProcess {
         let mut child = lock(self.child.as_ref());
         let _ = child.kill();
         let _ = child.wait();
-    }
-
-    pub fn peers_json(&self) -> io::Result<String> {
-        let output = self.cli_command().output()?;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(io::Error::other(format!(
-                "{}: easytier-cli exited with {:?}: {}",
-                self.cli.display(),
-                output.status.code(),
-                stderr.trim()
-            )));
-        }
-        String::from_utf8(output.stdout).map_err(|error| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("{}: {error}", self.cli.display()),
-            )
-        })
-    }
-
-    fn cli_command(&self) -> Command {
-        let mut command = Command::new(&self.cli);
-        let rpc = format!("127.0.0.1:{}", self.rpc);
-        command
-            .args(["-p", &rpc, "-o", "json", "peer", "list"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(CREATE_NO_WINDOW);
-        }
-        command
     }
 }
 

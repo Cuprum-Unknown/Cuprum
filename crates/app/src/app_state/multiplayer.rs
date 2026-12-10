@@ -363,11 +363,8 @@ impl Ui {
                     let mut hub = probe
                         .lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    (
-                        hub.tunnel_state(),
-                        hub.tunnel_peers().unwrap_or_default(),
-                        hub.host_tunnel_port(),
-                    )
+                    let (state, peers) = hub.poll_tunnel();
+                    (state, peers, hub.host_tunnel_port())
                 })
                 .await;
                 let Ok((state, peers, host_port)) = snapshot else {
