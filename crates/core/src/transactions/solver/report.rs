@@ -1,6 +1,6 @@
 //! Owned conflict evidence from the solver graph, before its IDs go out of scope.
 
-use super::{Adapter, ExactRequirement, Set};
+use super::{Adapter, DependencyRequirement, Set};
 use resolvo::conflict::{Conflict, ConflictCause as SolverCause, ConflictEdge, ConflictNode};
 use resolvo::{Interner, Requirement, SolvableId, Solver, runtime::AsyncRuntime};
 use std::collections::BTreeSet;
@@ -17,7 +17,7 @@ pub struct ConflictPackage {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ConflictRequirement {
     pub from: Option<ConflictPackage>,
-    pub needs: ExactRequirement,
+    pub needs: DependencyRequirement,
     pub missing: bool,
 }
 
@@ -74,7 +74,7 @@ pub(super) fn from_conflict<RT: AsyncRuntime>(
                     Requirement::Union(id) => adapter.version_sets_in_union(id).collect(),
                 };
                 for set in sets {
-                    if let Set::Exact(needs, _) = adapter.pool.resolve_version_set(set) {
+                    if let Set::Matches(needs, _) = adapter.pool.resolve_version_set(set) {
                         requirements.insert(ConflictRequirement {
                             from: source.clone(),
                             needs: needs.clone(),

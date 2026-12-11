@@ -1,9 +1,10 @@
-//! Pure profile changes and exact dependency edges; no deployment or version selection.
+//! Profile changes and dependency edges; no deployment or version selection.
 use crate::profiles::{Profile, ProfileEntry};
 use crate::thunderstore::{self, SOURCE_PREFIX};
 use crate::version::HubVersion;
 use std::collections::BTreeMap;
 
+mod requirement;
 pub mod solver;
 pub mod universe;
 
@@ -194,28 +195,37 @@ fn dependency_edges(profile: &Profile) -> Vec<DependencyEdge> {
         .collect()
 }
 
+type CurProviders<'a> = BTreeMap<&'a str, Vec<(&'a str, &'a str)>>;
+
 pub(crate) fn cur_edges(profile: &Profile) -> Vec<DependencyEdge> {
-    let entries = profile
-        .entries
-        .iter()
-        .filter(|entry| entry.enabled && entry.source.as_deref().is_some_and(crate::cur::valid_id));
-    let mut providers = BTreeMap::new();
-    for entry in entries.clone().filter(|entry| !entry.automatic) {
-        if let Some(relations) = &entry.cur {
-            for exact in &relations.provides {
+    let entries = profile.entries.iter().filter_map(|entry| {
+        let source = entry.source.as_deref()?;
+        (entry.enabled && crate::cur::valid_id(source)).then_some((source, entry))
+    });
+    let mut providers = CurProviders::new();
+    for (source, entry) in entries.clone() {
+        providers
+            .entry(source)
+            .or_default()
+            .push((&entry.version, &entry.mod_id));
+    }
+    for (source, entry) in entries.clone().filter(|(_, entry)| !entry.automatic) {
+        for (alias, version) in entry
+            .cur
+            .iter()
+            .flat_map(|relations| &relations.provides)
+            .filter_map(|value| crate::cur::exact(value))
+        {
+            if alias != source {
                 providers
-                    .entry(exact.clone())
-                    .or_insert(entry.mod_id.clone());
+                    .entry(alias)
+                    .or_default()
+                    .push((version, &entry.mod_id));
             }
         }
     }
-    for entry in entries.clone() {
-        if let Some(source) = &entry.source {
-            providers.insert(format!("{source}@{}", entry.version), entry.mod_id.clone());
-        }
-    }
     entries
-        .flat_map(|entry| {
+        .flat_map(|(_, entry)| {
             let providers = &providers;
             entry
                 .dependencies
@@ -223,18 +233,47 @@ pub(crate) fn cur_edges(profile: &Profile) -> Vec<DependencyEdge> {
                 .map(move |requirement| DependencyEdge {
                     dependent: entry.mod_id.clone(),
                     requirement: requirement.clone(),
-                    state: if crate::cur::exact(requirement).is_none() {
-                        DependencyState::Invalid
-                    } else if let Some(provider) = providers.get(requirement) {
-                        DependencyState::Matched {
-                            provider: provider.clone(),
-                        }
-                    } else {
-                        DependencyState::NoManagedProvider
-                    },
+                    state: cur_dependency_state(requirement, providers),
                 })
         })
         .collect()
+}
+
+fn cur_dependency_state(raw: &str, providers: &CurProviders<'_>) -> DependencyState {
+    let Some(requirement) = crate::cur::Dependency::parse(raw) else {
+        return DependencyState::Invalid;
+    };
+    let name = requirement.package();
+    if let Some((matches, version)) = requirement.system_match() {
+        return if matches {
+            DependencyState::ExternalVerified {
+                evidence: format!("{name}@{version}"),
+            }
+        } else {
+            DependencyState::VersionMismatch {
+                provider: name.to_owned(),
+                installed: version,
+            }
+        };
+    }
+    let Some(candidates) = providers.get(name) else {
+        return DependencyState::NoManagedProvider;
+    };
+    if let Some(&(_, provider)) = candidates
+        .iter()
+        .find(|(version, _)| requirement.matches(name, version))
+    {
+        return DependencyState::Matched {
+            provider: provider.to_owned(),
+        };
+    }
+    candidates.first().map_or(
+        DependencyState::NoManagedProvider,
+        |&(version, provider)| DependencyState::VersionMismatch {
+            provider: provider.to_owned(),
+            installed: version.to_owned(),
+        },
+    )
 }
 
 #[cfg(test)]

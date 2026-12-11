@@ -63,7 +63,10 @@ impl Hub {
         let mut external = std::collections::BTreeMap::new();
         for edge in current.dependencies {
             if edge.requirement.starts_with(PREFIX)
-                || matches!(edge.state, DependencyState::Matched { .. })
+                || matches!(
+                    edge.state,
+                    DependencyState::Matched { .. } | DependencyState::ExternalVerified { .. }
+                )
             {
                 continue;
             }

@@ -1,6 +1,6 @@
 //! Localized explanation based on conflict evidence.
 
-use cuprum_core::thunderstore::Package;
+use cuprum_core::thunderstore::{Package, SOURCE_PREFIX};
 use cuprum_core::transactions::solver::{
     ConflictCause, ConflictPackage, ConflictReport, ConflictRequirement,
 };
@@ -76,13 +76,13 @@ fn conflict_lines(packages: &[Package], report: &ConflictReport) -> Vec<(String,
         let ConflictCause::SamePackage(left, right) = cause else {
             return None;
         };
-        let required = |package| {
+        let required = |package, other| {
             report
                 .requirements
                 .iter()
-                .find(|edge| matches_version(edge, package))
+                .find(|edge| matches_version(edge, package) && !matches_version(edge, other))
         };
-        Some((left, required(left)?, required(right)?))
+        Some((left, required(left, right)?, required(right, left)?))
     });
     let reason = if let Some((package, first, second)) = version_conflict {
         let mut requirements = [first, second];
@@ -97,8 +97,8 @@ fn conflict_lines(packages: &[Package], report: &ConflictReport) -> Vec<(String,
         lines.push((requirement(packages, edge), TEXT));
         t!(
             "report.missing_version",
-            name = package_name(packages, &edge.needs.package),
-            version = public_label(&edge.needs.version)
+            name = package_name(packages, edge.needs.package()),
+            version = public_label(edge.needs.version_label())
         )
     } else if let Some((first, second)) = report.causes.iter().find_map(|cause| match cause {
         ConflictCause::Incompatible(left, right) => Some((left, right)),
@@ -127,16 +127,16 @@ fn conflict_lines(packages: &[Package], report: &ConflictReport) -> Vec<(String,
 }
 
 fn matches_version(edge: &ConflictRequirement, package: &ConflictPackage) -> bool {
-    package
-        .id
-        .strip_prefix("thunderstore.")
-        .is_some_and(|id| id.eq_ignore_ascii_case(&edge.needs.package))
-        && package.version == edge.needs.version
+    package.source.as_deref().is_some_and(|source| {
+        let id = source.strip_prefix(SOURCE_PREFIX).unwrap_or(source);
+        edge.needs
+            .matches(&id.to_ascii_lowercase(), &package.version)
+    })
 }
 
 fn requirement(packages: &[Package], edge: &ConflictRequirement) -> String {
-    let name = package_name(packages, &edge.needs.package);
-    let version = public_label(&edge.needs.version);
+    let name = package_name(packages, edge.needs.package());
+    let version = public_label(edge.needs.version_label());
     match &edge.from {
         Some(from) => {
             let key = if from.installed {

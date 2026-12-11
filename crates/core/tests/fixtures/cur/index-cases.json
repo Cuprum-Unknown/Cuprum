@@ -255,5 +255,537 @@
         }
       ]
     }
+  },
+  {
+    "name": "bare-and-exact-dependencies",
+    "valid": true,
+    "index": {
+      "schema_version": 1,
+      "releases": [{
+        "package": {
+          "id": "cur:test/example",
+          "version": "0.1.1",
+          "name": "CuprumBridge",
+          "category": "mod",
+          "source": "https://github.com/Cuprum-Unknown/Cuprum/tree/v0.1.0-pre.2/mods/cuprum-bridge",
+          "license": "AGPL-3.0-or-later",
+          "dependencies": ["cur:test/other","cur:test/other@1.0.0","cuprum","cuprum-bridge-protocol@1.2.3"]
+        },
+        "publication": {"artifact":"https://github.com/Cuprum-Unknown/Cuprum/releases/download/v0.1.0-pre.2/CuprumBridge.zip","sha256":"399c786596d09d3c960250ff6f638568ac14dd3063ff243c2adb287bd14bf852","published_at":"2026-12-01T04:58:04Z"}
+      }]
+    }
+  },
+  {
+    "name": "comparison-dependencies",
+    "valid": true,
+    "index": {
+      "schema_version": 1,
+      "releases": [{
+        "package": {
+          "id": "cur:test/example",
+          "version": "0.1.1",
+          "name": "CuprumBridge",
+          "category": "mod",
+          "source": "https://github.com/Cuprum-Unknown/Cuprum/tree/v0.1.0-pre.2/mods/cuprum-bridge",
+          "license": "AGPL-3.0-or-later",
+          "dependencies": ["cur:test/other=1.2.3","cur:test/other>=1.2.0,<2.0.0","cuprum>0.1.0","cuprum-bridge-protocol<=4294967295.4294967295.4294967295"]
+        },
+        "publication": {"artifact":"https://github.com/Cuprum-Unknown/Cuprum/releases/download/v0.1.0-pre.2/CuprumBridge.zip","sha256":"399c786596d09d3c960250ff6f638568ac14dd3063ff243c2adb287bd14bf852","published_at":"2026-12-01T04:58:04Z"}
+      }]
+    }
+  },
+  {
+    "name": "contradictory-dependency",
+    "valid": true,
+    "index": {
+      "schema_version": 1,
+      "releases": [{
+        "package": {
+          "id": "cur:test/example",
+          "version": "0.1.1",
+          "name": "CuprumBridge",
+          "category": "mod",
+          "source": "https://github.com/Cuprum-Unknown/Cuprum/tree/v0.1.0-pre.2/mods/cuprum-bridge",
+          "license": "AGPL-3.0-or-later",
+          "dependencies": ["cur:test/other>=2.0.0,<2.0.0"]
+        },
+        "publication": {"artifact":"https://github.com/Cuprum-Unknown/Cuprum/releases/download/v0.1.0-pre.2/CuprumBridge.zip","sha256":"399c786596d09d3c960250ff6f638568ac14dd3063ff243c2adb287bd14bf852","published_at":"2026-12-01T04:58:04Z"}
+      }]
+    }
+  },
+  {
+    "name": "dependency-with-ascii-space",
+    "valid": false,
+    "index": {
+      "schema_version": 1,
+      "releases": [{
+        "package": {
+          "id": "cur:test/example",
+          "version": "0.1.1",
+          "name": "CuprumBridge",
+          "category": "mod",
+          "source": "https://github.com/Cuprum-Unknown/Cuprum/tree/v0.1.0-pre.2/mods/cuprum-bridge",
+          "license": "AGPL-3.0-or-later",
+          "dependencies": ["cur:test/other>=1.0.0, <2.0.0"]
+        },
+        "publication": {"artifact":"https://github.com/Cuprum-Unknown/Cuprum/releases/download/v0.1.0-pre.2/CuprumBridge.zip","sha256":"399c786596d09d3c960250ff6f638568ac14dd3063ff243c2adb287bd14bf852","published_at":"2026-12-01T04:58:04Z"}
+      }]
+    }
+  },
+  {
+    "name": "dependency-with-unicode-space",
+    "valid": false,
+    "index": {
+      "schema_version": 1,
+      "releases": [{
+        "package": {
+          "id": "cur:test/example",
+          "version": "0.1.1",
+          "name": "CuprumBridge",
+          "category": "mod",
+          "source": "https://github.com/Cuprum-Unknown/Cuprum/tree/v0.1.0-pre.2/mods/cuprum-bridge",
+          "license": "AGPL-3.0-or-later",
+          "dependencies": ["cuprum >=1.0.0"]
+        },
+        "publication": {"artifact":"https://github.com/Cuprum-Unknown/Cuprum/releases/download/v0.1.0-pre.2/CuprumBridge.zip","sha256":"399c786596d09d3c960250ff6f638568ac14dd3063ff243c2adb287bd14bf852","published_at":"2026-12-01T04:58:04Z"}
+      }]
+    }
+  },
+  {
+    "name": "dependency-with-trailing-newline",
+    "valid": false,
+    "index": {
+      "schema_version": 1,
+      "releases": [{
+        "package": {
+          "id": "cur:test/example",
+          "version": "0.1.1",
+          "name": "CuprumBridge",
+          "category": "mod",
+          "source": "https://github.com/Cuprum-Unknown/Cuprum/tree/v0.1.0-pre.2/mods/cuprum-bridge",
+          "license": "AGPL-3.0-or-later",
+          "dependencies": ["cuprum>=1.0.0\n"]
+        },
+        "publication": {"artifact":"https://github.com/Cuprum-Unknown/Cuprum/releases/download/v0.1.0-pre.2/CuprumBridge.zip","sha256":"399c786596d09d3c960250ff6f638568ac14dd3063ff243c2adb287bd14bf852","published_at":"2026-12-01T04:58:04Z"}
+      }]
+    }
+  },
+  {
+    "name": "dependency-caret",
+    "valid": false,
+    "index": {
+      "schema_version": 1,
+      "releases": [{
+        "package": {
+          "id": "cur:test/example",
+          "version": "0.1.1",
+          "name": "CuprumBridge",
+          "category": "mod",
+          "source": "https://github.com/Cuprum-Unknown/Cuprum/tree/v0.1.0-pre.2/mods/cuprum-bridge",
+          "license": "AGPL-3.0-or-later",
+          "dependencies": ["cur:test/other^1.0.0"]
+        },
+        "publication": {"artifact":"https://github.com/Cuprum-Unknown/Cuprum/releases/download/v0.1.0-pre.2/CuprumBridge.zip","sha256":"399c786596d09d3c960250ff6f638568ac14dd3063ff243c2adb287bd14bf852","published_at":"2026-12-01T04:58:04Z"}
+      }]
+    }
+  },
+  {
+    "name": "dependency-tilde",
+    "valid": false,
+    "index": {
+      "schema_version": 1,
+      "releases": [{
+        "package": {
+          "id": "cur:test/example",
+          "version": "0.1.1",
+          "name": "CuprumBridge",
+          "category": "mod",
+          "source": "https://github.com/Cuprum-Unknown/Cuprum/tree/v0.1.0-pre.2/mods/cuprum-bridge",
+          "license": "AGPL-3.0-or-later",
+          "dependencies": ["cur:test/other~1.0.0"]
+        },
+        "publication": {"artifact":"https://github.com/Cuprum-Unknown/Cuprum/releases/download/v0.1.0-pre.2/CuprumBridge.zip","sha256":"399c786596d09d3c960250ff6f638568ac14dd3063ff243c2adb287bd14bf852","published_at":"2026-12-01T04:58:04Z"}
+      }]
+    }
+  },
+  {
+    "name": "dependency-or",
+    "valid": false,
+    "index": {
+      "schema_version": 1,
+      "releases": [{
+        "package": {
+          "id": "cur:test/example",
+          "version": "0.1.1",
+          "name": "CuprumBridge",
+          "category": "mod",
+          "source": "https://github.com/Cuprum-Unknown/Cuprum/tree/v0.1.0-pre.2/mods/cuprum-bridge",
+          "license": "AGPL-3.0-or-later",
+          "dependencies": ["cur:test/other=1.0.0||=2.0.0"]
+        },
+        "publication": {"artifact":"https://github.com/Cuprum-Unknown/Cuprum/releases/download/v0.1.0-pre.2/CuprumBridge.zip","sha256":"399c786596d09d3c960250ff6f638568ac14dd3063ff243c2adb287bd14bf852","published_at":"2026-12-01T04:58:04Z"}
+      }]
+    }
+  },
+  {
+    "name": "dependency-exact-plus-comparison",
+    "valid": false,
+    "index": {
+      "schema_version": 1,
+      "releases": [{
+        "package": {
+          "id": "cur:test/example",
+          "version": "0.1.1",
+          "name": "CuprumBridge",
+          "category": "mod",
+          "source": "https://github.com/Cuprum-Unknown/Cuprum/tree/v0.1.0-pre.2/mods/cuprum-bridge",
+          "license": "AGPL-3.0-or-later",
+          "dependencies": ["cur:test/other@1.0.0,>=1.0.0"]
+        },
+        "publication": {"artifact":"https://github.com/Cuprum-Unknown/Cuprum/releases/download/v0.1.0-pre.2/CuprumBridge.zip","sha256":"399c786596d09d3c960250ff6f638568ac14dd3063ff243c2adb287bd14bf852","published_at":"2026-12-01T04:58:04Z"}
+      }]
+    }
+  },
+  {
+    "name": "dependency-double-equality",
+    "valid": false,
+    "index": {
+      "schema_version": 1,
+      "releases": [{
+        "package": {
+          "id": "cur:test/example",
+          "version": "0.1.1",
+          "name": "CuprumBridge",
+          "category": "mod",
+          "source": "https://github.com/Cuprum-Unknown/Cuprum/tree/v0.1.0-pre.2/mods/cuprum-bridge",
+          "license": "AGPL-3.0-or-later",
+          "dependencies": ["cuprum==1.0.0"]
+        },
+        "publication": {"artifact":"https://github.com/Cuprum-Unknown/Cuprum/releases/download/v0.1.0-pre.2/CuprumBridge.zip","sha256":"399c786596d09d3c960250ff6f638568ac14dd3063ff243c2adb287bd14bf852","published_at":"2026-12-01T04:58:04Z"}
+      }]
+    }
+  },
+  {
+    "name": "dependency-empty-version",
+    "valid": false,
+    "index": {
+      "schema_version": 1,
+      "releases": [{
+        "package": {
+          "id": "cur:test/example",
+          "version": "0.1.1",
+          "name": "CuprumBridge",
+          "category": "mod",
+          "source": "https://github.com/Cuprum-Unknown/Cuprum/tree/v0.1.0-pre.2/mods/cuprum-bridge",
+          "license": "AGPL-3.0-or-later",
+          "dependencies": ["cuprum>="]
+        },
+        "publication": {"artifact":"https://github.com/Cuprum-Unknown/Cuprum/releases/download/v0.1.0-pre.2/CuprumBridge.zip","sha256":"399c786596d09d3c960250ff6f638568ac14dd3063ff243c2adb287bd14bf852","published_at":"2026-12-01T04:58:04Z"}
+      }]
+    }
+  },
+  {
+    "name": "dependency-without-comparator",
+    "valid": false,
+    "index": {
+      "schema_version": 1,
+      "releases": [{
+        "package": {
+          "id": "cur:test/example",
+          "version": "0.1.1",
+          "name": "CuprumBridge",
+          "category": "mod",
+          "source": "https://github.com/Cuprum-Unknown/Cuprum/tree/v0.1.0-pre.2/mods/cuprum-bridge",
+          "license": "AGPL-3.0-or-later",
+          "dependencies": ["cur:test/other>=1.0.0,2.0.0"]
+        },
+        "publication": {"artifact":"https://github.com/Cuprum-Unknown/Cuprum/releases/download/v0.1.0-pre.2/CuprumBridge.zip","sha256":"399c786596d09d3c960250ff6f638568ac14dd3063ff243c2adb287bd14bf852","published_at":"2026-12-01T04:58:04Z"}
+      }]
+    }
+  },
+  {
+    "name": "dependency-repeated-name",
+    "valid": false,
+    "index": {
+      "schema_version": 1,
+      "releases": [{
+        "package": {
+          "id": "cur:test/example",
+          "version": "0.1.1",
+          "name": "CuprumBridge",
+          "category": "mod",
+          "source": "https://github.com/Cuprum-Unknown/Cuprum/tree/v0.1.0-pre.2/mods/cuprum-bridge",
+          "license": "AGPL-3.0-or-later",
+          "dependencies": ["cur:test/other>=1.0.0,cur:test/other<2.0.0"]
+        },
+        "publication": {"artifact":"https://github.com/Cuprum-Unknown/Cuprum/releases/download/v0.1.0-pre.2/CuprumBridge.zip","sha256":"399c786596d09d3c960250ff6f638568ac14dd3063ff243c2adb287bd14bf852","published_at":"2026-12-01T04:58:04Z"}
+      }]
+    }
+  },
+  {
+    "name": "dependency-empty-clause",
+    "valid": false,
+    "index": {
+      "schema_version": 1,
+      "releases": [{
+        "package": {
+          "id": "cur:test/example",
+          "version": "0.1.1",
+          "name": "CuprumBridge",
+          "category": "mod",
+          "source": "https://github.com/Cuprum-Unknown/Cuprum/tree/v0.1.0-pre.2/mods/cuprum-bridge",
+          "license": "AGPL-3.0-or-later",
+          "dependencies": ["cur:test/other>=1.0.0,,<2.0.0"]
+        },
+        "publication": {"artifact":"https://github.com/Cuprum-Unknown/Cuprum/releases/download/v0.1.0-pre.2/CuprumBridge.zip","sha256":"399c786596d09d3c960250ff6f638568ac14dd3063ff243c2adb287bd14bf852","published_at":"2026-12-01T04:58:04Z"}
+      }]
+    }
+  },
+  {
+    "name": "dependency-trailing-comma",
+    "valid": false,
+    "index": {
+      "schema_version": 1,
+      "releases": [{
+        "package": {
+          "id": "cur:test/example",
+          "version": "0.1.1",
+          "name": "CuprumBridge",
+          "category": "mod",
+          "source": "https://github.com/Cuprum-Unknown/Cuprum/tree/v0.1.0-pre.2/mods/cuprum-bridge",
+          "license": "AGPL-3.0-or-later",
+          "dependencies": ["cur:test/other>=1.0.0,"]
+        },
+        "publication": {"artifact":"https://github.com/Cuprum-Unknown/Cuprum/releases/download/v0.1.0-pre.2/CuprumBridge.zip","sha256":"399c786596d09d3c960250ff6f638568ac14dd3063ff243c2adb287bd14bf852","published_at":"2026-12-01T04:58:04Z"}
+      }]
+    }
+  },
+  {
+    "name": "dependency-leading-zero",
+    "valid": false,
+    "index": {
+      "schema_version": 1,
+      "releases": [{
+        "package": {
+          "id": "cur:test/example",
+          "version": "0.1.1",
+          "name": "CuprumBridge",
+          "category": "mod",
+          "source": "https://github.com/Cuprum-Unknown/Cuprum/tree/v0.1.0-pre.2/mods/cuprum-bridge",
+          "license": "AGPL-3.0-or-later",
+          "dependencies": ["cur:test/other>=01.0.0"]
+        },
+        "publication": {"artifact":"https://github.com/Cuprum-Unknown/Cuprum/releases/download/v0.1.0-pre.2/CuprumBridge.zip","sha256":"399c786596d09d3c960250ff6f638568ac14dd3063ff243c2adb287bd14bf852","published_at":"2026-12-01T04:58:04Z"}
+      }]
+    }
+  },
+  {
+    "name": "dependency-overflow",
+    "valid": false,
+    "index": {
+      "schema_version": 1,
+      "releases": [{
+        "package": {
+          "id": "cur:test/example",
+          "version": "0.1.1",
+          "name": "CuprumBridge",
+          "category": "mod",
+          "source": "https://github.com/Cuprum-Unknown/Cuprum/tree/v0.1.0-pre.2/mods/cuprum-bridge",
+          "license": "AGPL-3.0-or-later",
+          "dependencies": ["cuprum-bridge-protocol>=1.4294967296.0"]
+        },
+        "publication": {"artifact":"https://github.com/Cuprum-Unknown/Cuprum/releases/download/v0.1.0-pre.2/CuprumBridge.zip","sha256":"399c786596d09d3c960250ff6f638568ac14dd3063ff243c2adb287bd14bf852","published_at":"2026-12-01T04:58:04Z"}
+      }]
+    }
+  },
+  {
+    "name": "dependency-short-version",
+    "valid": false,
+    "index": {
+      "schema_version": 1,
+      "releases": [{
+        "package": {
+          "id": "cur:test/example",
+          "version": "0.1.1",
+          "name": "CuprumBridge",
+          "category": "mod",
+          "source": "https://github.com/Cuprum-Unknown/Cuprum/tree/v0.1.0-pre.2/mods/cuprum-bridge",
+          "license": "AGPL-3.0-or-later",
+          "dependencies": ["cuprum>=1.0"]
+        },
+        "publication": {"artifact":"https://github.com/Cuprum-Unknown/Cuprum/releases/download/v0.1.0-pre.2/CuprumBridge.zip","sha256":"399c786596d09d3c960250ff6f638568ac14dd3063ff243c2adb287bd14bf852","published_at":"2026-12-01T04:58:04Z"}
+      }]
+    }
+  },
+  {
+    "name": "dependency-prerelease",
+    "valid": false,
+    "index": {
+      "schema_version": 1,
+      "releases": [{
+        "package": {
+          "id": "cur:test/example",
+          "version": "0.1.1",
+          "name": "CuprumBridge",
+          "category": "mod",
+          "source": "https://github.com/Cuprum-Unknown/Cuprum/tree/v0.1.0-pre.2/mods/cuprum-bridge",
+          "license": "AGPL-3.0-or-later",
+          "dependencies": ["cuprum>=1.0.0-beta"]
+        },
+        "publication": {"artifact":"https://github.com/Cuprum-Unknown/Cuprum/releases/download/v0.1.0-pre.2/CuprumBridge.zip","sha256":"399c786596d09d3c960250ff6f638568ac14dd3063ff243c2adb287bd14bf852","published_at":"2026-12-01T04:58:04Z"}
+      }]
+    }
+  },
+  {
+    "name": "dependency-invalid-id",
+    "valid": false,
+    "index": {
+      "schema_version": 1,
+      "releases": [{
+        "package": {
+          "id": "cur:test/example",
+          "version": "0.1.1",
+          "name": "CuprumBridge",
+          "category": "mod",
+          "source": "https://github.com/Cuprum-Unknown/Cuprum/tree/v0.1.0-pre.2/mods/cuprum-bridge",
+          "license": "AGPL-3.0-or-later",
+          "dependencies": ["cur:Test/other>=1.0.0"]
+        },
+        "publication": {"artifact":"https://github.com/Cuprum-Unknown/Cuprum/releases/download/v0.1.0-pre.2/CuprumBridge.zip","sha256":"399c786596d09d3c960250ff6f638568ac14dd3063ff243c2adb287bd14bf852","published_at":"2026-12-01T04:58:04Z"}
+      }]
+    }
+  },
+  {
+    "name": "dependency-unrecognized-name",
+    "valid": false,
+    "index": {
+      "schema_version": 1,
+      "releases": [{
+        "package": {
+          "id": "cur:test/example",
+          "version": "0.1.1",
+          "name": "CuprumBridge",
+          "category": "mod",
+          "source": "https://github.com/Cuprum-Unknown/Cuprum/tree/v0.1.0-pre.2/mods/cuprum-bridge",
+          "license": "AGPL-3.0-or-later",
+          "dependencies": ["cuprum-protocol>=1.0.0"]
+        },
+        "publication": {"artifact":"https://github.com/Cuprum-Unknown/Cuprum/releases/download/v0.1.0-pre.2/CuprumBridge.zip","sha256":"399c786596d09d3c960250ff6f638568ac14dd3063ff243c2adb287bd14bf852","published_at":"2026-12-01T04:58:04Z"}
+      }]
+    }
+  },
+  {
+    "name": "exact-CUR-provides-and-bare-conflicts",
+    "valid": true,
+    "index": {
+      "schema_version": 1,
+      "releases": [{
+        "package": {
+          "id": "cur:test/example",
+          "version": "0.1.1",
+          "name": "CuprumBridge",
+          "category": "mod",
+          "source": "https://github.com/Cuprum-Unknown/Cuprum/tree/v0.1.0-pre.2/mods/cuprum-bridge",
+          "license": "AGPL-3.0-or-later",
+          "relations": {"provides":["cur:test/other@1.2.3"],"conflicts":["cur:test/other"]}
+        },
+        "publication": {"artifact":"https://github.com/Cuprum-Unknown/Cuprum/releases/download/v0.1.0-pre.2/CuprumBridge.zip","sha256":"399c786596d09d3c960250ff6f638568ac14dd3063ff243c2adb287bd14bf852","published_at":"2026-12-01T04:58:04Z"}
+      }]
+    }
+  },
+  {
+    "name": "provides-comparison-equality",
+    "valid": false,
+    "index": {
+      "schema_version": 1,
+      "releases": [{
+        "package": {
+          "id": "cur:test/example",
+          "version": "0.1.1",
+          "name": "CuprumBridge",
+          "category": "mod",
+          "source": "https://github.com/Cuprum-Unknown/Cuprum/tree/v0.1.0-pre.2/mods/cuprum-bridge",
+          "license": "AGPL-3.0-or-later",
+          "relations": {"provides":["cur:test/other=1.2.3"]}
+        },
+        "publication": {"artifact":"https://github.com/Cuprum-Unknown/Cuprum/releases/download/v0.1.0-pre.2/CuprumBridge.zip","sha256":"399c786596d09d3c960250ff6f638568ac14dd3063ff243c2adb287bd14bf852","published_at":"2026-12-01T04:58:04Z"}
+      }]
+    }
+  },
+  {
+    "name": "provides-bare",
+    "valid": false,
+    "index": {
+      "schema_version": 1,
+      "releases": [{
+        "package": {
+          "id": "cur:test/example",
+          "version": "0.1.1",
+          "name": "CuprumBridge",
+          "category": "mod",
+          "source": "https://github.com/Cuprum-Unknown/Cuprum/tree/v0.1.0-pre.2/mods/cuprum-bridge",
+          "license": "AGPL-3.0-or-later",
+          "relations": {"provides":["cur:test/other"]}
+        },
+        "publication": {"artifact":"https://github.com/Cuprum-Unknown/Cuprum/releases/download/v0.1.0-pre.2/CuprumBridge.zip","sha256":"399c786596d09d3c960250ff6f638568ac14dd3063ff243c2adb287bd14bf852","published_at":"2026-12-01T04:58:04Z"}
+      }]
+    }
+  },
+  {
+    "name": "provides-built-in",
+    "valid": false,
+    "index": {
+      "schema_version": 1,
+      "releases": [{
+        "package": {
+          "id": "cur:test/example",
+          "version": "0.1.1",
+          "name": "CuprumBridge",
+          "category": "mod",
+          "source": "https://github.com/Cuprum-Unknown/Cuprum/tree/v0.1.0-pre.2/mods/cuprum-bridge",
+          "license": "AGPL-3.0-or-later",
+          "relations": {"provides":["cuprum@1.2.3"]}
+        },
+        "publication": {"artifact":"https://github.com/Cuprum-Unknown/Cuprum/releases/download/v0.1.0-pre.2/CuprumBridge.zip","sha256":"399c786596d09d3c960250ff6f638568ac14dd3063ff243c2adb287bd14bf852","published_at":"2026-12-01T04:58:04Z"}
+      }]
+    }
+  },
+  {
+    "name": "conflicts-versioned",
+    "valid": false,
+    "index": {
+      "schema_version": 1,
+      "releases": [{
+        "package": {
+          "id": "cur:test/example",
+          "version": "0.1.1",
+          "name": "CuprumBridge",
+          "category": "mod",
+          "source": "https://github.com/Cuprum-Unknown/Cuprum/tree/v0.1.0-pre.2/mods/cuprum-bridge",
+          "license": "AGPL-3.0-or-later",
+          "relations": {"conflicts":["cur:test/other@1.2.3"]}
+        },
+        "publication": {"artifact":"https://github.com/Cuprum-Unknown/Cuprum/releases/download/v0.1.0-pre.2/CuprumBridge.zip","sha256":"399c786596d09d3c960250ff6f638568ac14dd3063ff243c2adb287bd14bf852","published_at":"2026-12-01T04:58:04Z"}
+      }]
+    }
+  },
+  {
+    "name": "conflicts-built-in",
+    "valid": false,
+    "index": {
+      "schema_version": 1,
+      "releases": [{
+        "package": {
+          "id": "cur:test/example",
+          "version": "0.1.1",
+          "name": "CuprumBridge",
+          "category": "mod",
+          "source": "https://github.com/Cuprum-Unknown/Cuprum/tree/v0.1.0-pre.2/mods/cuprum-bridge",
+          "license": "AGPL-3.0-or-later",
+          "relations": {"conflicts":["cuprum-bridge-protocol"]}
+        },
+        "publication": {"artifact":"https://github.com/Cuprum-Unknown/Cuprum/releases/download/v0.1.0-pre.2/CuprumBridge.zip","sha256":"399c786596d09d3c960250ff6f638568ac14dd3063ff243c2adb287bd14bf852","published_at":"2026-12-01T04:58:04Z"}
+      }]
+    }
   }
 ]

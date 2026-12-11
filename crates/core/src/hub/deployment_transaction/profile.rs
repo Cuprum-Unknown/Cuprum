@@ -258,7 +258,10 @@ impl Hub {
             }
         }
         for edge in &plan.dependencies {
-            if matches!(edge.state, DependencyState::Matched { .. }) {
+            if matches!(
+                edge.state,
+                DependencyState::Matched { .. } | DependencyState::ExternalVerified { .. }
+            ) {
                 continue;
             }
             if edge

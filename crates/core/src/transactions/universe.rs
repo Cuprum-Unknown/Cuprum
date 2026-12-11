@@ -3,31 +3,13 @@ use super::{DependencyState, TransactionPlan, entries};
 use crate::{
     catalogs::PackageIdentities,
     profiles::{Profile, ProfileEntry},
-    thunderstore::{self, Package, SOURCE_PREFIX},
+    thunderstore::{Package, SOURCE_PREFIX},
     version::HubVersion,
 };
-use std::collections::BTreeSet;
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ExactRequirement {
-    pub package: String,
-    pub version: String,
-}
-
-impl ExactRequirement {
-    pub fn parse(value: &str) -> Result<Self, String> {
-        let (package, version) = if value.starts_with(crate::cur::PREFIX) {
-            crate::cur::exact(value)
-        } else {
-            thunderstore::dependency(value)
-        }
-        .ok_or_else(|| format!("Invalid exact dependency: {value}"))?;
-        Ok(Self {
-            package: package.to_ascii_lowercase(),
-            version: version.to_owned(),
-        })
-    }
-}
+pub use super::requirement::{DependencyRequirement, ExactRequirement};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedProvider {
@@ -38,7 +20,7 @@ pub struct VerifiedProvider {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Candidate {
     pub entry: ProfileEntry,
-    pub requirements: Vec<ExactRequirement>,
+    pub requirements: Vec<DependencyRequirement>,
     pub provides: Option<ExactRequirement>,
     pub installed: bool,
 }
@@ -62,7 +44,14 @@ impl CandidateUniverse {
         identities: &PackageIdentities,
     ) -> Result<Self, String> {
         let mut universe = Self::build(before, &[], vec![request.clone()], external, identities)?;
-        for release in index.available() {
+        let mut releases: Vec<_> = index.available().collect();
+        releases.sort_by_cached_key(|release| {
+            (
+                release.package.id.as_str(),
+                Reverse(HubVersion::parse(&release.package.version)),
+            )
+        });
+        for release in releases {
             let package = &release.package;
             let mod_id = package.store_id();
             let requested = package.id == request.package && package.version == request.version;
@@ -296,13 +285,18 @@ impl CandidateUniverse {
         }
     }
 
-    pub fn matching(&self, requirement: &ExactRequirement) -> Vec<usize> {
+    pub(crate) fn matching(&self, requirement: &DependencyRequirement) -> Vec<usize> {
         self.candidates
             .iter()
             .enumerate()
             .filter_map(|(id, candidate)| {
-                (candidate.provides.as_ref() == Some(requirement)
-                    || self.aliases(candidate).any(|alias| alias == *requirement))
+                (candidate
+                    .provides
+                    .as_ref()
+                    .is_some_and(|provider| requirement.matches_provider(provider))
+                    || self
+                        .aliases(candidate)
+                        .any(|alias| requirement.matches_provider(&alias)))
                 .then_some(id)
             })
             .collect()
@@ -336,13 +330,30 @@ impl CandidateUniverse {
                             .is_some_and(|package| self.requested.contains(package)))
             })
             .flat_map(|relations| &relations.provides)
-            .filter_map(|value| ExactRequirement::parse(value).ok())
+            .filter_map(|value| {
+                let (id, version) = crate::cur::exact(value)?;
+                (Some(id) != candidate.entry.source.as_deref()).then(|| ExactRequirement {
+                    package: id.to_owned(),
+                    version: version.to_owned(),
+                })
+            })
+    }
+
+    pub(crate) fn external_satisfies(&self, requirement: &DependencyRequirement) -> bool {
+        match requirement {
+            DependencyRequirement::Exact(requirement) => self.external.iter().any(|provider| {
+                provider.requirement == *requirement && !provider.evidence.trim().is_empty()
+            }),
+            DependencyRequirement::Cur(requirement) => requirement
+                .system_match()
+                .is_some_and(|(matches, _)| matches),
+        }
     }
 
     pub fn validate(&self, selected: &[usize]) -> Result<TransactionPlan, String> {
         let mut seen = BTreeSet::new();
         let mut selected_ids = BTreeSet::new();
-        let mut provided = BTreeSet::new();
+        let mut provided = BTreeMap::<String, Vec<String>>::new();
         let mut direct = BTreeSet::new();
         let mut requirements = Vec::new();
         let mut after = self.before.clone();
@@ -357,10 +368,18 @@ impl CandidateUniverse {
                 return Err("Multiple candidates for package".into());
             }
             if let Some(exact) = &candidate.provides {
-                provided.insert(exact.clone());
+                provided
+                    .entry(exact.package.clone())
+                    .or_default()
+                    .push(exact.version.clone());
                 direct.insert(exact.clone());
             }
-            provided.extend(self.aliases(candidate));
+            for alias in self.aliases(candidate) {
+                provided
+                    .entry(alias.package)
+                    .or_default()
+                    .push(alias.version);
+            }
             requirements.extend(candidate.requirements.iter().cloned());
             let mut entry = candidate.entry.clone();
             if (!candidate.installed || candidate.entry.cur.is_some())
@@ -393,15 +412,13 @@ impl CandidateUniverse {
             }
         }
         for requirement in requirements {
-            if !provided.contains(&requirement)
-                && !self.external.iter().any(|provider| {
-                    provider.requirement == requirement && !provider.evidence.trim().is_empty()
-                })
+            if !provided.get(requirement.package()).is_some_and(|versions| {
+                versions
+                    .iter()
+                    .any(|version| requirement.matches(requirement.package(), version))
+            }) && !self.external_satisfies(&requirement)
             {
-                return Err(format!(
-                    "Unsatisfied dependency: {}@{}",
-                    requirement.package, requirement.version
-                ));
+                return Err(format!("Unsatisfied dependency: {requirement}"));
             }
         }
         after.entries.sort_by(|a, b| {
@@ -452,7 +469,15 @@ fn candidate(entry: ProfileEntry, installed: bool) -> Result<Candidate, String> 
             requirements = entry
                 .dependencies
                 .iter()
-                .map(|dependency| ExactRequirement::parse(dependency))
+                .map(|dependency| {
+                    if crate::cur::valid_id(source) {
+                        crate::cur::Dependency::parse(dependency)
+                            .map(DependencyRequirement::Cur)
+                            .ok_or_else(|| format!("Invalid CUR dependency: {dependency}"))
+                    } else {
+                        ExactRequirement::parse(dependency).map(DependencyRequirement::Exact)
+                    }
+                })
                 .collect::<Result<_, _>>()?;
         }
     }

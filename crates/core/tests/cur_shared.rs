@@ -20,6 +20,10 @@ fn reads_index_generated_by_python_entry_tool() {
     let index = Index::parse(include_bytes!("fixtures/cur/generated-index.json")).unwrap();
     let release = index.available().next().unwrap();
     assert_eq!(release.package.id, "cur:alice/inventory-fix");
+    assert_eq!(
+        release.package.dependencies,
+        ["cur:alice/shared-library>=1.2.0,<2.0.0", "cuprum>=0.1.0"]
+    );
     assert!(
         release
             .package

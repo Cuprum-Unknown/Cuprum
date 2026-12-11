@@ -4,7 +4,9 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use reqwest::Url;
+mod dependency;
 pub mod images;
+pub use dependency::Dependency;
 use serde::{Deserialize, Serialize};
 
 pub const PREFIX: &str = "cur:";
@@ -131,7 +133,9 @@ impl Package {
                 (valid_id(upstream) && upstream != &self.id) || clean_https(upstream).is_some()
             })
             && (self.category != Category::Fork || self.fork_of.is_some())
-            && valid_list(&self.dependencies, |value| exact(value).is_some())
+            && valid_list(&self.dependencies, |value| {
+                Dependency::parse(value).is_some()
+            })
             && valid_list(&self.relations.provides, |value| {
                 exact(value).is_some_and(|(id, _)| id != self.id)
             })
@@ -234,9 +238,7 @@ pub(crate) fn exact(value: &str) -> Option<(&str, &str)> {
 }
 
 pub(crate) fn valid_version(version: &str) -> bool {
-    crate::version::HubVersion::parse(version).is_some_and(|parsed| {
-        format!("{}.{}.{}", parsed.major(), parsed.minor(), parsed.patch()) == version
-    })
+    dependency::numeric_version(version).is_some()
 }
 
 pub(crate) fn conflicts(

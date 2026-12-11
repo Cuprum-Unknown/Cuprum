@@ -1,7 +1,7 @@
 //! Resolvo adapter for a finite, already collected problem. No IO.
 use super::{
     TransactionPlan,
-    universe::{CandidateUniverse, ExactRequirement},
+    universe::{CandidateUniverse, DependencyRequirement},
 };
 mod report;
 pub use report::{ConflictCause, ConflictPackage, ConflictReport, ConflictRequirement, SolveError};
@@ -17,7 +17,7 @@ use std::{collections::BTreeMap, fmt::Display};
 #[derive(Clone, Eq, PartialEq, Hash)]
 enum Set {
     Any,
-    Exact(ExactRequirement, Vec<usize>),
+    Matches(DependencyRequirement, Vec<usize>),
     Except(usize),
 }
 impl VersionSet for Set {
@@ -27,7 +27,7 @@ impl Set {
     fn matches(&self, record: usize) -> bool {
         match self {
             Self::Any => true,
-            Self::Exact(_, ids) => ids.contains(&record),
+            Self::Matches(_, ids) => ids.contains(&record),
             Self::Except(id) => record != *id,
         }
     }
@@ -67,12 +67,11 @@ impl<'a> Adapter<'a> {
         }
     }
 
-    fn exact(&self, requirement: &ExactRequirement, direct: bool) -> ConditionalRequirement {
-        let matches = if direct {
-            self.universe.matching_direct(requirement)
-        } else {
-            self.universe.matching(requirement)
-        };
+    fn version_set(
+        &self,
+        requirement: DependencyRequirement,
+        matches: Vec<usize>,
+    ) -> ConditionalRequirement {
         let mut groups = BTreeMap::<String, Vec<usize>>::new();
         for index in matches {
             groups
@@ -88,21 +87,22 @@ impl<'a> Adapter<'a> {
         let mut sets = groups.into_iter().map(|(name, ids)| {
             self.pool.intern_version_set(
                 self.pool.intern_package_name(name),
-                Set::Exact(requirement.clone(), ids),
+                Set::Matches(requirement.clone(), ids),
             )
         });
         let Some(first) = sets.next() else {
             return self
                 .pool
                 .intern_version_set(
-                    self.pool.intern_package_name(
-                        if requirement.package.starts_with(crate::cur::PREFIX) {
-                            requirement.package.clone()
-                        } else {
-                            format!("thunderstore.{}", requirement.package)
-                        },
-                    ),
-                    Set::Exact(requirement.clone(), Vec::new()),
+                    self.pool.intern_package_name(match &requirement {
+                        DependencyRequirement::Exact(exact)
+                            if !exact.package.starts_with(crate::cur::PREFIX) =>
+                        {
+                            format!("thunderstore.{}", exact.package)
+                        }
+                        _ => requirement.package().to_owned(),
+                    }),
+                    Set::Matches(requirement, Vec::new()),
                 )
                 .into();
         };
@@ -122,12 +122,12 @@ impl<'a> Adapter<'a> {
                     .intern_version_set(self.pool.intern_package_name(name.clone()), Set::Any)
                     .into()
             })
-            .chain(
-                self.universe
-                    .requested
-                    .iter()
-                    .map(|request| self.exact(request, true)),
-            )
+            .chain(self.universe.requested.iter().map(|request| {
+                self.version_set(
+                    DependencyRequirement::Exact(request.clone()),
+                    self.universe.matching_direct(request),
+                )
+            }))
             .collect()
     }
 }
@@ -145,7 +145,12 @@ impl Interner for Adapter<'_> {
     fn display_version_set(&self, id: VersionSetId) -> impl Display + '_ {
         match self.pool.resolve_version_set(id) {
             Set::Any => "any permitted version".into(),
-            Set::Exact(requirement, _) => format!("={}", requirement.version),
+            Set::Matches(DependencyRequirement::Exact(requirement), _) => {
+                format!("={}", requirement.version)
+            }
+            Set::Matches(DependencyRequirement::Cur(requirement), _) => {
+                requirement.version_label().to_owned()
+            }
             Set::Except(index) => format!("not {}", self.universe.candidates[*index].entry.version),
         }
     }
@@ -214,12 +219,8 @@ impl DependencyProvider for Adapter<'_> {
         let requirements = candidate
             .requirements
             .iter()
-            .filter(|requirement| {
-                !self.universe.external.iter().any(|provider| {
-                    provider.requirement == **requirement && !provider.evidence.trim().is_empty()
-                })
-            })
-            .map(|req| self.exact(req, false))
+            .filter(|requirement| !self.universe.external_satisfies(requirement))
+            .map(|req| self.version_set(req.clone(), self.universe.matching(req)))
             .collect();
         let constrains = self
             .universe

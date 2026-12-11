@@ -9,7 +9,10 @@
         "category": "patch",
         "source": "https://github.com/alice/inventory-fix",
         "license": "MIT",
-        "dependencies": [],
+        "dependencies": [
+          "cur:alice/shared-library>=1.2.0,<2.0.0",
+          "cuprum>=0.1.0"
+        ],
         "description": "# Inventory Fix\n\n- Fixes inventory behaviour.\n- See the [source](https://github.com/alice/inventory-fix).\n",
         "relations": {
           "provides": [],

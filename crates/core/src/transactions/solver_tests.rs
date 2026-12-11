@@ -154,8 +154,13 @@ fn reports_both_versions_and_the_indirect_chain_that_requires_them() {
         pkg("C", &[("1.0.0", &["Test-D-1.0.0"])]),
         pkg("D", &[("1.0.0", &["Test-B-2.0.0"])]),
     ];
-    let error = solve(&universe(&base(), &packages, vec![exact("Test-C-1.0.0")], vec![]))
-        .unwrap_err();
+    let error = solve(&universe(
+        &base(),
+        &packages,
+        vec![exact("Test-C-1.0.0")],
+        vec![],
+    ))
+    .unwrap_err();
     let SolveError::Conflict(report) = error else {
         panic!("expected structured conflict");
     };
@@ -165,9 +170,10 @@ fn reports_both_versions_and_the_indirect_chain_that_requires_them() {
         ("d", "b", "2.0.0"),
     ] {
         assert!(report.requirements.iter().any(|edge| {
-            edge.from.as_ref().is_some_and(|package| package.id == format!("thunderstore.test-{from}"))
-                && edge.needs.package == format!("test-{dependency}")
-                && edge.needs.version == version
+            edge.from
+                .as_ref()
+                .is_some_and(|package| package.id == format!("thunderstore.test-{from}"))
+                && edge.needs.matches(&format!("test-{dependency}"), version)
         }));
     }
     assert!(report.causes.iter().any(|cause| matches!(
@@ -180,14 +186,23 @@ fn reports_both_versions_and_the_indirect_chain_that_requires_them() {
 #[test]
 fn reports_the_missing_exact_dependency() {
     let packages = [pkg("A", &[("1.0.0", &["Test-B-2.0.0"])])];
-    let error = solve(&universe(&Profile::default(), &packages, vec![exact("Test-A-1.0.0")], vec![]))
-        .unwrap_err();
+    let error = solve(&universe(
+        &Profile::default(),
+        &packages,
+        vec![exact("Test-A-1.0.0")],
+        vec![],
+    ))
+    .unwrap_err();
     let SolveError::Conflict(report) = error else {
         panic!("expected structured conflict");
     };
     assert!(report.requirements.iter().any(|edge| {
-        edge.missing && edge.needs == exact("Test-B-2.0.0")
-            && edge.from.as_ref().is_some_and(|package| package.id == "thunderstore.test-a")
+        edge.missing
+            && edge.needs.matches("test-b", "2.0.0")
+            && edge
+                .from
+                .as_ref()
+                .is_some_and(|package| package.id == "thunderstore.test-a")
     }));
 }
 

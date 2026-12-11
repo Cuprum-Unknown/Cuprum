@@ -65,7 +65,8 @@ fn exact_request_never_selects_a_fork_by_alias() {
         "conflicts": ["cur:test/upstream"]
     });
     let mut dependent = release("cur:test/patch", "1.0.0");
-    dependent["package"]["dependencies"] = json!(["cur:test/upstream@1.0.0"]);
+    dependent["package"]["dependencies"] =
+        json!(["cur:test/upstream>=1.0.0,<2.0.0", "cur:test/upstream@1.0.0",]);
     let index = parse(&[upstream, fork.clone(), dependent.clone()]).unwrap();
     let plan = hub
         .solve_cur(&index, &empty, "cur:test/patch", "1.0.0")
@@ -96,10 +97,102 @@ fn exact_request_never_selects_a_fork_by_alias() {
             provider: "cur.fork.upstream".into()
         }
     );
+    assert_eq!(plan.dependencies[1].state, plan.dependencies[0].state);
     assert!(matches!(
         hub.solve_cur(&index, &selected.after, "cur:test/upstream", "1.0.0"),
         Err(HubError::DependencyResolution(SolveError::Conflict(_)))
     ));
+}
+
+#[test]
+fn cur_ranges_intersect_across_the_dependency_graph() {
+    let fixture = Fixture::new();
+    let hub = &fixture.hub;
+    let mut root = release("cur:test/root", "1.0.0");
+    root["package"]["dependencies"] = json!(["cur:test/library>=1.2.0,<3.0.0", "cur:test/helper"]);
+    let mut helper = release("cur:test/helper", "1.0.0");
+    helper["package"]["dependencies"] = json!(["cur:test/library>1.2.0,<=1.10.0"]);
+    let versions =
+        ["2.0.0", "1.2.0", "1.10.0", "1.9.0"].map(|version| release("cur:test/library", version));
+    let index = parse(
+        &[root.clone(), helper.clone()]
+            .into_iter()
+            .chain(versions.clone())
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
+    let plan = hub
+        .preview_cur_transaction(&index, "cur:test/root", "1.0.0")
+        .unwrap();
+    assert_eq!(
+        plan.after
+            .entries
+            .iter()
+            .find(|entry| entry.mod_id == "cur.test.library")
+            .unwrap()
+            .version,
+        "1.10.0"
+    );
+    assert!(
+        plan.dependencies
+            .iter()
+            .all(|edge| matches!(edge.state, DependencyState::Matched { .. }))
+    );
+    assert!(plan.after.orphaned_dependencies().is_empty());
+    hub.validate_generation_dependencies(&plan.after).unwrap();
+    let mut bad = plan.after.clone();
+    bad.entries
+        .iter_mut()
+        .find(|entry| entry.mod_id == "cur.test.library")
+        .unwrap()
+        .enabled = false;
+    assert!(hub.validate_generation_dependencies(&bad).is_err());
+
+    let mut revoked = versions[2].clone();
+    revoked["publication"]["revoked_at"] = json!("2026-12-08T00:00:01Z");
+    let exhausted = parse(&[
+        root,
+        helper,
+        versions[0].clone(),
+        versions[1].clone(),
+        revoked,
+    ])
+    .unwrap();
+    let error = hub
+        .preview_cur_transaction(&exhausted, "cur:test/root", "1.0.0")
+        .unwrap_err();
+    let HubError::DependencyResolution(SolveError::Conflict(report)) = error else {
+        panic!("expected solver conflict");
+    };
+    assert!(
+        report
+            .requirements
+            .iter()
+            .any(|edge| edge.needs.package() == "cur:test/library"
+                && edge.needs.version_label() == ">1.2.0,<=1.10.0")
+    );
+}
+
+#[test]
+fn virtual_version_mismatch_cannot_be_satisfied_by_an_index_package() {
+    let fixture = Fixture::new();
+    let hub = &fixture.hub;
+    let mut root = release("cur:test/root", "1.0.0");
+    root["package"]["dependencies"] = json!(["cuprum-bridge-protocol<0.0.0"]);
+    let index = parse(&[root, release("cur:test/cuprum-bridge-protocol", "1.0.0")]).unwrap();
+    let error = hub
+        .preview_cur_transaction(&index, "cur:test/root", "1.0.0")
+        .unwrap_err();
+    let HubError::DependencyResolution(SolveError::Conflict(report)) = error else {
+        panic!("expected solver conflict");
+    };
+    assert!(
+        report
+            .requirements
+            .iter()
+            .any(|edge| edge.missing && edge.needs.package() == "cuprum-bridge-protocol")
+    );
+    assert!(hub.store.list().unwrap().is_empty());
 }
 
 struct Fixture {
@@ -152,6 +245,10 @@ fn verified_zip_installs_transactionally_and_retains_user_config() {
     );
     let bad = fixture.zip("bad.zip", &[("BepInEx/plugins/Example.dll", b"wrong")]);
     let mut record = release("cur:test/example", "1.0.0");
+    record["package"]["dependencies"] = json!([
+        "cuprum>=0.1.0,<0.2.0",
+        "cuprum-bridge-protocol>=1.0.0,<2.0.0"
+    ]);
     record["publication"]["sha256"] = json!(format!(
         "{:x}",
         Sha256::digest(fs::read(&artifact).unwrap())
@@ -160,6 +257,14 @@ fn verified_zip_installs_transactionally_and_retains_user_config() {
     let plan = hub
         .preview_cur_transaction(&index, "cur:test/example", "1.0.0")
         .unwrap();
+    assert_eq!(plan.after.entries.len(), 1);
+    assert_eq!(plan.cur_releases.len(), 1);
+    assert_eq!(plan.dependencies.len(), 2);
+    assert!(
+        plan.dependencies
+            .iter()
+            .all(|edge| matches!(edge.state, DependencyState::ExternalVerified { .. }))
+    );
     let cancel = AtomicBool::new(false);
     record["publication"]["sha256"] = json!("a".repeat(64));
     let changed = parse(&[record]).unwrap();
@@ -197,6 +302,11 @@ fn verified_zip_installs_transactionally_and_retains_user_config() {
         b"user edits"
     );
     assert_eq!(fs::read(config).unwrap(), b"user edits");
+    assert_eq!(hub.store.list().unwrap().len(), 1);
+    let (_, active) = hub.active_runtime(true).unwrap().unwrap();
+    assert_eq!(active.entries.len(), 1);
+    assert_eq!(active.entries[0].version, "1.0.0");
+    hub.validate_generation_dependencies(&active).unwrap();
 }
 
 #[test]
