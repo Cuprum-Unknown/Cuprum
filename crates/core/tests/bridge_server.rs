@@ -669,3 +669,26 @@ fn a_second_host_reports_the_port_in_use() {
     assert_eq!(error, BridgeError::PortInUse(fixture.port));
     assert!(fixture.server.status().running);
 }
+
+#[test]
+fn trickled_hello_has_an_absolute_deadline() {
+    let options = BridgeOptions {
+        handshake_timeout: Duration::from_millis(180),
+        ..BridgeOptions::default()
+    };
+    let fixture = Fixture::new("trickled-hello", options, &BridgeSettings::default());
+    let mut stream = connect(fixture.port);
+    // Each individual byte arrives faster than the timeout, but the
+    // incomplete hello must still expire at the total deadline.
+    for byte in [64, 0, 0, 0, 1, 1, 1, 1] {
+        if stream.write_all(&[byte]).is_err() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(60));
+    }
+    assert!(
+        fixture.server.status().last_error.is_some(),
+        "hello must expire while bytes are still arriving"
+    );
+    fixture.server.stop();
+}

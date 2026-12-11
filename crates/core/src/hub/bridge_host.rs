@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -220,11 +220,15 @@ impl Hub {
     }
 
     fn await_room_port(&self) -> Option<u16> {
+        let deadline = Instant::now() + Duration::from_secs(2);
         for attempt in 0..10 {
+            if Instant::now() >= deadline {
+                break;
+            }
             if let Some(port) = self.game_room_port() {
                 return Some(port);
             }
-            if attempt < 9 {
+            if attempt < 9 && Instant::now() < deadline {
                 thread::sleep(Duration::from_millis(100));
             }
         }

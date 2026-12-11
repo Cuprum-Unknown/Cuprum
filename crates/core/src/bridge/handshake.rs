@@ -1,7 +1,9 @@
 //! Handshake of one bridge connection: shared token, protocol major and admission.
 
+use std::io::{self, Read};
 use std::net::TcpStream;
 use std::sync::Arc;
+use std::time::Instant;
 
 use serde::Deserialize;
 use serde_json::json;
@@ -52,10 +54,11 @@ pub(crate) fn accept(
     shared: &Arc<ServerShared>,
 ) -> Result<BridgeSessionInfo, HandshakeError> {
     stream
-        .set_read_timeout(Some(shared.options.handshake_timeout))
+        .set_write_timeout(Some(shared.options.handshake_timeout))
         .map_err(|error| HandshakeError::Rejected(format!("timeout setup failed: {error}")))?;
+    let deadline = Instant::now() + shared.options.handshake_timeout;
     let mut buffer = Vec::new();
-    let message = match session::read_frame(stream, &mut buffer) {
+    let message = match session::read_frame(&mut DeadlineReader { stream, deadline }, &mut buffer) {
         Ok(Some(session::Frame::Message(message))) => message,
         Ok(Some(session::Frame::Ignored)) => {
             return Err(HandshakeError::Rejected(
@@ -160,6 +163,26 @@ pub(crate) fn accept(
         .set_read_timeout(None)
         .map_err(|error| HandshakeError::Rejected(format!("timeout reset failed: {error}")))?;
     Ok(info)
+}
+
+// A timeout applies to the entire hello frame, not each individual read.
+struct DeadlineReader<'a> {
+    stream: &'a mut TcpStream,
+    deadline: Instant,
+}
+
+impl Read for DeadlineReader<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let remaining = self.deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "hello deadline exceeded",
+            ));
+        }
+        self.stream.set_read_timeout(Some(remaining))?;
+        self.stream.read(buffer)
+    }
 }
 
 fn tokens_match(candidate: &str, expected: &str) -> bool {

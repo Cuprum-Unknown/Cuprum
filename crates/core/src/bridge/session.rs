@@ -21,7 +21,7 @@ pub(crate) enum Frame {
 }
 
 pub(crate) fn read_frame(
-    stream: &mut TcpStream,
+    stream: &mut impl Read,
     buffer: &mut Vec<u8>,
 ) -> io::Result<Option<Frame>> {
     let mut header = [0u8; 4];
@@ -67,6 +67,7 @@ impl BridgeSessionInfo {
 pub(crate) struct Session {
     pub info: BridgeSessionInfo,
     writer: Mutex<TcpStream>,
+    shutdown_socket: TcpStream,
     pending: Mutex<HashMap<u64, Sender<Result<Value, ErrorBody>>>>,
     inflight: Mutex<HashSet<String>>,
     next_id: AtomicU64,
@@ -83,9 +84,11 @@ impl Session {
         _logs: Arc<Logs>,
     ) -> io::Result<Arc<Self>> {
         let writer = stream.try_clone()?;
+        writer.set_write_timeout(Some(Duration::from_secs(2)))?;
         Ok(Arc::new(Self {
             info,
             writer: Mutex::new(writer),
+            shutdown_socket: stream.try_clone()?,
             pending: Mutex::new(HashMap::new()),
             inflight: Mutex::new(HashSet::new()),
             next_id: AtomicU64::new(1),
@@ -103,8 +106,17 @@ impl Session {
     pub(crate) fn send_message(&self, message: &Message) -> io::Result<()> {
         let bytes = crate::bridge::proto::encode(message)?;
         let mut writer = lock(&self.writer);
-        writer.write_all(&bytes)?;
-        writer.flush()
+        if self.is_closed() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotConnected,
+                "bridge session closed",
+            ));
+        }
+        let result = writer.write_all(&bytes).and_then(|_| writer.flush());
+        if result.is_err() {
+            self.shutdown();
+        }
+        result
     }
 
     pub(crate) fn respond(&self, id: u64, result: Value) {
@@ -128,8 +140,12 @@ impl Session {
             let _ = sender.send(outcome);
             return;
         }
-        if *lock(&self.ping_id) == Some(id) {
-            self.missed_pongs.store(0, Ordering::Relaxed);
+        let mut ping_id = lock(&self.ping_id);
+        if *ping_id == Some(id) {
+            *ping_id = None;
+            if ok {
+                self.missed_pongs.store(0, Ordering::Relaxed);
+            }
         }
     }
 
@@ -184,15 +200,7 @@ impl Session {
         if self.closed.swap(true, Ordering::SeqCst) {
             return;
         }
-        if let Ok(writer) = self.writer.lock() {
-            let _ = writer.shutdown(Shutdown::Both);
-        } else {
-            let writer = self
-                .writer
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let _ = writer.shutdown(Shutdown::Both);
-        }
+        let _ = self.shutdown_socket.shutdown(Shutdown::Both);
         self.fail_pending("unavailable", "bridge session closed");
     }
 
@@ -261,13 +269,16 @@ pub(crate) fn heartbeat_loop(
             continue;
         }
         waited = Duration::ZERO;
+        let mut ping_id = lock(&session.ping_id);
         if session.missed_pongs.load(Ordering::Relaxed) >= limit {
+            drop(ping_id);
             close_session(&shared, &session, "heartbeat timeout");
             break;
         }
         let id = session.next_id.fetch_add(1, Ordering::Relaxed);
-        *lock(&session.ping_id) = Some(id);
+        *ping_id = Some(id);
         session.missed_pongs.fetch_add(1, Ordering::Relaxed);
+        drop(ping_id);
         if session
             .send_message(&Message::request(id, "ping", json!({})))
             .is_err()

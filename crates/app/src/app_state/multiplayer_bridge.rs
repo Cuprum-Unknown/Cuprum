@@ -46,11 +46,19 @@ fn game_error_text(error: &HubError) -> String {
 }
 
 fn stops_auto(error: &HubError) -> bool {
-    matches!(error, HubError::Bridge(BridgeError::Denied(_)))
-        || matches!(
-            error,
-            HubError::Bridge(BridgeError::Failed { code, .. }) if code == "invalid_params"
+    matches!(
+        error,
+        HubError::Bridge(
+            BridgeError::Denied(_)
+                | BridgeError::Timeout
+                | BridgeError::Io(_)
+                | BridgeError::NotConnected
+                | BridgeError::Unavailable
         )
+    ) || matches!(
+        error,
+        HubError::Bridge(BridgeError::Failed { code, .. }) if code == "invalid_params"
+    )
 }
 
 struct Gate {
@@ -215,6 +223,7 @@ impl Ui {
         let ui = self.clone();
         self.spawn_worker(async move {
             let mut gate = Gate::at(None);
+            let mut uncertain_pid = None;
             let mut epoch = ui.mp.gate_epoch.get();
             loop {
                 let slept =
@@ -225,19 +234,27 @@ impl Ui {
                 let current_epoch = ui.mp.gate_epoch.get();
                 if current_epoch != epoch {
                     epoch = current_epoch;
+                    uncertain_pid = None;
                     gate = Gate::at(gate.pid);
                 }
                 let snapshot = ui.bridge.get();
                 let pid = snapshot.status.session.as_ref().map(|session| session.pid);
+                if pid.is_some() && uncertain_pid.is_some() && pid != uncertain_pid {
+                    uncertain_pid = None;
+                }
                 match session_handoff(gate.pid, pid) {
                     GameHandoff::Same => {}
                     GameHandoff::Entered => {
                         gate = Gate::at(pid);
-                        ui.mp.game_error.set(String::new());
+                        if uncertain_pid.is_none() {
+                            ui.mp.game_error.set(String::new());
+                        }
                     }
                     GameHandoff::Left => {
                         gate = Gate::at(None);
-                        ui.mp.game_error.set(String::new());
+                        if uncertain_pid.is_none() {
+                            ui.mp.game_error.set(String::new());
+                        }
                         ui.mp.detected.set(None);
                         ui.mp.port_error.set(String::new());
                     }
@@ -324,6 +341,9 @@ impl Ui {
                         }
                     }
                 }
+                if uncertain_pid.is_some() && uncertain_pid == pid {
+                    continue;
+                }
                 if gate.done
                     || !snapshot.control
                     || ui.mp.manual_game_control.get()
@@ -397,6 +417,17 @@ impl Ui {
                     }
                     Ok(Err(error)) => {
                         ui.mp.game_error.set(game_error_text(&error));
+                        if matches!(
+                            error,
+                            HubError::Bridge(
+                                BridgeError::Timeout
+                                    | BridgeError::Io(_)
+                                    | BridgeError::NotConnected
+                                    | BridgeError::Unavailable
+                            )
+                        ) {
+                            uncertain_pid = pid;
+                        }
                         if host
                             || stops_auto(&error)
                             || gate.attempts as usize >= RETRY_SECONDS.len()

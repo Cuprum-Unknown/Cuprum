@@ -323,6 +323,7 @@ impl Drop for BridgeServer {
 
 fn accept_loop(listener: TcpListener, shared: Arc<ServerShared>) {
     while !shared.stop.load(Ordering::Relaxed) {
+        lock(&shared.workers).retain(|worker| !worker.is_finished());
         match listener.accept() {
             Ok((mut stream, peer)) => {
                 if shared.stop.load(Ordering::Relaxed) {
@@ -375,7 +376,14 @@ fn start_session(
             return;
         }
     };
-    *lock(&shared.session) = Some(session.clone());
+    {
+        let mut slot = lock(&shared.session);
+        if shared.stop.load(Ordering::SeqCst) {
+            session.shutdown();
+            return;
+        }
+        *slot = Some(session.clone());
+    }
     *lock(&shared.last_error) = None;
     shared.logs.activity(
         "Bridge",
