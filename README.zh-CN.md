@@ -49,7 +49,7 @@ Linux 发布包用 `just package-linux` 构建。Windows 的 ZIP 和安装器用
 
 在 Linux 上运行 `just package-appimage`，AppImage 输出到 `dist/appimage/`。请把 `appimagetool` 加入 `PATH`，或用 `NSH_APPIMAGETOOL` 指定其路径。运行 AppImage 仍需要目标系统安装 GTK 4.14+。
 
-用 `just check` 和 `just test` 验证。各平台的构建命令见 [justfile](justfile)。可选的 Bridge 用 `just package-bridge` 单独打包，构建与安装步骤见 [Bridge 指南](mods/cuprum-bridge/README.md)。
+用 `just check` 和 `just test` 验证。各平台的构建命令见 [justfile](justfile)。可选的 Bridge 在 [CuprumBridge](https://github.com/Cuprum-Unknown/CuprumBridge) 独立维护与打包，通过 CUR 安装。
 
 ## 项目
 

@@ -8,7 +8,7 @@ pub mod images;
 use serde::{Deserialize, Serialize};
 
 pub const PREFIX: &str = "cur:";
-pub(crate) const BRIDGE_ID: &str = "cur:cuprum/cuprumbridge";
+pub const BRIDGE_ID: &str = "cur:cuprum/cuprumbridge";
 pub const INDEX_URL: &str =
     "https://raw.githubusercontent.com/Cuprum-Unknown/Cuprum-Store/main/cur/index.json";
 pub const MAX_DESCRIPTION_BYTES: usize = 16 * 1024;

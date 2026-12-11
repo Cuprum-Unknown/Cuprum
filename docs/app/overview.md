@@ -8,7 +8,8 @@
 | UI 布局、动效和主题 | [设计记录](../../DESIGN.md)、[共享组件](../../crates/app/src/components.rs)、[调色板](palette/overview.md) |
 | 页面共享状态与后台工作 | [Ui](../../crates/app/src/app_state/state.rs)、[app_state 模块表](../../crates/app/src/app_state.rs) |
 | 安装确认、依赖和任务卡 | [安装状态](../../crates/app/src/app_state/install.rs)、[任务卡数据](../../crates/app/src/app_state/tasks.rs)、[部署语义](../core/profiles/overview.md#部署与提交) |
-| 模组浏览、CUR 与详情 | [平台目录页](../../crates/app/src/pages/nexus.rs)、[CUR 页](../../crates/app/src/pages/remote.rs)、[Nexus 详情](../../crates/app/src/pages/nexus/card/detail.rs) |
+| 模组浏览、CUR 与详情 | [平台目录页](../../crates/app/src/pages/nexus.rs)、[CUR 页面约定](pages/remote/overview.md)、[Nexus 详情](../../crates/app/src/pages/nexus/card/detail.rs) |
+| 关于与回声洞 | [关于页面约定](pages/about/overview.md) |
 | 联机与桥控制 | [桥轮询](../../crates/app/src/app_state/bridge.rs)、[联机控制](../../crates/app/src/app_state/multiplayer_bridge.rs)、[协议](../bridge/protocol.md) |
 
 新增页面从导航表、页面入口和文案接入。筛选、选择和输入草稿默认由页面持有；只有跨页共享或必须跨页继续执行的状态才进入 app 层。模组浏览的 `ResultsPage` 统一分页复位、选择和滚动位置，平台继续各自实现筛选与操作。

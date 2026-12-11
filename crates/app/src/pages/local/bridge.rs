@@ -105,6 +105,7 @@ fn install_state(ui: &Ui) -> String {
 fn install_button(z: &Signal<u8>, ui: &Ui) -> impl IntoElement {
     let z = *z;
     let busy = ui.bridge_install_busy;
+    let controls = ui.clone();
     let status = ui.bridge_install;
     let action = ui.clone();
     when(
@@ -122,7 +123,7 @@ fn install_button(z: &Signal<u8>, ui: &Ui) -> impl IntoElement {
                     t!("local.bridge_install")
                 }
             },
-            true,
+            !controls.mod_files_busy() && !controls.profiles.is_busy(),
             move || action.start_bridge_install(),
         )
     })

@@ -11,15 +11,16 @@ impl Ui {
             return;
         }
         self.cur_refreshing.set(true);
+        self.cur_error.set(None);
         let ui = self.clone();
         self.spawn_worker(async move {
             let result = blocking(Hub::fetch_cur_index).await;
-            ui.cur_refreshing.set(false);
             match result {
                 Ok(Ok(index)) => ui.cur_index.set(Some(Arc::new(index))),
-                Ok(Err(error)) => ui.notice.set(t!("remote.failed", error = error)),
-                Err(error) => ui.notice.set(error.to_string()),
+                Ok(Err(error)) => ui.cur_error.set(Some(error.to_string())),
+                Err(error) => ui.cur_error.set(Some(error.to_string())),
             }
+            ui.cur_refreshing.set(false);
         });
     }
 

@@ -32,7 +32,7 @@
 - **W7 (P1)** 皮肤 mod：`skin.current` / `skin.list` 只读接入 Skins 页；`skin.apply` / `skin.reload` 走 `control`。
 - **W8 (P1)** 权限管理：设置页的桥区块列出每条命令与三档权限，默认只读；任何授权变更写日志（旧值、新值、来源）。
 - **W9 (P2)** 第三方接入：发布 `CuprumBridge.Core` 的接入说明与最小示例，协议文档作为跨语言契约。
-- **W10 (P0)** 安装入口：本地模组页底部的联机组件卡片显示安装版本、禁用与连接状态，提供安装或重新安装入口。优先使用 exe 同目录的 `CuprumBridge.zip`，其次工作区 `dist/bridge/CuprumBridge.zip`，都没有时用文件选择器；安装走 staging → plan → apply（含备份），固定目标 `Plugins/CuprumBridge`，只接受归档根或单一顶层目录下、名称精确匹配的 `CuprumBridge.Plugin.dll` 与 `CuprumBridge.Core.dll`（大小写不符、多层子目录或额外文件都报错），并校验 GUID `dev.cuprum.bridge`，目标被 Links 托管时拒绝。标准双 DLL 在固定目录下合并显示，散装、额外 DLL 和档案托管条目仍按普通模组显示。批量操作仍涵盖桥，详情说明其范围。安装不写 Store、Links 或 profile。
+- **W10 (P0)** 安装入口：联机组件卡片从 CUR 获取 Bridge 发布版本，打开普通事务预览，用户确认后下载并校验 SHA-256、插件 GUID、包版本和协议常量。Bridge 固定部署到 `Plugins/CuprumBridge`。已启用的旧 `cuprum:bridge` 来源仅在用户明确选择较新的 CUR Bridge 版本并确认替换预览时迁移；其他来源占用同一 Store ID 时拒绝覆盖。独立仓库 CuprumBridge 负责构建双 DLL ZIP，桌面发行不再附带。
 
 
 边界：不做通用 RPC、不做任意文件读写、不做进程注入；命令表只增不删；Nexus key 与 GitHub token 永不进桥。

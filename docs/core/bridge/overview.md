@@ -133,3 +133,5 @@ app 已接线（W2/W3）：`Ui::watch_bridge` 每 2 秒通过 `Hub::poll_bridge`
 - C# 插件真机加载与命令语义验证；AF_UNIX 传输未采用，保持 TCP 回环。
 
 隔离部署模式下 Bridge 是来源 cuprum:bridge 的运行时包，固定目标 CuprumBridge。安装仍要求两 DLL 和匹配 GUID；部署前从 Core 程序集的 CuprumBridge.Protocol 常量读 Major/Minor，匹配宿主协议，运行时仍执行既有握手与能力校验。发行版本来自插件元数据而非协议版本；同版本异载荷拒绝覆盖，旧载荷保留供回滚。首次迁移保留现有 Bridge，不自动更新。
+
+游戏侧源码及发布独立维护于 [CuprumBridge](https://github.com/Cuprum-Unknown/CuprumBridge)。宿主继续维护协议契约，安装时读取 DLL 元数据检查协议；桌面构建不再依赖 C# 项目。旧手动安装 API 保留用于历史路径及回归测试，正常界面只走 CUR。

@@ -71,7 +71,11 @@ impl CandidateUniverse {
                 .iter()
                 .find(|entry| entry.mod_id.eq_ignore_ascii_case(&mod_id));
             if let Some(old) = old {
-                if old.source.as_deref() != Some(package.id.as_str()) {
+                // Only an explicit Bridge request may replace its historical local source.
+                let legacy_bridge = requested
+                    && package.id == crate::cur::BRIDGE_ID
+                    && old.source.as_deref() == Some("cuprum:bridge");
+                if old.source.as_deref() != Some(package.id.as_str()) && !legacy_bridge {
                     if requested {
                         return Err(format!("Store ID already in use: {mod_id}"));
                     }
@@ -79,6 +83,13 @@ impl CandidateUniverse {
                 }
                 if requested && !old.enabled {
                     return Err(format!("Enable {} before updating it", package.id));
+                }
+                if legacy_bridge
+                    && HubVersion::parse(&package.version) <= HubVersion::parse(&old.version)
+                {
+                    return Err(
+                        "Choose a newer CUR Bridge version to migrate the local package".into(),
+                    );
                 }
                 if !requested || old.version == package.version {
                     continue;

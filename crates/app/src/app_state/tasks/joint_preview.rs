@@ -75,6 +75,7 @@ pub(super) fn card(
                 let action = match change.action {
                     PackageAction::Install => t!("remote.joint_install"),
                     PackageAction::Upgrade => t!("remote.update"),
+                    PackageAction::Replace => t!("remote.joint_replace"),
                     _ => t!("remote.joint_change"),
                 };
                 let enabled_change = match (&change.before, &change.after) {

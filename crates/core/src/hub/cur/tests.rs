@@ -227,3 +227,68 @@ fn installs_the_published_bridge_as_the_only_test_package() {
     assert!(status.installed);
     assert_eq!(status.version.as_deref(), Some(version.as_str()));
 }
+
+#[test]
+fn explicit_bridge_request_can_migrate_only_the_legacy_source_to_newer_version() {
+    let fixture = Fixture::new();
+    let mut before = Profile::new("Default");
+    before.entries.push(crate::profiles::ProfileEntry {
+        mod_id: crate::bridge::install::BRIDGE_DIR.into(),
+        version: "0.1.1".into(),
+        source: Some("cuprum:bridge".into()),
+        ..Default::default()
+    });
+    let index = parse(&[release(BRIDGE_ID, "0.1.2")]).unwrap();
+    let plan = fixture
+        .hub
+        .solve_cur(&index, &before, BRIDGE_ID, "0.1.2")
+        .unwrap();
+    assert_eq!(plan.cur_releases.len(), 1);
+    assert_eq!(plan.changes[0].action, PackageAction::Replace);
+    assert_eq!(plan.after.entries[0].source.as_deref(), Some(BRIDGE_ID));
+    let older = parse(&[release(BRIDGE_ID, "0.1.1")]).unwrap();
+    assert!(
+        fixture
+            .hub
+            .solve_cur(&older, &before, BRIDGE_ID, "0.1.1")
+            .is_err()
+    );
+    before.entries[0].source = Some("other:bridge".into());
+    assert!(
+        fixture
+            .hub
+            .solve_cur(&index, &before, BRIDGE_ID, "0.1.2")
+            .is_err()
+    );
+}
+
+#[test]
+#[ignore = "requires local old and new CuprumBridge ZIPs"]
+fn migrates_legacy_bridge_through_confirmed_cur_transaction() {
+    let mut fixture = Fixture::new();
+    let old = PathBuf::from(std::env::var_os("CUPRUM_CUR_TEST_OLD_ZIP").unwrap());
+    let new = PathBuf::from(std::env::var_os("CUPRUM_CUR_TEST_ZIP").unwrap());
+    let index_path = std::env::var_os("CUPRUM_CUR_TEST_INDEX").unwrap();
+    let index = Index::parse(&fs::read(index_path).unwrap()).unwrap();
+    let version = index.available().next().unwrap().package.version.clone();
+    fixture.hub.install_bridge(&old).unwrap();
+    let hub = &fixture.hub;
+    let plan = hub
+        .preview_cur_transaction(&index, BRIDGE_ID, &version)
+        .unwrap();
+    assert_eq!(plan.changes[0].action, PackageAction::Replace);
+    let stage = fixture.root.join("stage");
+    hub.apply_cur_with(
+        &plan,
+        &AtomicBool::new(false),
+        || Ok(index),
+        |release| hub.import_cur_zip(release, &new, &stage),
+    )
+    .unwrap();
+    let status = hub.bridge_install_status().unwrap();
+    assert_eq!(status.version.as_deref(), Some(version.as_str()));
+    assert_eq!(
+        hub.active_profile().unwrap().1.entries[0].source.as_deref(),
+        Some(BRIDGE_ID)
+    );
+}

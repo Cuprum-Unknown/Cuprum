@@ -6,8 +6,10 @@ use crate::app_state::Ui;
 use crate::components::{button, panel, pix, rise_in, scaled};
 use crate::palette::*;
 
+mod echo_cave;
+
 const REPOSITORY: &str = "https://github.com/naroxeno/Cuprum";
-const ISSUES: &str = "https://github.com/naroxeno/Cuprum/issues";
+const ISSUES: &str = "https://github.com/Cuprum-Unknown/Cuprum/issues";
 const LICENSE: &str = "https://www.gnu.org/licenses/agpl-3.0.html";
 
 pub fn about(ui: &Ui) -> impl IntoElement {
@@ -42,7 +44,8 @@ pub fn about(ui: &Ui) -> impl IntoElement {
                         .child(link_button(ui, "about.license_link", LICENSE, &z)),
                 )
                 .child(pix(move || t!("about.license_note"), 10.0, TEXT_DIM, &z))
-                .child(pix(move || t!("about.disclaimer"), 10.0, TEXT_DIM, &z)),
+                .child(pix(move || t!("about.disclaimer"), 10.0, TEXT_DIM, &z))
+                .child(echo_cave::section(ui)),
         ))
 }
 

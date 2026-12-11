@@ -7,6 +7,7 @@ use crate::shell::nav;
 use nsh_core::prelude::*;
 
 mod community;
+mod help;
 mod row;
 
 pub fn cur(ui: &Ui) -> impl IntoElement {

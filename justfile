@@ -52,18 +52,6 @@ build:
 release:
     nsh build --release
 
-# build the BepInEx bridge (needs dotnet 10 and the game's Managed DLLs)
-build-bridge:
-    dotnet build mods/cuprum-bridge/CuprumBridge.Plugin/CuprumBridge.Plugin.csproj -c Release
-
-# platform-neutral bridge in dist/bridge; unzip into BepInEx/plugins
-package-bridge: build-bridge
-    rm -rf dist/bridge
-    mkdir -p dist/bridge/CuprumBridge
-    install -m 0644 mods/cuprum-bridge/CuprumBridge.Plugin/bin/Release/netstandard2.1/CuprumBridge.Plugin.dll dist/bridge/CuprumBridge/
-    install -m 0644 mods/cuprum-bridge/CuprumBridge.Plugin/bin/Release/netstandard2.1/CuprumBridge.Core.dll dist/bridge/CuprumBridge/
-    cd dist/bridge && zip -qr CuprumBridge.zip CuprumBridge
-
 # installable package for this host in dist/<platform>/
 package:
     rm -rf dist/{{os()}}

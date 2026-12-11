@@ -308,10 +308,7 @@ impl Hub {
                 .clone()
                 .ok_or_else(|| HubError::Plan("Bridge has no readable version".into()))?;
             let protocol = mods::bridge_protocol(&checked.core);
-            if !protocol.is_some_and(|(major, minor)| {
-                major == crate::bridge::proto::PROTO_MAJOR
-                    && minor >= crate::bridge::proto::PROTO_MINOR
-            }) {
+            if !crate::bridge::proto::compatible_install_protocol(protocol) {
                 return Err(HubError::Plan(format!(
                     "Bridge {number} has unsupported or unreadable protocol {protocol:?}"
                 )));

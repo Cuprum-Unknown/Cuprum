@@ -90,7 +90,7 @@ impl Hub {
         for change in &plan.changes {
             if !matches!(
                 change.action,
-                PackageAction::Install | PackageAction::Upgrade
+                PackageAction::Install | PackageAction::Upgrade | PackageAction::Replace
             ) {
                 continue;
             }
@@ -258,12 +258,18 @@ fn bridge_payload(archive: &StagedArchive, version: &str) -> Result<Vec<PackageF
     let protocol = mods::bridge_protocol(&files.core);
     if guid.as_deref() != Some(BRIDGE_GUID)
         || mods::read_mod_version(&files.plugin).as_deref() != Some(version)
-        || !protocol.is_some_and(|(major, minor)| {
-            major == proto::PROTO_MAJOR && minor >= proto::PROTO_MINOR
-        })
     {
         return Err(HubError::Plan(format!(
-            "CuprumBridge payload does not match version {version}, GUID {BRIDGE_GUID}, or the supported protocol"
+            "CuprumBridge payload does not match version {version} or GUID {BRIDGE_GUID}"
+        )));
+    }
+    if !protocol
+        .is_some_and(|(major, minor)| major == proto::PROTO_MAJOR && minor >= proto::PROTO_MINOR)
+    {
+        return Err(HubError::Plan(format!(
+            "CuprumBridge {version} protocol {protocol:?} is incompatible: host requires {}.{} or newer minor with the same major",
+            proto::PROTO_MAJOR,
+            proto::PROTO_MINOR
         )));
     }
     Ok(payload.files)

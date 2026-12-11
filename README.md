@@ -49,7 +49,7 @@ To add an extracted Linux package to your application menu, run `bash scripts/re
 
 On Linux, `just package-appimage` writes the AppImage to `dist/appimage/`. Put `appimagetool` on `PATH` or set `NSH_APPIMAGETOOL` to its path. The AppImage uses the target system's GTK 4.14+.
 
-Run `just check` and `just test` for validation. See the [justfile](justfile) for platform-specific builds. Package the optional Bridge separately with `just package-bridge`. Build and install steps are in the [Bridge guide](mods/cuprum-bridge/README.md).
+Run `just check` and `just test` for validation. See the [justfile](justfile) for platform-specific builds. The optional Bridge is independently maintained and packaged in [CuprumBridge](https://github.com/Cuprum-Unknown/CuprumBridge), and installed through CUR.
 
 ## Project
 

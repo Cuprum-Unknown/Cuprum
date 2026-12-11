@@ -9,6 +9,31 @@ pub const PROTO_MAJOR: u16 = 1;
 pub const PROTO_MINOR: u16 = 0;
 pub const MAX_FRAME: usize = 1024 * 1024;
 
+pub(crate) fn compatible_install_protocol(protocol: Option<(u16, u16)>) -> bool {
+    protocol.is_some_and(|(major, minor)| major == PROTO_MAJOR && minor >= PROTO_MINOR)
+}
+
+#[cfg(test)]
+#[test]
+fn installation_requires_readable_compatible_protocol() {
+    assert!(compatible_install_protocol(Some((
+        PROTO_MAJOR,
+        PROTO_MINOR
+    ))));
+    assert!(compatible_install_protocol(Some((
+        PROTO_MAJOR,
+        PROTO_MINOR + 1
+    ))));
+    assert!(!compatible_install_protocol(Some((
+        PROTO_MAJOR + 1,
+        PROTO_MINOR
+    ))));
+    assert!(!compatible_install_protocol(None));
+    if let Some(older) = PROTO_MINOR.checked_sub(1) {
+        assert!(!compatible_install_protocol(Some((PROTO_MAJOR, older))));
+    }
+}
+
 pub mod code {
     pub const UNKNOWN_COMMAND: &str = "unknown_command";
     pub const DENIED: &str = "denied";
