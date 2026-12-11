@@ -80,7 +80,7 @@ python3 -c 'import socket,sys,time;p=int(sys.argv[1]);s=socket.socket(socket.AF_
 ss -lunp | grep 25003
 ```
 
-不要给这个 socket 加 `SO_REUSEADDR`：桥的空闲探测（`mods/cuprum-bridge/CuprumBridge.Plugin/MpBackend.cs:183-201`）也是试绑 UDP，加复用会让「忙」被误判成「空闲」，注入失效。释放同上。
+不要给这个 socket 加 `SO_REUSEADDR`：桥的空闲探测（[独立 Bridge 的 MpBackend](https://github.com/Cuprum-Unknown/CuprumBridge/blob/v0.1.2/CuprumBridge.Plugin/MpBackend.cs)）也是试绑 UDP，加复用会让「忙」被误判成「空闲」，注入失效。释放同上。
 
 **I3 杀死桥宿主（Cuprum 进程）**
 

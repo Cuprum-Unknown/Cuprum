@@ -36,7 +36,7 @@
 | R1 | 主链路：开房→加入→双向可见/开箱；端口来源与 ss 对账 | `crates/core/src/hub.rs:774-792`、`crates/core/src/hub/bridge_host.rs:165-189`、`crates/app/src/ui/mp_control.rs:113-176` |
 | R2 | 客人先等待、房主隧道后上线 → 自动转「已连接」 | `crates/core/src/hub.rs:1012-1030`、`crates/app/src/ui/mp_control.rs:135-137` |
 | R3 | 权限门控：默认关、开启立即生效、关闭后不再自动开房 | `crates/core/src/hub/bridge_host.rs:69-90`、`:330-340`、`crates/app/src/ui/mp_control.rs:247-281` |
-| R4 | 四类失败面：缺依赖/端口冲突/名称过短/非法端口；重试门控 | `mods/cuprum-bridge/CuprumBridge.Plugin/MpBackend.cs:64-135`、`:179-201`、`crates/app/src/ui/mp_control.rs:18`、`:466-478`、`:205-211` |
+| R4 | 四类失败面：缺依赖/端口冲突/名称过短/非法端口；重试门控 | [独立 Bridge 的 MpBackend](https://github.com/Cuprum-Unknown/CuprumBridge/blob/v0.1.2/CuprumBridge.Plugin/MpBackend.cs)、`crates/app/src/ui/mp_control.rs:18`、`:466-478`、`:205-211` |
 | R5 | 游戏退出/重开：会话回 NoSession、桥不报错、可再次自动开房 | `crates/core/src/hub/bridge_host.rs:99-131`、`crates/app/src/ui/mp_control.rs:352-421` |
 | R6 | 桥断开：端口被占可观测、释放后自动重连、插件退避 | `crates/core/src/bridge/server.rs:20`、`crates/app/src/shell/statusline.rs:81-83`、`docs/bridge/protocol.md:21` |
 | R7 | 端口自动检测：来源标签、ss 对账、手填覆盖语义 | `crates/core/src/multiplayer/port.rs:7-42`、`crates/app/src/pages/multiplayer.rs:525-599` |
