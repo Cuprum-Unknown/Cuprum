@@ -89,6 +89,48 @@ fn single_toggle_rejects_a_modified_target_and_preserves_the_profile() {
 }
 
 #[test]
+fn unmanaged_entries_do_not_block_uninstalling_a_profile_mod() {
+    let mut fixture = Fixture::new();
+    fs::create_dir_all(fixture.plugins.join("Together")).unwrap();
+    fs::write(fixture.plugins.join("Together").join("settings.json"), b"{}").unwrap();
+    let item = mods::build_mod(&fixture.plugins.join("target.dll"), &[]).unwrap();
+
+    assert_eq!(fixture.hub.delete_mod(&item).unwrap(), 1);
+    let profile = fixture.hub.desktop_profile("Test").unwrap();
+    assert!(profile.entries.iter().all(|entry| entry.mod_id != "target"));
+    assert!(
+        fixture
+            .hub
+            .plugins_dir()
+            .unwrap()
+            .join("unrelated.dll")
+            .exists()
+    );
+}
+
+#[test]
+fn unmanaged_entries_do_not_block_a_toggle() {
+    let mut fixture = Fixture::new();
+    let target = fixture.plugins.join("target.dll");
+    let item = mods::build_mod(&target, &[]).unwrap();
+    let (_, row) = fixture.hub.set_managed_mod_enabled(&item, false).unwrap();
+    let disabled = fixture.hub.plugins_dir().unwrap();
+    fs::create_dir_all(disabled.join("Together")).unwrap();
+    fs::write(disabled.join("Together").join("settings.json"), b"{}").unwrap();
+
+    let (count, row) = fixture
+        .hub
+        .set_managed_mod_enabled(&row.unwrap(), true)
+        .unwrap();
+    assert_eq!(count, 1);
+    assert!(!row.unwrap().disabled);
+    assert_eq!(
+        fs::read(fixture.hub.plugins_dir().unwrap().join("target.dll")).unwrap(),
+        b"MZfixture"
+    );
+}
+
+#[test]
 fn a_new_unmanaged_file_blocks_reenabling_a_profile_mod() {
     let mut fixture = Fixture::new();
     let target = fixture.plugins.join("target.dll");

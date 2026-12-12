@@ -38,6 +38,7 @@ impl Hub {
         let context = (self.plugins_dir()?, self.store.root().to_owned());
         let mut plan = self.solve_cur(index, &before, id, version)?;
         plan.generation_active = true;
+        plan.unmanaged = self.unmanaged_plugins()?;
         plan.deployment_context = Some(context);
         Ok(plan)
     }

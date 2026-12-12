@@ -52,6 +52,7 @@ pub struct TransactionPlan {
     pub changes: Vec<PackageChange>,
     pub dependencies: Vec<DependencyEdge>,
     pub cur_releases: Vec<crate::cur::Release>,
+    pub unmanaged: Vec<std::path::PathBuf>,
 }
 
 impl TransactionPlan {
@@ -81,6 +82,7 @@ impl TransactionPlan {
             changes,
             dependencies: dependency_edges(after),
             cur_releases: Vec::new(),
+            unmanaged: Vec::new(),
         })
     }
 

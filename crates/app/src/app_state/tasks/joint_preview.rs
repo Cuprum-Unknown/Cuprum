@@ -90,6 +90,13 @@ pub(super) fn card(
                 };
                 lines.push((format!("{name}: {old} → {new} · {enabled_change}"), TEXT));
             }
+            for path in &plan.unmanaged {
+                let name = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                lines.push((format!("{} · {name}", t!("remote.joint_unmanaged")), TEXT_MUTED));
+            }
             if lines.is_empty() {
                 lines.push((t!("remote.joint_no_changes"), TEXT_MUTED));
             }

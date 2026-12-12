@@ -62,11 +62,13 @@ fn materialize(
         ));
     }
     require_identity(profile)?;
-    let previous_loader = match loader_data {
-        LoaderData::Previous(id) => id
-            .map(|id| runtime_loader(&runtime_parent, id, profile))
-            .transpose()?,
-        LoaderData::Legacy => Some(paths::resolve_child(&base, "BepInEx")),
+    let (previous_loader, previous_root) = match loader_data {
+        LoaderData::Previous(id) => (
+            id.map(|id| runtime_loader(&runtime_parent, id, profile))
+                .transpose()?,
+            id.map(|id| runtime_parent.join(id)),
+        ),
+        LoaderData::Legacy => (Some(paths::resolve_child(&base, "BepInEx")), None),
     };
     let id = new_id("runtime");
     let staging = runtime_parent.join(format!(".{id}.staging"));
@@ -78,6 +80,7 @@ fn materialize(
         profile,
         store,
         previous_loader.as_deref(),
+        previous_root.as_deref(),
         copy_game,
     )
     .and_then(|()| {
@@ -169,6 +172,7 @@ fn build_into(
     profile: &Profile,
     store: &Store,
     previous_loader: Option<&Path>,
+    previous_root: Option<&Path>,
     copy_game: bool,
 ) -> Result<(), ProfileError> {
     installed_executable(base)?;
@@ -188,6 +192,9 @@ fn build_into(
 
     let deployment = GenerationStore::open(&game)?;
     let generation = deployment.build(profile, store)?;
+    if let Some(root) = previous_root {
+        reject_occupied_targets(root, &generation)?;
+    }
     let source = deployment.verified_plugins(generation.id())?;
     let target = game.join("BepInEx").join(PLUGINS);
     at(&target, fs::rename(source, &target))?;
@@ -207,6 +214,33 @@ fn build_into(
     )?;
     at(&manifest, crate::atomic::replace(&manifest, &bytes))?;
     at(&deployment.root(), fs::remove_dir_all(deployment.root()))?;
+    Ok(())
+}
+
+/// A file the previous image does not deploy may sit anywhere in Plugins, but it may not
+/// occupy a target the new image would take over.
+fn reject_occupied_targets(previous: &Path, next: &Generation) -> Result<(), ProfileError> {
+    let manifest = previous.join("deployment.json");
+    if fs::symlink_metadata(&manifest).is_err() {
+        return Ok(());
+    }
+    let snapshot: Generation = read_json(&manifest)?;
+    let plugins = previous.join("game").join("BepInEx").join(PLUGINS);
+    let unmanaged: BTreeSet<String> = verify_plugins_with(
+        &plugins,
+        &snapshot.units,
+        snapshot.profile(),
+        |_, _| Ok(()),
+    )?
+    .iter()
+    .filter_map(|entry| entry.file_name())
+    .map(|name| name.to_string_lossy().to_lowercase())
+    .collect();
+    for unit in &next.units {
+        if unmanaged.contains(&unit.target.to_lowercase()) {
+            return Err(ProfileError::OccupiedTarget(plugins.join(&unit.target)));
+        }
+    }
     Ok(())
 }
 

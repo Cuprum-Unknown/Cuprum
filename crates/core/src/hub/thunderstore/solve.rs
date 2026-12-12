@@ -95,6 +95,7 @@ impl Hub {
         .map_err(plan_error)?;
         let mut plan = solver::solve(&universe).map_err(HubError::DependencyResolution)?;
         plan.request = Some((package.to_owned(), version.to_owned()));
+        plan.unmanaged = self.unmanaged_plugins()?;
         plan.deployment_context = Some((plugins.to_owned(), self.store.root().to_owned()));
         plan.generation_active = self.generation_active()?;
         Ok(plan)

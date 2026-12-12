@@ -2,7 +2,7 @@
 use super::{Hub, HubError};
 use crate::profiles::{
     Profile, ProfileError,
-    generations::runtime_image::LoaderData,
+    generations::{GenerationStore, runtime_image::LoaderData},
     catalog::{ProfileCatalog, RuntimeSelection},
 };
 use std::path::PathBuf;
@@ -207,6 +207,20 @@ impl Hub {
                 .expect("validated preloader hierarchy")
                 .join("plugins")
         }))
+    }
+
+    pub(super) fn unmanaged_plugins(&self) -> Result<Vec<PathBuf>, HubError> {
+        let Some(plugins) = self.v2_plugins()? else {
+            return Ok(Vec::new());
+        };
+        let Some(game) = plugins.parent().and_then(|loader| loader.parent()) else {
+            return Ok(Vec::new());
+        };
+        let deployment = GenerationStore::open(game)?;
+        let Some(id) = deployment.active_id()? else {
+            return Ok(Vec::new());
+        };
+        Ok(deployment.unmanaged_plugins(&id)?)
     }
 }
 

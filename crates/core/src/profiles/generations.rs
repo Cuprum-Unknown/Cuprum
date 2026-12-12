@@ -21,6 +21,9 @@ pub mod runtime_image;
 pub use activation::MigrationPreview;
 pub(crate) use activation::{OriginalEntry, collect_original};
 
+#[cfg(test)]
+mod tests;
+
 const DIRECTORY: &str = ".cuprum-deployments";
 const PLUGINS: &str = "plugins";
 const MANIFEST: &str = "generation.json";
@@ -83,11 +86,39 @@ impl GenerationStore {
         let id = new_id("generation");
         let staging = self.root().join(format!(".{id}.staging"));
         at(&staging, fs::create_dir(&staging))?;
-        let result = self.build_into(profile, store, &id, &staging, active.is_some());
+        let result = self
+            .build_into(profile, store, &id, &staging, active.is_some())
+            .and_then(|generation| {
+                if let Some(active) = &active {
+                    self.reject_occupied_targets(active, &generation)?;
+                }
+                Ok(generation)
+            });
         if result.is_err() {
             let _ = fs::remove_dir_all(&staging);
         }
         result
+    }
+
+    /// A file the current deployment does not deploy may sit anywhere in Plugins, but it may
+    /// not occupy a target the new generation would take over.
+    fn reject_occupied_targets(&self, active: &str, next: &Generation) -> Result<(), ProfileError> {
+        let plugins = self.generation_path(active)?.join(PLUGINS);
+        let current = self.read_generation(active)?;
+        let ours: BTreeSet<String> = current
+            .units
+            .iter()
+            .map(|unit| unit.target.to_lowercase())
+            .collect();
+        for unit in &next.units {
+            let target = plugins.join(&unit.target);
+            if !ours.contains(&unit.target.to_lowercase())
+                && fs::symlink_metadata(&target).is_ok()
+            {
+                return Err(ProfileError::OccupiedTarget(target));
+            }
+        }
+        Ok(())
     }
 
     fn build_into(
@@ -164,6 +195,18 @@ impl GenerationStore {
     pub(crate) fn verified_plugins(&self, id: &str) -> Result<PathBuf, ProfileError> {
         self.verify(id)?;
         Ok(self.generation_path(id)?.join(PLUGINS))
+    }
+
+    /// Top-level plugin entries this generation does not deploy, such as folders a mod
+    /// writes while the game runs. Previews list them instead of treating them as drift.
+    pub(crate) fn unmanaged_plugins(&self, id: &str) -> Result<Vec<PathBuf>, ProfileError> {
+        let value = self.read_generation(id)?;
+        verify_plugins_with(
+            &self.generation_path(id)?.join(PLUGINS),
+            &value.units,
+            &value.profile,
+            |_, _| Ok(()),
+        )
     }
 
     pub fn history(&self, profile: &Profile) -> Result<Vec<Generation>, ProfileError> {
@@ -329,7 +372,20 @@ fn validate_file_paths(
     Ok(())
 }
 
-fn verify_plugins(root: &Path, units: &[Unit], profile: &Profile) -> Result<(), ProfileError> {
+fn verify_plugins(
+    root: &Path,
+    units: &[Unit],
+    profile: &Profile,
+) -> Result<Vec<PathBuf>, ProfileError> {
+    verify_plugins_with(root, units, profile, verify_unit)
+}
+
+fn verify_plugins_with(
+    root: &Path,
+    units: &[Unit],
+    profile: &Profile,
+    mut verify: impl FnMut(&Path, &Unit) -> Result<(), ProfileError>,
+) -> Result<Vec<PathBuf>, ProfileError> {
     require_directory(root)?;
     let mut expected = BTreeSet::new();
     let mut folded = BTreeSet::new();
@@ -356,7 +412,7 @@ fn verify_plugins(root: &Path, units: &[Unit], profile: &Profile) -> Result<(), 
         if unit.mutable_link {
             return Err(invalid(&target, "unexpected mutable link"));
         }
-        verify_unit(&target, unit)?;
+        verify(&target, unit)?;
         for file in &unit.files {
             let path = if unit.directory {
                 target.join(&file.path)
@@ -381,13 +437,17 @@ fn verify_plugins(root: &Path, units: &[Unit], profile: &Profile) -> Result<(), 
             }
         }
     }
+    // Mods write into the plugins directory at runtime, so entries nobody deployed are left
+    // alone instead of failing the check; only a collision with a planned target is a conflict.
+    let mut unmanaged = Vec::new();
     for entry in at(root, fs::read_dir(root))? {
         let entry = at(root, entry)?;
         if !expected.contains(&entry.file_name()) {
-            return Err(invalid(&entry.path(), "unexpected deployment target"));
+            unmanaged.push(entry.path());
         }
     }
-    Ok(())
+    unmanaged.sort();
+    Ok(unmanaged)
 }
 
 fn verify_unit(target: &Path, unit: &Unit) -> Result<(), ProfileError> {
