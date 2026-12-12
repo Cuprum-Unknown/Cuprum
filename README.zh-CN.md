@@ -58,3 +58,5 @@ Linux 发布包用 `just package-linux` 构建。Windows 的 ZIP 和安装器用
 [AGPL-3.0-or-later](LICENSE) · [第三方许可](docs/third-party/)
 
 API 密钥保存在本机。Cuprum 不采集遥测。
+
+QQ 群：1134512060（Cuprum 开发群）

@@ -58,3 +58,5 @@ Run `just check` and `just test` for validation. See the [justfile](justfile) fo
 [AGPL-3.0-or-later](LICENSE) · [Third-party notices](docs/third-party/)
 
 API keys stay on your machine. Cuprum collects no telemetry.
+
+QQ group (Chinese): 1134512060
