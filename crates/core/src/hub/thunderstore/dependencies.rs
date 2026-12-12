@@ -50,13 +50,6 @@ pub struct LocalDependency {
 }
 
 impl DependencyState {
-    pub(super) fn local(&self) -> Option<&LocalDependency> {
-        match self {
-            Self::LocalCandidate(local) | Self::VerifiedLocal(local) => Some(local),
-            _ => None,
-        }
-    }
-
     pub(super) fn satisfied(&self) -> bool {
         matches!(self, Self::Satisfied | Self::VerifiedLocal(_))
     }

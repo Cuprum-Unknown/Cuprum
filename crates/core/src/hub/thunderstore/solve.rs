@@ -12,7 +12,10 @@ impl Hub {
         package: &str,
         version: &str,
     ) -> Result<TransactionPlan, HubError> {
-        let catalogue = self.thunderstore_catalogue().cached().map_err(HubError::Io)?;
+        let catalogue = self
+            .thunderstore_catalogue()
+            .cached()
+            .map_err(HubError::Io)?;
         let plugins = self.plugins_dir()?;
         let profile = self.profile_for_planning()?;
         self.check_transaction_deployment(&profile, &plugins)?;
@@ -26,7 +29,10 @@ impl Hub {
     ) -> Result<Option<TransactionPlan>, HubError> {
         use crate::version::HubVersion;
 
-        let catalogue = self.thunderstore_catalogue().cached().map_err(HubError::Io)?;
+        let catalogue = self
+            .thunderstore_catalogue()
+            .cached()
+            .map_err(HubError::Io)?;
         let plugins = self.plugins_dir()?;
         let profile = self.profile_for_planning()?;
         self.check_transaction_deployment(&profile, &plugins)?;
@@ -37,17 +43,29 @@ impl Hub {
             .flat_map(|candidate| &candidate.versions)
             .filter(|candidate| candidate.version_number != version)
             .filter_map(|candidate| {
-                Some((HubVersion::parse(&candidate.version_number)?, candidate.version_number.as_str()))
+                Some((
+                    HubVersion::parse(&candidate.version_number)?,
+                    candidate.version_number.as_str(),
+                ))
             })
             .collect::<Vec<_>>();
         alternatives.sort_unstable_by(|a, b| b.cmp(a));
         for candidate in std::iter::once(version).chain(
-            alternatives.into_iter().take(12).map(|(_, version)| version),
+            alternatives
+                .into_iter()
+                .take(12)
+                .map(|(_, version)| version),
         ) {
-            match self.solve_thunderstore_snapshot(package, candidate, &catalogue, &plugins, &profile) {
-                Ok(plan) if plan.changes.iter().any(|change| {
-                    change.action != crate::transactions::PackageAction::Keep
-                }) => return Ok(Some(plan)),
+            match self
+                .solve_thunderstore_snapshot(package, candidate, &catalogue, &plugins, &profile)
+            {
+                Ok(plan)
+                    if plan.changes.iter().any(|change| {
+                        change.action != crate::transactions::PackageAction::Keep
+                    }) =>
+                {
+                    return Ok(Some(plan));
+                }
                 Ok(_) | Err(HubError::DependencyResolution(solver::SolveError::Conflict(_))) => {}
                 Err(error) => return Err(error),
             }
@@ -55,7 +73,11 @@ impl Hub {
         Ok(None)
     }
 
-    fn check_transaction_deployment(&self, profile: &Profile, plugins: &Path) -> Result<(), HubError> {
+    fn check_transaction_deployment(
+        &self,
+        profile: &Profile,
+        plugins: &Path,
+    ) -> Result<(), HubError> {
         for entry in &profile.entries {
             if entry.enabled
                 && entry
@@ -84,7 +106,8 @@ impl Hub {
         let requested =
             ExactRequirement::parse(&format!("{package}-{version}")).map_err(plan_error)?;
         let mut catalogue = catalogue.to_vec();
-        let external = self.transaction_external_providers(profile, plugins, &mut catalogue, &requested)?;
+        let external =
+            self.transaction_external_providers(profile, plugins, &mut catalogue, &requested)?;
         let universe = CandidateUniverse::build(
             profile,
             &catalogue,

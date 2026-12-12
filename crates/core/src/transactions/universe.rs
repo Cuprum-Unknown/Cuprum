@@ -162,14 +162,13 @@ impl CandidateUniverse {
                 continue;
             }
             for release in &package.versions {
-                if let Some(old) = existing {
-                    if !old.enabled
+                if let Some(old) = existing
+                    && (!old.enabled
                         || !HubVersion::parse(&old.version)
                             .zip(HubVersion::parse(&release.version_number))
-                            .is_some_and(|(old, new)| new > old)
-                    {
-                        continue;
-                    }
+                            .is_some_and(|(old, new)| new > old))
+                {
+                    continue;
                 }
                 let requirement = ExactRequirement::parse(&format!(
                     "{}-{}",

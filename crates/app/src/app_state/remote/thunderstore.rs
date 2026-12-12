@@ -45,6 +45,10 @@ pub(in crate::app_state) fn append_thunderstore(
     );
 }
 
+#[allow(
+    clippy::large_enum_variant,
+    reason = "short-lived prepared value; the planning variant is already boxed"
+)]
 enum Prepared {
     Joint(cuprum_core::transactions::TransactionPlan),
     Single(Box<PendingInstall>),

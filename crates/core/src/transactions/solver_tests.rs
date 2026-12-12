@@ -144,7 +144,10 @@ fn resolvo_disabled_provider_is_not_reenabled() {
 fn resolvo_cancelled() {
     let u = universe(&base(), &catalogue(), vec![exact("Test-B-2.0.0")], vec![]);
     let flag = std::sync::atomic::AtomicBool::new(true);
-    assert_eq!(solve_with_cancel(&u, Some(&flag)), Err(SolveError::Cancelled));
+    assert_eq!(
+        solve_with_cancel(&u, Some(&flag)),
+        Err(SolveError::Cancelled)
+    );
 }
 
 #[test]

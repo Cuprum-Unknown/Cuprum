@@ -188,14 +188,21 @@ impl Ui {
         let covers = self.catalogue_covers;
         let page = self.page;
         covers.requested.set(sources);
-        covers.generation.update(|generation| *generation = generation.wrapping_add(1));
+        covers
+            .generation
+            .update(|generation| *generation = generation.wrapping_add(1));
         if covers.busy.get_untracked() {
             return;
         }
         let hub = self.hub.clone();
         covers.busy.set(true);
         self.spawn_worker(async move {
-            let cache = blocking(move || hub.lock().unwrap_or_else(|error| error.into_inner()).catalogue_covers()).await;
+            let cache = blocking(move || {
+                hub.lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .catalogue_covers()
+            })
+            .await;
             let Ok(Some(cache)) = cache else {
                 covers.busy.set(false);
                 return;
@@ -209,9 +216,11 @@ impl Ui {
                     .requested
                     .get_untracked()
                     .into_iter()
-                    .filter(|url| !paths.contains_key(url)
+                    .filter(|url| {
+                        !paths.contains_key(url)
                             && tried.get(url) != Some(&generation)
-                            && unique.insert(url.clone()))
+                            && unique.insert(url.clone())
+                    })
                     .take(4)
                     .collect();
                 if pending.is_empty() {
@@ -240,9 +249,11 @@ impl Ui {
                 .await;
                 if let Ok(results) = results {
                     covers.paths.update(|paths| {
-                        paths.extend(results.into_iter().filter_map(|(url, path)| {
-                            path.map(|path| (url, path))
-                        }));
+                        paths.extend(
+                            results
+                                .into_iter()
+                                .filter_map(|(url, path)| path.map(|path| (url, path))),
+                        );
                     });
                 }
             }

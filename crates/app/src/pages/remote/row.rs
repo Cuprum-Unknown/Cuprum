@@ -95,7 +95,7 @@ pub(super) fn catalogue(z: &Signal<u8>, row: &RemoteRow, ui: &Ui) -> View {
                     .flex_1()
                     .min_w(scaled(&z, 128.0))
                     .gap(scaled(&z, 4.0))
-.child(pix(row.name().to_owned(), 13.0, TEXT, &z))
+                    .child(pix(row.name().to_owned(), 13.0, TEXT, &z))
                     .child(metadata),
             )
             .child(dynamic(move || {

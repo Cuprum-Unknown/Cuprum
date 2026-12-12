@@ -100,7 +100,9 @@ mod tests {
 
     thread_local! { static RAN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 
-    fn ran() { RAN.set(true); }
+    fn ran() {
+        RAN.set(true);
+    }
 
     #[test]
     fn narrow_back_targets_the_original_row_or_results() {

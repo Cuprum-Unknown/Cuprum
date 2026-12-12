@@ -232,7 +232,11 @@ fn duplicate_plugins_report_both_packages_before_switching_the_runtime() {
     for id in ["first", "second"] {
         let file = fixture.root.join(format!("{id}.dll"));
         fs::write(&file, &payload).unwrap();
-        fixture.hub.store.import_file(&file, id, "1.0.0", SOURCE).unwrap();
+        fixture
+            .hub
+            .store
+            .import_file(&file, id, "1.0.0", SOURCE)
+            .unwrap();
         after.entries.push(ProfileEntry {
             mod_id: id.into(),
             version: "1.0.0".into(),
@@ -240,8 +244,15 @@ fn duplicate_plugins_report_both_packages_before_switching_the_runtime() {
             ..Default::default()
         });
     }
-    let error = fixture.hub.publish_v2(Some(&before), &after, || Ok(())).unwrap_err();
-    let HubError::Profile(crate::profiles::ProfileError::DuplicatePlugin { guid, first, second }) = error
+    let error = fixture
+        .hub
+        .publish_v2(Some(&before), &after, || Ok(()))
+        .unwrap_err();
+    let HubError::Profile(crate::profiles::ProfileError::DuplicatePlugin {
+        guid,
+        first,
+        second,
+    }) = error
     else {
         panic!("expected duplicate plugin evidence: {error}");
     };

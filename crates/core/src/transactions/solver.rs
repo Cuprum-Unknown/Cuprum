@@ -271,5 +271,7 @@ pub fn solve_with_cancel(
         .into_iter()
         .map(|id| solver.provider().pool.resolve_solvable(id).record)
         .collect::<Vec<_>>();
-    universe.validate(&selected).map_err(SolveError::InvalidPlan)
+    universe
+        .validate(&selected)
+        .map_err(SolveError::InvalidPlan)
 }

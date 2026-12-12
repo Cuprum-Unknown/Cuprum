@@ -10,7 +10,7 @@ pub const PROTO_MINOR: u16 = 0;
 pub const MAX_FRAME: usize = 1024 * 1024;
 
 pub(crate) fn compatible_install_protocol(protocol: Option<(u16, u16)>) -> bool {
-    protocol.is_some_and(|(major, minor)| major == PROTO_MAJOR && minor >= PROTO_MINOR)
+    protocol.is_some_and(|(major, _)| major == PROTO_MAJOR)
 }
 
 #[cfg(test)]

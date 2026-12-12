@@ -179,18 +179,18 @@ impl Hub {
         else {
             return Ok(());
         };
-        if let Some(identity) = identity {
-            if !plan.files.iter().any(|file| {
+        if let Some(identity) = identity
+            && !plan.files.iter().any(|file| {
                 install::is_dll_file(&file.relative)
                     && mods::read_identity(&file.staged)
                         .and_then(|(_, guid)| guid)
                         .is_some_and(|guid| guid.eq_ignore_ascii_case(&identity.guid))
-            }) {
-                return Err(plan_error(format!(
-                    "Source {} does not contain the expected plugin {}",
-                    plan.source, identity.guid
-                )));
-            }
+            })
+        {
+            return Err(plan_error(format!(
+                "Source {} does not contain the expected plugin {}",
+                plan.source, identity.guid
+            )));
         }
         for conflict in self.catalogs.identities.conflicting(id) {
             if let Some(item) =

@@ -370,12 +370,14 @@ fn done(ui: &Ui) -> View {
         .child(pix(move || t!("wizard.done.title"), 14.0, ACCENT, &z))
         .child(pix(move || t!("wizard.done.body"), 12.0, TEXT, &z))
         .child(summary_row(&z, move || t!("wizard.done.game"), game))
-        .child(summary_row(&z, move || t!("wizard.profile.title"), move || {
-            match profile.get() {
+        .child(summary_row(
+            &z,
+            move || t!("wizard.profile.title"),
+            move || match profile.get() {
                 ProfileStep::Active(name) => name,
                 _ => t!("wizard.profile.later"),
-            }
-        }))
+            },
+        ))
         .child(summary_row(
             &z,
             move || t!("wizard.done.downloads"),
@@ -470,7 +472,8 @@ fn footer(ui: &Ui) -> View {
                                 &z,
                                 move || {
                                     if step.get() == PROFILE_STEP
-                                        && !profile.with(|state| matches!(state, ProfileStep::Active(_)))
+                                        && !profile
+                                            .with(|state| matches!(state, ProfileStep::Active(_)))
                                     {
                                         t!("wizard.profile.defer")
                                     } else {

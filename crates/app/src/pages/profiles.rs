@@ -66,7 +66,12 @@ fn profile_panel(ui: &Ui) -> View {
                 move || rollback_ui.preview_joint_rollback(),
             ))
             .child(when(
-                move || !missing_active.profiles.rows.with(|rows| rows.iter().any(|row| row.active)),
+                move || {
+                    !missing_active
+                        .profiles
+                        .rows
+                        .with(|rows| rows.iter().any(|row| row.active))
+                },
                 move || setup_profile(&setup_ui),
             ))
             .child(each(
@@ -109,7 +114,12 @@ fn setup_profile(ui: &Ui) -> View {
         .bg(theme_color(SURFACE_RAISED))
         .border(scaled(&z, 1.0))
         .border_color(theme_color(BORDER_DIM))
-        .child(pix(move || t!("wizard.profile.later"), 11.0, TEXT_MUTED, &z))
+        .child(pix(
+            move || t!("wizard.profile.later"),
+            11.0,
+            TEXT_MUTED,
+            &z,
+        ))
         .child(button(
             &z,
             move || t!("wizard.profile.setup"),

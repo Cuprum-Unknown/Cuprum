@@ -41,6 +41,10 @@ struct BatchTarget {
     entry: Option<SourceEntry>,
 }
 
+#[allow(
+    clippy::large_enum_variant,
+    reason = "short-lived preflight value; boxing would complicate the batch flow"
+)]
 enum Preflight {
     Ready(Option<PendingInstall>),
     Blocked(Vec<DependencyIssue>),
@@ -241,7 +245,8 @@ async fn discard_prepared(hub: &Arc<Mutex<Hub>>, prepared: Vec<Option<PendingIns
 
 fn run_batch(ui: &Ui, hub: Arc<Mutex<Hub>>, targets: Vec<BatchTarget>) {
     let ui = ui.clone();
-    ui.remote_busy.set(Some(crate::app_state::state::RemoteWork::Batch));
+    ui.remote_busy
+        .set(Some(crate::app_state::state::RemoteWork::Batch));
     let worker = ui.clone();
     worker.spawn_worker(async move {
         let total = targets.len();

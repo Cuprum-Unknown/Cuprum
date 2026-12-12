@@ -1,5 +1,10 @@
 //! Cuprum app crate: the nsh root component and the shell it renders.
 
+#![allow(
+    clippy::items_after_test_module,
+    reason = "UI modules keep helper views below their inline test modules"
+)]
+
 mod app_state;
 mod components;
 mod i18n;

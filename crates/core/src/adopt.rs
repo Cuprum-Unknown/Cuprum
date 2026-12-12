@@ -32,6 +32,7 @@ pub enum AdoptSkip {
     UnsafeFiles,
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn classify_mods<'a>(
     mods: &'a [InstalledMod],
     plugins_root: &'a Path,
@@ -120,6 +121,7 @@ pub(crate) fn classify_mods<'a>(
     })
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn mod_id_for(name: &str) -> Option<String> {
     let mut id = String::new();
     for character in name.chars() {
@@ -133,6 +135,7 @@ fn mod_id_for(name: &str) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn version_for(version: &str) -> Option<String> {
     let trimmed = version.trim();
     if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
@@ -144,6 +147,7 @@ fn version_for(version: &str) -> Option<String> {
         .then(|| trimmed.to_owned())
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn is_direct_child(path: &Path, parent: &Path) -> bool {
     path.parent() == Some(parent) && path.file_name().is_some()
 }

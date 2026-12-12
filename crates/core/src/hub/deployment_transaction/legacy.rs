@@ -41,7 +41,10 @@ impl ProfileSetupPlan {
     pub fn needs_migration(&self) -> bool {
         self.mod_count() > 0
             || !self.saved.is_empty()
-            || self.loader_data.values().any(|inventory| !inventory.is_empty())
+            || self
+                .loader_data
+                .values()
+                .any(|inventory| !inventory.is_empty())
     }
 }
 
@@ -90,8 +93,14 @@ impl Hub {
             match path.symlink_metadata() {
                 Ok(metadata) if metadata.is_dir() && !crate::paths::is_link(&metadata) => {
                     let inventory = collect_original(&path)?;
-                    if inventory.values().any(|item| matches!(item, OriginalEntry::Link(_))) {
-                        return Err(plan_error(format!("Cannot migrate links in {}", path.display())));
+                    if inventory
+                        .values()
+                        .any(|item| matches!(item, OriginalEntry::Link(_)))
+                    {
+                        return Err(plan_error(format!(
+                            "Cannot migrate links in {}",
+                            path.display()
+                        )));
                     }
                     loader_data.insert(path, inventory);
                 }
@@ -99,7 +108,11 @@ impl Hub {
                 _ => return Err(plan_error(format!("Cannot migrate {}", path.display()))),
             }
         }
-        Ok(ProfileSetupPlan { legacy, saved, loader_data })
+        Ok(ProfileSetupPlan {
+            legacy,
+            saved,
+            loader_data,
+        })
     }
 
     pub fn apply_profile_setup(&self, confirmed: &ProfileSetupPlan) -> Result<(), HubError> {
@@ -115,7 +128,13 @@ impl Hub {
         let mut profile = confirmed.legacy.before.clone();
         profile.entries.extend(confirmed.legacy.additions.clone());
         let mut saved = vec![profile.clone()];
-        saved.extend(confirmed.saved.iter().filter(|item| item.name != profile.name).cloned());
+        saved.extend(
+            confirmed
+                .saved
+                .iter()
+                .filter(|item| item.name != profile.name)
+                .cloned(),
+        );
         let catalog = self.profile_catalog();
         profile.id = Some(catalog.import_profiles(&saved)?);
         profile.active = false;
@@ -130,7 +149,8 @@ impl Hub {
                 let folder = source.file_name().ok_or_else(changed)?;
                 let mut copied = collect_original(&runtime_loader.join(folder))?;
                 let default_config = PathBuf::from("BepInEx.cfg");
-                if folder.eq_ignore_ascii_case("config") && !expected.contains_key(&default_config) {
+                if folder.eq_ignore_ascii_case("config") && !expected.contains_key(&default_config)
+                {
                     copied.remove(&default_config);
                 }
                 if &copied != expected {

@@ -241,22 +241,20 @@ impl Ui {
         let hub = self.hub.clone();
         let ui = self.clone();
         self.spawn_worker(async move {
-            loop {
-                if ui.apply_cancel.get() {
-                    let staging = pending.package.staging.clone();
-                    let hub_for_cleanup = hub.clone();
-                    let _ = blocking(move || {
-                        let hub = hub_for_cleanup
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner());
-                        hub.discard_staging(&staging);
-                    })
-                    .await;
-                    ui.pending_install.set(None);
-                    ui.apply_status.set(t!("notice.update_cancelled_status"));
-                    ui.notice.set(t!("notice.update_cancelled"));
-                    break;
-                }
+            if ui.apply_cancel.get() {
+                let staging = pending.package.staging.clone();
+                let hub_for_cleanup = hub.clone();
+                let _ = blocking(move || {
+                    let hub = hub_for_cleanup
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    hub.discard_staging(&staging);
+                })
+                .await;
+                ui.pending_install.set(None);
+                ui.apply_status.set(t!("notice.update_cancelled_status"));
+                ui.notice.set(t!("notice.update_cancelled"));
+            } else {
                 let package = pending.package.clone();
                 let worker_hub = hub.clone();
                 let result = blocking(move || {
@@ -312,7 +310,6 @@ impl Ui {
                                 backup = backup
                             ));
                         }
-                        break;
                     }
                     Ok(Err(HubError::GameRunning)) => {
                         ui.pending_install.set(Some(PendingInstall {
@@ -325,7 +322,6 @@ impl Ui {
                         } else {
                             t!("notice.game_still_running")
                         });
-                        break;
                     }
                     Ok(Err(error)) => {
                         ui.task_failed(operation, &error);
@@ -333,7 +329,6 @@ impl Ui {
                         if !pending.is_thunderstore() {
                             ui.notice.set(error.to_string());
                         }
-                        break;
                     }
                     Err(error) => {
                         if pending.is_thunderstore() {
@@ -344,7 +339,6 @@ impl Ui {
                                 .set(t!("notice.install_worker_stopped", error = error));
                         }
                         ui.apply_status.set(String::new());
-                        break;
                     }
                 }
             }
@@ -396,7 +390,8 @@ impl Ui {
         }
         let target = prompt.target.clone();
         let fallback_target = prompt.target.clone();
-        self.remote_busy.set(Some(crate::app_state::state::RemoteWork::Dependencies));
+        self.remote_busy
+            .set(Some(crate::app_state::state::RemoteWork::Dependencies));
         self.notice.set(t!("dependency.installing"));
         let hub = self.hub.clone();
         let ui = self.clone();

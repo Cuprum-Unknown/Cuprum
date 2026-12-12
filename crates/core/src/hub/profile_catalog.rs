@@ -205,14 +205,15 @@ impl Hub {
         let Some(id) = self.v2_installation()? else {
             return Ok(None);
         };
-        Ok(self.profile_catalog().selected_launch(&id)?.map(|launch| {
-            launch
-                .preloader
-                .ancestors()
-                .nth(2)
-                .expect("validated preloader hierarchy")
-                .join("plugins")
-        }))
+        let Some(launch) = self.profile_catalog().selected_launch(&id)? else {
+            return Ok(None);
+        };
+        let loader = launch
+            .preloader
+            .ancestors()
+            .nth(2)
+            .ok_or(ProfileError::PlanChanged)?;
+        Ok(Some(loader.join("plugins")))
     }
 
     pub(super) fn unmanaged_plugins(&self) -> Result<Vec<PathBuf>, HubError> {
@@ -269,6 +270,7 @@ pub(super) fn activate_profile_fixture(hub: &Hub, profile: &Profile) {
 }
 
 #[cfg(all(test, any(windows, target_os = "linux")))]
+#[allow(clippy::unwrap_used)]
 fn setup_fixture(root: &std::path::Path) -> (Hub, PathBuf) {
     use std::fs;
 

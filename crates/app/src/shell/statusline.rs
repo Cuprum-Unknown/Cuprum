@@ -34,7 +34,10 @@ pub fn notice_toast(ui: &Ui) -> impl IntoElement {
         move || {
             let owner = owner.clone();
             let target = computed(move || {
-                report.get().filter(|(text, _)| text == &notice.get()).map(|(_, op)| op)
+                report
+                    .get()
+                    .filter(|(text, _)| text == &notice.get())
+                    .map(|(_, op)| op)
             });
             view()
                 .absolute()
@@ -42,10 +45,12 @@ pub fn notice_toast(ui: &Ui) -> impl IntoElement {
                 .bottom(scaled(&z, 14.0))
                 .w(relative(0.56))
                 .gap(scaled(&z, 4.0))
-                .pointer_events(move || if target.get().is_some() {
-                    PointerEvents::Auto
-                } else {
-                    PointerEvents::None
+                .pointer_events(move || {
+                    if target.get().is_some() {
+                        PointerEvents::Auto
+                    } else {
+                        PointerEvents::None
+                    }
                 })
                 .p(scaled(&z, 8.0))
                 .bg(theme_color(SURFACE_RAISED))
@@ -53,14 +58,22 @@ pub fn notice_toast(ui: &Ui) -> impl IntoElement {
                 .border_color(theme_color(BORDER_DIM))
                 .bind_motion(&fade_in())
                 .child(pix(move || notice.get(), 11.0, TEXT, &z))
-                .child(when(move || target.get().is_some(), move || {
-                    let ui = owner.clone();
-                    view().flex_row().child(button(&z, move || t!("report.open"), true, move || {
-                        if let Some(operation) = target.get() {
-                            ui.focus_report(operation);
-                        }
-                    }))
-                }))
+                .child(when(
+                    move || target.get().is_some(),
+                    move || {
+                        let ui = owner.clone();
+                        view().flex_row().child(button(
+                            &z,
+                            move || t!("report.open"),
+                            true,
+                            move || {
+                                if let Some(operation) = target.get() {
+                                    ui.focus_report(operation);
+                                }
+                            },
+                        ))
+                    },
+                ))
         },
     )
 }

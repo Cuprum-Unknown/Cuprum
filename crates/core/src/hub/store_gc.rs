@@ -12,6 +12,8 @@ use crate::{
 };
 use std::collections::BTreeSet;
 
+type GcReferences = (Vec<PathBuf>, BTreeSet<(String, String)>);
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoreGcCandidate {
     pub item: StoredMod,
@@ -68,7 +70,7 @@ impl Hub {
         Ok(())
     }
 
-    fn gc_references(&self) -> Result<(Vec<PathBuf>, BTreeSet<(String, String)>), HubError> {
+    fn gc_references(&self) -> Result<GcReferences, HubError> {
         self.check_pending_install()?;
         if !self.settings.store_path.trim().is_empty() {
             return Err(error("Cleanup is unavailable for a custom/shared Store"));

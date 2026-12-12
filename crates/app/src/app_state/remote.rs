@@ -359,7 +359,8 @@ impl Ui {
             .github
             .as_ref()
             .map_or(nexus.name, |entry| entry.name.clone());
-        self.remote_busy.set(Some(super::state::RemoteWork::Prepare));
+        self.remote_busy
+            .set(Some(super::state::RemoteWork::Prepare));
         self.notice.set(t!("remote.preparing", name = name.clone()));
         let hub = self.hub.clone();
         let ui = self.clone();
@@ -444,7 +445,8 @@ impl Ui {
             return;
         }
         let name = entry.name.clone();
-        self.remote_busy.set(Some(super::state::RemoteWork::Prepare));
+        self.remote_busy
+            .set(Some(super::state::RemoteWork::Prepare));
         self.notice.set(t!("remote.preparing", name = name));
         let hub = self.hub.clone();
         let ui = self.clone();
@@ -504,7 +506,8 @@ impl Ui {
         let expected_guid = item.guid.clone().or_else(|| entry.matcher.guid.clone());
         let repo = entry.repo;
         let asset = entry.asset;
-        self.remote_busy.set(Some(super::state::RemoteWork::Prepare));
+        self.remote_busy
+            .set(Some(super::state::RemoteWork::Prepare));
         self.notice.set(t!("notice.preparing_update", name = name));
         let hub = self.hub.clone();
         let ui = self.clone();

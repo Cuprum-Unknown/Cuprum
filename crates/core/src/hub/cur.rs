@@ -245,15 +245,15 @@ impl Hub {
 fn plugin_payload(archive: &StagedArchive) -> Result<Vec<PackageFile>, HubError> {
     let mut files = Vec::new();
     for file in &archive.files {
-        if let Ok(relative) = file.relative.strip_prefix("BepInEx/plugins") {
-            if !relative.as_os_str().is_empty() {
-                files.push(PackageFile {
-                    relative: relative.to_owned(),
-                    staged: file.path.clone(),
-                    size: file.size,
-                });
-                continue;
-            }
+        if let Ok(relative) = file.relative.strip_prefix("BepInEx/plugins")
+            && !relative.as_os_str().is_empty()
+        {
+            files.push(PackageFile {
+                relative: relative.to_owned(),
+                staged: file.path.clone(),
+                size: file.size,
+            });
+            continue;
         }
         if !["cuprum.toml", "README.md", "LICENSE", "LICENSE.txt"]
             .iter()
@@ -290,9 +290,7 @@ fn bridge_payload(archive: &StagedArchive, version: &str) -> Result<Vec<PackageF
             "CuprumBridge payload does not match version {version} or GUID {BRIDGE_GUID}"
         )));
     }
-    if !protocol
-        .is_some_and(|(major, minor)| major == proto::PROTO_MAJOR && minor >= proto::PROTO_MINOR)
-    {
+    if !protocol.is_some_and(|(major, _)| major == proto::PROTO_MAJOR) {
         return Err(HubError::Plan(format!(
             "CuprumBridge {version} protocol {protocol:?} is incompatible: host requires {}.{} or newer minor with the same major",
             proto::PROTO_MAJOR,

@@ -119,9 +119,7 @@ impl Hub {
         let (_, mut profile) = self.active_profile().ok_or(HubError::ManagedByProfile)?;
         let previous = profile.clone();
         let before = profile.entries.len();
-        profile
-            .entries
-            .retain(|entry| protected_runtime_entry(entry));
+        profile.entries.retain(protected_runtime_entry);
         let count = before - profile.entries.len();
         self.apply_generation_profile_change(&previous, &profile)?;
         Ok(count)

@@ -36,7 +36,10 @@ fn reports_entries_the_profile_does_not_deploy() {
     fs::write(plugins.join("Together/settings.json"), b"{}").unwrap();
     let unmanaged = verify_plugins(&plugins, &generation.units, &generation.profile).unwrap();
     assert_eq!(unmanaged, vec![plugins.join("Together")]);
-    assert_eq!(generations.verify(generation.id()).unwrap().id(), generation.id());
+    assert_eq!(
+        generations.verify(generation.id()).unwrap().id(),
+        generation.id()
+    );
     fs::remove_dir_all(root).unwrap();
 }
 

@@ -51,7 +51,11 @@ pub(super) fn inspect(ui: &Ui) {
                     ProfileStep::Error(t!("report.inspect_failed"))
                 }
                 Err(error) => {
-                    ui.report_worker_failed(Operation::ProfileSetup, Stage::Inspect, error.is_cancelled());
+                    ui.report_worker_failed(
+                        Operation::ProfileSetup,
+                        Stage::Inspect,
+                        error.is_cancelled(),
+                    );
                     ProfileStep::Error(t!("report.inspect_failed"))
                 }
             });
@@ -91,26 +95,22 @@ pub(super) fn content(ui: &Ui) -> View {
         .gap(scaled(&z, 8.0))
         .child(pix(move || t!("wizard.profile.title"), 14.0, ACCENT, &z))
         .child(dynamic(move || {
-            let text = |key: &'static str| {
-                view().child(pix(move || t!(key), 12.0, TEXT_MUTED, &z))
-            };
+            let text = |key: &'static str| view().child(pix(move || t!(key), 12.0, TEXT_MUTED, &z));
             match ui.setup.profile.get() {
                 ProfileStep::Idle | ProfileStep::Inspecting => text("wizard.profile.inspecting"),
                 ProfileStep::Applying => text("wizard.profile.applying"),
                 ProfileStep::MissingGame => text("wizard.profile.no_game"),
                 ProfileStep::MissingLoader => {
                     let home = ui.clone();
-                    text("wizard.profile.no_loader").child(
-                        view().flex_row().child(button(
-                            &z,
-                            move || t!("wizard.profile.open_loader"),
-                            true,
-                            move || {
-                                home.setup.open.set(false);
-                                home.page.set(nav::HOME);
-                            },
-                        )),
-                    )
+                    text("wizard.profile.no_loader").child(view().flex_row().child(button(
+                        &z,
+                        move || t!("wizard.profile.open_loader"),
+                        true,
+                        move || {
+                            home.setup.open.set(false);
+                            home.page.set(nav::HOME);
+                        },
+                    )))
                 }
                 ProfileStep::Unsupported => text("wizard.profile.unsupported"),
                 ProfileStep::Error(error) => {
@@ -127,15 +127,23 @@ pub(super) fn content(ui: &Ui) -> View {
                         )))
                         .child(view().flex_row().child({
                             let ui = ui.clone();
-                            button(&z, move || t!("report.open"), true, move || {
-                                ui.setup.open.set(false);
-                                ui.focus_report(Operation::ProfileSetup);
-                            })
+                            button(
+                                &z,
+                                move || t!("report.open"),
+                                true,
+                                move || {
+                                    ui.setup.open.set(false);
+                                    ui.focus_report(Operation::ProfileSetup);
+                                },
+                            )
                         }))
                 }
-                ProfileStep::Active(name) => {
-                    view().child(pix(move || t!("wizard.profile.active", name = name), 12.0, TEXT, &z))
-                }
+                ProfileStep::Active(name) => view().child(pix(
+                    move || t!("wizard.profile.active", name = name),
+                    12.0,
+                    TEXT,
+                    &z,
+                )),
                 ProfileStep::Existing(profiles) => saved_profiles(&ui, profiles),
                 ProfileStep::Plan(plan) => preview(&ui, plan),
             }
@@ -153,10 +161,12 @@ fn preview(ui: &Ui, plan: Arc<ProfileSetupPlan>) -> View {
         .flex_col()
         .gap(scaled(&z, 8.0))
         .child(pix(
-            move || if migrate {
-                t!("wizard.profile.migrate_hint", name = name, count = count)
-            } else {
-                t!("wizard.profile.default_hint", name = name)
+            move || {
+                if migrate {
+                    t!("wizard.profile.migrate_hint", name = name, count = count)
+                } else {
+                    t!("wizard.profile.default_hint", name = name)
+                }
             },
             12.0,
             TEXT,
@@ -165,10 +175,12 @@ fn preview(ui: &Ui, plan: Arc<ProfileSetupPlan>) -> View {
         .child(pix(game, 11.0, TEXT_MUTED, &z))
         .child(view().flex_row().child(button(
             &z,
-            move || if migrate {
-                t!("wizard.profile.migrate")
-            } else {
-                t!("wizard.profile.create")
+            move || {
+                if migrate {
+                    t!("wizard.profile.migrate")
+                } else {
+                    t!("wizard.profile.create")
+                }
             },
             true,
             move || apply(&confirm, SetupAction::Prepare(plan.clone())),
@@ -248,7 +260,11 @@ fn apply(ui: &Ui, action: SetupAction) {
                     ProfileStep::Error(t!("report.profile_failed"))
                 }
                 Err(error) => {
-                    ui.report_worker_failed(Operation::ProfileSetup, Stage::Apply, error.is_cancelled());
+                    ui.report_worker_failed(
+                        Operation::ProfileSetup,
+                        Stage::Apply,
+                        error.is_cancelled(),
+                    );
                     ProfileStep::Error(t!("report.profile_failed"))
                 }
             });

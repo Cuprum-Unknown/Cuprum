@@ -101,7 +101,9 @@ mod tests {
 
     thread_local! { static RAN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 
-    fn ran() { RAN.set(true); }
+    fn ran() {
+        RAN.set(true);
+    }
 
     #[test]
     fn narrow_detail_preserves_scroll_until_the_results_page_changes() {

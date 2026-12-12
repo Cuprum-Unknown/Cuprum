@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used)]
 use super::*;
 use crate::transactions::solver::SolveError;
 use serde_json::{Value, json};

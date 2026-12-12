@@ -497,7 +497,9 @@ pub(super) fn new_id(kind: &str) -> String {
         use sha2::{Digest, Sha256};
         let seed = format!("{kind}-{time}-{}-{serial}", std::process::id());
         let hash = Sha256::digest(seed.as_bytes());
-        let suffix = u64::from_be_bytes(hash[..8].try_into().expect("SHA-256 has 32 bytes"));
+        let mut head = [0u8; 8];
+        head.copy_from_slice(&hash[..8]);
+        let suffix = u64::from_be_bytes(head);
         return format!("{prefix}-{suffix:016x}");
     }
     format!(

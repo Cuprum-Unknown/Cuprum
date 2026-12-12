@@ -83,7 +83,8 @@ enum CreateOutcome {
 }
 
 fn profile_rows(hub: &Hub) -> Result<Vec<ProfileRow>, HubError> {
-    Ok(hub.desktop_profiles()?
+    Ok(hub
+        .desktop_profiles()?
         .into_iter()
         .map(|profile| ProfileRow {
             name: profile.name.clone(),

@@ -36,7 +36,10 @@ pub fn content(ui: &Ui) -> impl IntoElement {
                 .gap(scaled(&z, 8.0))
                 .child(pix(move || t!("report.page_failed"), 13.0, DANGER, &z))
                 .child(view().flex_row().child(button(
-                    &z, move || t!("common.refresh"), true, move || reset.reset(),
+                    &z,
+                    move || t!("common.refresh"),
+                    true,
+                    move || reset.reset(),
                 )))
         },
     ))

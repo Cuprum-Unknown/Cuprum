@@ -426,12 +426,18 @@ impl Ui {
                 outcome => {
                     ui.mp.core_error.set("multiplayer.error_download");
                     match outcome {
-                        Ok(Err(error)) => ui.report_error(Operation::EasyTier, Stage::Download, &error),
+                        Ok(Err(error)) => {
+                            ui.report_error(Operation::EasyTier, Stage::Download, &error)
+                        }
                         Ok(Ok(_)) => ui.report_error(
-                            Operation::EasyTier, Stage::Download, &HubError::UnexpectedContent,
+                            Operation::EasyTier,
+                            Stage::Download,
+                            &HubError::UnexpectedContent,
                         ),
                         Err(error) => ui.report_worker_failed(
-                            Operation::EasyTier, Stage::Download, error.is_cancelled(),
+                            Operation::EasyTier,
+                            Stage::Download,
+                            error.is_cancelled(),
                         ),
                     }
                 }

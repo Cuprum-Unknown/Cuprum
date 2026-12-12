@@ -1,3 +1,9 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "test fixtures build known-good JSON documents"
+)]
+
 use cuprum_core::cur::{Catalog, Index, MAX_INDEX_BYTES};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -41,7 +47,7 @@ fn parse(value: &Value) -> Result<Catalog, String> {
 #[test]
 fn catalog_accepts_only_canonical_schema_and_ids() {
     let valid = summary(DEP, Some("1.2.0"), &[]);
-    let document = catalog_document(&[valid.clone()]);
+    let document = catalog_document(std::slice::from_ref(&valid));
     let catalog = parse(&document).unwrap();
     assert_eq!(catalog.revision(), REF);
     assert_eq!(

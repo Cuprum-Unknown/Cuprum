@@ -120,14 +120,6 @@ fn lexical_inside(candidate: &Path, container: &Path) -> bool {
             .all(|part| matches!(part, Component::Normal(_)))
 }
 
-pub(crate) fn verify_copy(path: &Path, entry: &LinkEntry) -> Result<(), LinkError> {
-    if inspect(path, entry)? == TargetState::Owned {
-        Ok(())
-    } else {
-        Err(LinkError::ChangedTarget(path.to_owned()))
-    }
-}
-
 impl LinkIndex {
     pub fn load(app_data: &Path) -> Self {
         let file = app_data.join(INDEX_FILE);
@@ -208,17 +200,6 @@ impl LinkIndex {
             .map(String::as_str);
         #[cfg(not(windows))]
         None
-    }
-
-    pub(crate) fn record_copy(&mut self, target: &Path, entry: LinkEntry) -> Result<(), LinkError> {
-        if self.get(target).is_some_and(|existing| existing != &entry)
-            || inspect(target, &entry)? != TargetState::Owned
-        {
-            return Err(LinkError::ChangedTarget(target.to_owned()));
-        }
-        self.entries.insert(key(target), entry);
-        self.dirty = true;
-        Ok(())
     }
 
     pub fn entries(&self) -> impl Iterator<Item = (&str, &LinkEntry)> {

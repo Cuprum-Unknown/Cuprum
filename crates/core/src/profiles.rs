@@ -11,9 +11,9 @@ use serde::{Deserialize, Serialize};
 use crate::links::{LinkError, LinkIndex, LinkKind};
 use crate::logs::Logs;
 
+pub mod catalog;
 mod deployment;
 pub mod generations;
-pub mod catalog;
 #[doc(hidden)]
 pub use catalog as v2;
 
@@ -503,8 +503,15 @@ impl std::fmt::Display for ProfileError {
                     path.display()
                 )
             }
-            Self::DuplicatePlugin { guid, first, second } => {
-                write!(formatter, "duplicate plugin GUID {guid} in {first} and {second}")
+            Self::DuplicatePlugin {
+                guid,
+                first,
+                second,
+            } => {
+                write!(
+                    formatter,
+                    "duplicate plugin GUID {guid} in {first} and {second}"
+                )
             }
             Self::OccupiedTarget(path) => {
                 write!(
@@ -567,6 +574,7 @@ impl From<LinkError> for ProfileError {
     }
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn checkpoint(
     name: String,
     base: Option<&Profile>,

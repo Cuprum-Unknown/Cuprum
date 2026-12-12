@@ -1,5 +1,9 @@
 //! End-to-end v2 storage checks in disposable game roots.
-#![allow(clippy::unwrap_used, clippy::expect_used, reason = "fixture setup is part of the test")]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "fixture setup is part of the test"
+)]
 use super::*;
 use crate::mods;
 use crate::profiles::{self, Profile, ProfileEntry, generations::toggle};
