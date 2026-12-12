@@ -14,10 +14,15 @@ use crate::store::{self, Store, StoreEntry, StoreFile};
 use crate::{links, mods, paths};
 
 mod activation;
+mod delete_drift;
+pub(crate) use delete_drift::FileDrift;
+pub(crate) mod history;
 #[cfg(windows)]
 mod junction;
 mod mutable;
+mod runtime_data;
 pub mod runtime_image;
+pub(crate) mod toggle;
 pub use activation::MigrationPreview;
 pub(crate) use activation::{OriginalEntry, collect_original};
 
@@ -59,6 +64,14 @@ struct Unit {
 }
 
 impl Generation {
+    fn write_manifest(&self, path: &Path) -> Result<(), ProfileError> {
+        let data = at(
+            path,
+            serde_json::to_vec_pretty(self).map_err(io::Error::other),
+        )?;
+        at(path, crate::atomic::replace(path, &data))
+    }
+
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -112,8 +125,7 @@ impl GenerationStore {
             .collect();
         for unit in &next.units {
             let target = plugins.join(&unit.target);
-            if !ours.contains(&unit.target.to_lowercase())
-                && fs::symlink_metadata(&target).is_ok()
+            if !ours.contains(&unit.target.to_lowercase()) && fs::symlink_metadata(&target).is_ok()
             {
                 return Err(ProfileError::OccupiedTarget(target));
             }
@@ -130,7 +142,25 @@ impl GenerationStore {
         shared_resources: bool,
     ) -> Result<Generation, ProfileError> {
         let plugins = staging.join(PLUGINS);
-        at(&plugins, fs::create_dir(&plugins))?;
+        let generation = self.stage_plugins(profile, store, id, &plugins, shared_resources)?;
+        verify_plugins(&plugins, &generation.units, &generation.profile)?;
+        generation.write_manifest(&staging.join(MANIFEST))?;
+        let ready = self.generation_path(id)?;
+        require_absent(&ready)?;
+        at(&ready, fs::rename(staging, &ready))?;
+        sync_directory(&self.root());
+        Ok(generation)
+    }
+
+    fn stage_plugins(
+        &self,
+        profile: &Profile,
+        store: &Store,
+        id: &str,
+        plugins: &Path,
+        shared_resources: bool,
+    ) -> Result<Generation, ProfileError> {
+        at(plugins, fs::create_dir(plugins))?;
         let mut targets = BTreeSet::new();
         let mut mods = BTreeSet::new();
         let mut units = Vec::new();
@@ -165,21 +195,12 @@ impl GenerationStore {
 
         let mut profile = profile.clone();
         profile.active = false;
-        let generation = Generation {
+        Ok(Generation {
             format_version: VERSION,
             id: id.to_owned(),
             profile,
             units,
-        };
-        verify_plugins(&plugins, &generation.units, &generation.profile)?;
-        let file = staging.join(MANIFEST);
-        let data = serde_json::to_vec_pretty(&generation).map_err(io::Error::other);
-        at(&file, crate::atomic::replace(&file, &at(&file, data)?))?;
-        let ready = self.generation_path(id)?;
-        require_absent(&ready)?;
-        at(&ready, fs::rename(staging, &ready))?;
-        sync_directory(&self.root());
-        Ok(generation)
+        })
     }
 
     pub fn verify(&self, id: &str) -> Result<Generation, ProfileError> {
@@ -195,18 +216,6 @@ impl GenerationStore {
     pub(crate) fn verified_plugins(&self, id: &str) -> Result<PathBuf, ProfileError> {
         self.verify(id)?;
         Ok(self.generation_path(id)?.join(PLUGINS))
-    }
-
-    /// Top-level plugin entries this generation does not deploy, such as folders a mod
-    /// writes while the game runs. Previews list them instead of treating them as drift.
-    pub(crate) fn unmanaged_plugins(&self, id: &str) -> Result<Vec<PathBuf>, ProfileError> {
-        let value = self.read_generation(id)?;
-        verify_plugins_with(
-            &self.generation_path(id)?.join(PLUGINS),
-            &value.units,
-            &value.profile,
-            |_, _| Ok(()),
-        )
     }
 
     pub fn history(&self, profile: &Profile) -> Result<Vec<Generation>, ProfileError> {
@@ -560,7 +569,7 @@ fn require_absent(path: &Path) -> Result<(), ProfileError> {
     }
 }
 
-pub(super) fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, ProfileError> {
+pub(crate) fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, ProfileError> {
     let metadata = at(path, fs::symlink_metadata(path))?;
     if paths::is_link(&metadata) || !metadata.is_file() {
         return Err(invalid(path, "expected an ordinary manifest file"));

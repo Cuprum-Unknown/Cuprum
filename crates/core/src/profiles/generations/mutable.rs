@@ -21,7 +21,9 @@ fn resource_path(root: &Path, profile: &Profile, target: &str) -> Result<PathBuf
         .join(target))
 }
 
-fn resource_inventory(path: &Path) -> Result<BTreeMap<PathBuf, OriginalEntry>, ProfileError> {
+pub(super) fn resource_inventory(
+    path: &Path,
+) -> Result<BTreeMap<PathBuf, OriginalEntry>, ProfileError> {
     require_directory(path)?;
     let inventory = collect_original(path)?;
     for (relative, entry) in &inventory {

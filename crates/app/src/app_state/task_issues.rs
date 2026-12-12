@@ -26,7 +26,6 @@ impl TaskFailure {
             output.push_str(detail);
         }
     }
-
 }
 
 struct Blocker {
@@ -50,6 +49,7 @@ impl Blocker {
             status: String::new(),
             buttons: self.action.into_iter().collect(),
             busy: false,
+            dependency_evidence: Vec::new(),
             copy_details: Some(format!("{title}\n{reason}\n[{}]", self.reason)),
         }
     }
@@ -229,6 +229,7 @@ pub(super) fn failure_cards(ui: &Ui) -> Vec<TaskCard> {
                     .into_iter()
                     .collect(),
                 busy: false,
+                dependency_evidence: Vec::new(),
                 copy_details: Some(copy_details),
             }
         })

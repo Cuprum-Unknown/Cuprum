@@ -61,7 +61,8 @@ fn single_toggle_updates_the_generation_and_returns_the_updated_row() {
         fixture.hub.plugins_dir().unwrap().join("target.dll")
     );
     assert!(!row.source_path.exists());
-    assert!(target.exists());
+    assert!(!target.exists());
+    assert_eq!(fixture.hub.plugins_dir().unwrap(), fixture.plugins);
     assert!(!fixture.hub.desktop_profile("Test").unwrap().entries[0].enabled);
 
     let (count, row) = fixture.hub.set_managed_mod_enabled(&row, true).unwrap();
@@ -92,7 +93,11 @@ fn single_toggle_rejects_a_modified_target_and_preserves_the_profile() {
 fn unmanaged_entries_do_not_block_uninstalling_a_profile_mod() {
     let mut fixture = Fixture::new();
     fs::create_dir_all(fixture.plugins.join("Together")).unwrap();
-    fs::write(fixture.plugins.join("Together").join("settings.json"), b"{}").unwrap();
+    fs::write(
+        fixture.plugins.join("Together").join("settings.json"),
+        b"{}",
+    )
+    .unwrap();
     let item = mods::build_mod(&fixture.plugins.join("target.dll"), &[]).unwrap();
 
     assert_eq!(fixture.hub.delete_mod(&item).unwrap(), 1);
@@ -147,4 +152,41 @@ fn a_new_unmanaged_file_blocks_reenabling_a_profile_mod() {
     );
     assert!(!fixture.hub.desktop_profile("Test").unwrap().entries[0].enabled);
     assert_eq!(fs::read(target).unwrap(), b"unmanaged");
+}
+
+#[test]
+fn unchanged_toggles_keep_the_runtime_and_its_data() {
+    let mut fixture = Fixture::new();
+    let plugins = fixture.plugins.clone();
+    let item = mods::build_mod(&plugins.join("target.dll"), &[]).unwrap();
+    fs::write(plugins.join("runtime.json"), b"data").unwrap();
+
+    assert_eq!(fixture.hub.set_mod_enabled(&item, true).unwrap(), 0);
+    assert_eq!(fixture.hub.set_all_mods_enabled(true).unwrap(), 0);
+    assert_eq!(fixture.hub.plugins_dir().unwrap(), plugins);
+    assert_eq!(fs::read(plugins.join("runtime.json")).unwrap(), b"data");
+
+    assert_eq!(fixture.hub.set_all_mods_enabled(false).unwrap(), 2);
+    let disabled = fixture.hub.plugins_dir().unwrap();
+    assert_eq!(fixture.hub.set_all_mods_enabled(false).unwrap(), 0);
+    assert_eq!(fixture.hub.plugins_dir().unwrap(), disabled);
+}
+
+#[test]
+fn toggling_checks_retained_payload_and_keeps_the_selected_runtime_on_failure() {
+    let mut fixture = Fixture::new();
+    let target = fixture.plugins.join("target.dll");
+    let item = mods::build_mod(&target, &[]).unwrap();
+    let payload = fixture.hub.store().resolve("unrelated", "1.0.0").unwrap();
+    fs::write(payload.join("unrelated.dll"), b"corrupt").unwrap();
+
+    assert!(fixture.hub.set_mod_enabled(&item, false).is_err());
+    assert_eq!(fixture.hub.plugins_dir().unwrap(), fixture.plugins);
+    assert_eq!(fs::read(&target).unwrap(), b"MZfixture");
+    assert_eq!(
+        fs::read(fixture.plugins.join("unrelated.dll")).unwrap(),
+        b"MZfixture"
+    );
+    let parent = fixture.plugins.ancestors().nth(4).unwrap();
+    assert_eq!(fs::read_dir(parent).unwrap().count(), 1);
 }

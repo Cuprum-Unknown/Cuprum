@@ -835,8 +835,12 @@ fn compatible_preview_is_read_only_and_stale_selection_is_rejected() {
     save_catalogue(&fixture, std::slice::from_ref(&package));
 
     assert!(matches!(
-        fixture.hub.preview_thunderstore_transaction("Test-Sample", "4.0.0"),
-        Err(HubError::DependencyResolution(crate::transactions::solver::SolveError::Conflict(_)))
+        fixture
+            .hub
+            .preview_thunderstore_transaction("Test-Sample", "4.0.0"),
+        Err(HubError::DependencyResolution(
+            crate::transactions::solver::SolveError::Conflict(_)
+        ))
     ));
     let plan = fixture
         .hub
@@ -845,17 +849,31 @@ fn compatible_preview_is_read_only_and_stale_selection_is_rejected() {
         .unwrap();
     assert_eq!(plan.request, Some(("Test-Sample".into(), "3.0.0".into())));
     assert_eq!(fixture.hub.active_profile().unwrap().1, before);
-    assert!(fixture.hub.store.resolve(&initial.mod_id, "3.0.0").is_none());
+    assert!(
+        fixture
+            .hub
+            .store
+            .resolve(&initial.mod_id, "3.0.0")
+            .is_none()
+    );
 
     let cancel = std::sync::atomic::AtomicBool::new(true);
     assert!(matches!(
-        fixture.hub.apply_thunderstore_transaction_control(&plan, &mut |_| panic!("cancelled"), &cancel),
+        fixture.hub.apply_thunderstore_transaction_control(
+            &plan,
+            &mut |_| panic!("cancelled"),
+            &cancel
+        ),
         Err(HubError::Cancelled)
     ));
-    package.versions.retain(|version| version.version_number == "4.0.0");
+    package
+        .versions
+        .retain(|version| version.version_number == "4.0.0");
     save_catalogue(&fixture, &[package]);
     assert!(matches!(
-        fixture.hub.apply_joint_with(&plan, |_| panic!("stale plan must not stage files")),
+        fixture
+            .hub
+            .apply_joint_with(&plan, |_| panic!("stale plan must not stage files")),
         Err(HubError::Profile(profiles::ProfileError::PlanChanged))
     ));
     assert_eq!(fixture.hub.active_profile().unwrap().1, before);
@@ -1040,8 +1058,8 @@ fn joint_retry_reuses_verified_store_payload_and_preflight_cancel_is_safe() {
     let mut fixture = Fixture::new();
     let initial = fixture.plan(None, vec![]).unwrap();
     fixture.apply_legacy_fixture(&initial).unwrap();
-    let migration = fixture.hub.preview_legacy_migration().unwrap();
-    fixture.hub.apply_legacy_migration(&migration).unwrap();
+    let legacy = fixture.hub.profiles.load("Default").unwrap();
+    crate::hub::profile_catalog::activate_profile_fixture(&fixture.hub, &legacy);
     let package = catalogue_package("Test", "Sample", "3.0.0", &[]);
     save_catalogue(&fixture, std::slice::from_ref(&package));
     let plan = fixture
@@ -1094,7 +1112,11 @@ fn joint_retry_reuses_verified_store_payload_and_preflight_cancel_is_safe() {
             &cancel,
         )
         .unwrap();
-    assert_eq!(fs::read(&initial.target).unwrap(), b"new");
+    assert_eq!(
+        fs::read(fixture.hub.plugins_dir().unwrap().join("Sample.dll")).unwrap(),
+        b"new"
+    );
+    assert_eq!(fs::read(&initial.target).unwrap(), DLL);
 }
 
 #[test]

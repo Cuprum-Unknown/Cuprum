@@ -1,4 +1,4 @@
-//! Materialize a disposable game image for validating independent launch.
+//! Stage v2 loaders and disposable game images before publishing them.
 use super::*;
 
 const GAME_EXE: &str = "CasualtiesUnknown.exe";
@@ -23,7 +23,7 @@ pub fn build(
     store: &Store,
     previous_runtime: Option<&str>,
 ) -> Result<PathBuf, ProfileError> {
-    let (root, _) = materialize(
+    let staged = materialize(
         base,
         runtime_parent,
         profile,
@@ -31,7 +31,9 @@ pub fn build(
         LoaderData::Previous(previous_runtime),
         true,
     )?;
-    Ok(paths::resolve_child(&root.join("game"), GAME_EXE))
+    let exe = staged.destination.join("game");
+    staged.publish()?;
+    Ok(paths::resolve_child(&exe, GAME_EXE))
 }
 
 pub(in crate::profiles) fn build_loader(
@@ -40,9 +42,39 @@ pub(in crate::profiles) fn build_loader(
     profile: &Profile,
     store: &Store,
     loader_data: LoaderData<'_>,
-) -> Result<String, ProfileError> {
-    let (_, id) = materialize(base, runtime_parent, profile, store, loader_data, false)?;
-    Ok(id)
+) -> Result<StagedRuntime, ProfileError> {
+    materialize(base, runtime_parent, profile, store, loader_data, false)
+}
+
+pub(crate) struct StagedRuntime {
+    path: PathBuf,
+    destination: PathBuf,
+    id: String,
+    published: bool,
+}
+
+impl StagedRuntime {
+    pub(crate) fn plugins(&self) -> PathBuf {
+        self.path.join("game/BepInEx/plugins")
+    }
+
+    pub(crate) fn publish(mut self) -> Result<String, ProfileError> {
+        require_absent(&self.destination)?;
+        at(&self.path, fs::rename(&self.path, &self.destination))?;
+        self.published = true;
+        if let Some(parent) = self.destination.parent() {
+            sync_directory(parent);
+        }
+        Ok(std::mem::take(&mut self.id))
+    }
+}
+
+impl Drop for StagedRuntime {
+    fn drop(&mut self) {
+        if !self.published {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
 }
 
 fn materialize(
@@ -52,7 +84,7 @@ fn materialize(
     store: &Store,
     loader_data: LoaderData<'_>,
     copy_game: bool,
-) -> Result<(PathBuf, String), ProfileError> {
+) -> Result<StagedRuntime, ProfileError> {
     let base = at(base, base.canonicalize())?;
     let runtime_parent = at(runtime_parent, runtime_parent.canonicalize())?;
     if paths::is_inside(&runtime_parent, &base) || paths::is_inside(&runtime_parent, store.root()) {
@@ -74,25 +106,26 @@ fn materialize(
     let staging = runtime_parent.join(format!(".{id}.staging"));
     let destination = runtime_parent.join(&id);
     at(&staging, fs::create_dir(&staging))?;
-    let result = build_into(
+    let staged = StagedRuntime {
+        path: staging,
+        destination,
+        id,
+        published: false,
+    };
+    build_into(
         &base,
-        &staging,
+        &staged.path,
         profile,
         store,
         previous_loader.as_deref(),
         previous_root.as_deref(),
         copy_game,
-    )
-    .and_then(|()| {
-        require_absent(&destination)?;
-        at(&destination, fs::rename(&staging, &destination))
-    });
-    if result.is_err() {
-        let _ = fs::remove_dir_all(&staging);
+    )?;
+    if !copy_game {
+        let marker = staged.path.join("unselected");
+        at(&marker, crate::atomic::replace(&marker, b""))?;
     }
-    result?;
-    sync_directory(&runtime_parent);
-    Ok((destination, id))
+    Ok(staged)
 }
 
 pub(in crate::profiles) fn published_profile_id(
@@ -118,6 +151,9 @@ pub(in crate::profiles) fn published_profile_id(
 fn published_loader(parent: &Path, id: &str, profile_id: &str) -> Result<PathBuf, ProfileError> {
     if published_profile_id(parent, id)? != profile_id {
         return Err(invalid(parent, "runtime belongs to a different profile"));
+    }
+    if history::compacted(&parent.join(id))? {
+        return Err(invalid(parent, "compacted history requires a rebuild"));
     }
     let game = parent.join(id).join("game");
     require_directory(&game)?;
@@ -147,13 +183,15 @@ pub(in crate::profiles) fn installed_executable(game: &Path) -> Result<PathBuf, 
     Ok(exe)
 }
 
-pub(in crate::profiles) fn snapshot(root: &Path, verify: bool) -> Result<Generation, ProfileError> {
+pub(crate) fn snapshot(root: &Path, verify: bool) -> Result<Generation, ProfileError> {
     let generation: Generation = read_json(&root.join("deployment.json"))?;
+    generation.validate_layout(root)?;
     if verify {
-        verify_plugins(
+        verify_plugins_with(
             &root.join("game/BepInEx/plugins"),
             &generation.units,
             generation.profile(),
+            runtime_data::verify,
         )?;
     }
     Ok(generation)
@@ -191,17 +229,26 @@ fn build_into(
     build_loader_tree(&source_core, &game, previous_loader)?;
 
     let deployment = GenerationStore::open(&game)?;
-    let generation = deployment.build(profile, store)?;
+    let plugins = game.join("BepInEx").join(PLUGINS);
+    let generation =
+        deployment.stage_plugins(profile, store, &new_id("generation"), &plugins, false)?;
     if let Some(root) = previous_root {
-        reject_occupied_targets(root, &generation)?;
+        runtime_data::inherit(root, staging, &generation, store)?;
     }
-    let source = deployment.verified_plugins(generation.id())?;
-    let target = game.join("BepInEx").join(PLUGINS);
-    at(&target, fs::rename(source, &target))?;
-    let snapshot = deployment.generation_path(generation.id())?.join(MANIFEST);
-    at(
-        &snapshot,
-        fs::rename(&snapshot, staging.join("deployment.json")),
+    let record_path = staging.join("deployment.json");
+    generation.write_manifest(&record_path)?;
+    if read_json::<Generation>(&record_path)? != generation {
+        return Err(invalid(
+            &record_path,
+            "deployment manifest changed during build",
+        ));
+    }
+    generation.validate_layout(staging)?;
+    verify_plugins_with(
+        &plugins,
+        &generation.units,
+        generation.profile(),
+        runtime_data::verify,
     )?;
     let manifest = staging.join(MANIFEST);
     let record = RuntimeManifest {
@@ -213,34 +260,6 @@ fn build_into(
         serde_json::to_vec_pretty(&record).map_err(io::Error::other),
     )?;
     at(&manifest, crate::atomic::replace(&manifest, &bytes))?;
-    at(&deployment.root(), fs::remove_dir_all(deployment.root()))?;
-    Ok(())
-}
-
-/// A file the previous image does not deploy may sit anywhere in Plugins, but it may not
-/// occupy a target the new image would take over.
-fn reject_occupied_targets(previous: &Path, next: &Generation) -> Result<(), ProfileError> {
-    let manifest = previous.join("deployment.json");
-    if fs::symlink_metadata(&manifest).is_err() {
-        return Ok(());
-    }
-    let snapshot: Generation = read_json(&manifest)?;
-    let plugins = previous.join("game").join("BepInEx").join(PLUGINS);
-    let unmanaged: BTreeSet<String> = verify_plugins_with(
-        &plugins,
-        &snapshot.units,
-        snapshot.profile(),
-        |_, _| Ok(()),
-    )?
-    .iter()
-    .filter_map(|entry| entry.file_name())
-    .map(|name| name.to_string_lossy().to_lowercase())
-    .collect();
-    for unit in &next.units {
-        if unmanaged.contains(&unit.target.to_lowercase()) {
-            return Err(ProfileError::OccupiedTarget(plugins.join(&unit.target)));
-        }
-    }
     Ok(())
 }
 

@@ -65,8 +65,7 @@ impl Ui {
             self.notice.set(t!("notice.busy"));
             return;
         }
-        let item = row.item.clone();
-        let managed = row.managed;
+        let item = row.item;
         let name = item.name.clone();
         self.toggle_busy.set(Some(key));
         self.notice.set(if enabled {
@@ -79,23 +78,20 @@ impl Ui {
         self.spawn_worker(async move {
             let result = blocking(move || {
                 let mut hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                if managed {
-                    hub.set_managed_mod_enabled(&item, enabled)
-                } else {
-                    hub.set_mod_enabled(&item, enabled)
-                        .map(|count| (count, None))
-                }
+                hub.set_mod_enabled(&item, enabled)
+                    .map(|count| (count, hub.scan_mods(), hub.metadata().to_vec()))
             })
             .await;
             match result {
-                Ok(Ok((count, _))) => {
-                    ui.refresh_mods();
+                Ok(Ok((count, Ok(mods), metadata))) => {
+                    ui.apply_scanned_mods(mods, &metadata);
                     ui.notice.set(if enabled {
                         t!("notice.enabled", name = name, count = count)
                     } else {
                         t!("notice.disabled", name = name, count = count)
                     });
                 }
+                Ok(Ok((_, Err(error), _))) => ui.notice.set(error.to_string()),
                 Ok(Err(error)) => ui.notice.set(if enabled {
                     t!("notice.enable_failed", name = name, error = error)
                 } else {
@@ -138,18 +134,20 @@ impl Ui {
             let result = blocking(move || {
                 let mut hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                 hub.set_all_mods_enabled(enabled)
+                    .map(|count| (count, hub.scan_mods(), hub.metadata().to_vec()))
             })
             .await;
             ui.bulk_busy.set(false);
             match result {
-                Ok(Ok(count)) => {
-                    ui.refresh_mods();
+                Ok(Ok((count, Ok(mods), metadata))) => {
+                    ui.apply_scanned_mods(mods, &metadata);
                     ui.notice.set(if enabled {
                         t!("notice.enabled_all", count = count)
                     } else {
                         t!("notice.disabled_all", count = count)
                     });
                 }
+                Ok(Ok((_, Err(error), _))) => ui.notice.set(error.to_string()),
                 Ok(Err(error)) => ui.notice.set(if enabled {
                     t!("notice.enable_all_failed", error = error)
                 } else {
@@ -374,7 +372,8 @@ impl Ui {
                 let result = hub.launch_game();
                 let bridge = result.is_ok().then(|| hub.start_bridge());
                 (result, bridge)
-            }).await;
+            })
+            .await;
             ui.launch_busy.set(false);
             match result {
                 Ok((Ok(app_id), bridge)) => {

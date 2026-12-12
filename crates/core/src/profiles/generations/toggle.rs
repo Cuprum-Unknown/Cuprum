@@ -1,0 +1,256 @@
+//! The published deployment manifest is the commit point for same-runtime toggles.
+use super::*;
+use runtime_data::{directory, exists, key};
+
+#[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Toggle {
+    installation: String,
+    runtime: String,
+    before: Generation,
+    after: Generation,
+}
+
+pub(crate) fn doorstop_lock(game: &Path) -> Result<File, ProfileError> {
+    let path = game.join(".cuprum-doorstop.lock");
+    at(&path, lock_file(&path))
+}
+
+pub(crate) fn pending(app: &Path) -> bool {
+    exists(&receipt(app)).unwrap_or(true)
+}
+
+fn receipt(app: &Path) -> PathBuf {
+    app.join("Toggle-v2.json")
+}
+
+pub(crate) fn read(app: &Path) -> Result<Toggle, ProfileError> {
+    read_json(&receipt(app))
+}
+
+fn seed(
+    root: &Path,
+    entry: &crate::profiles::ProfileEntry,
+    unit: &Unit,
+    source: &Path,
+    parked: &Path,
+) -> Result<(), ProfileError> {
+    let temp = root.join(new_id("seed"));
+    if unit.directory {
+        links::copy_tree(source, &temp)?;
+    } else {
+        links::copy_file(source, &temp)?;
+    }
+    let result = (|| {
+        if unit.directory {
+            runtime_data::restore_parked(root, &key(entry), &temp)?;
+        }
+        runtime_data::verify(&temp, unit)?;
+        require_absent(parked)?;
+        at(parked, fs::rename(&temp, parked))
+    })();
+    if result.is_err() {
+        if unit.directory {
+            let _ = fs::remove_dir_all(&temp);
+        } else {
+            let _ = fs::remove_file(&temp);
+        }
+    }
+    result
+}
+
+impl Toggle {
+    pub(crate) fn prepare(
+        installation: String,
+        runtime: String,
+        root: &Path,
+        before: Generation,
+        profile: &Profile,
+        store: &Store,
+    ) -> Result<Self, ProfileError> {
+        let mut after = before.clone();
+        after.id = new_id("generation");
+        after.profile = profile.clone();
+        after.profile.active = false;
+        after.units.clear();
+        let disabled = root.join("disabled");
+        directory(&disabled)?;
+        let plugins = root.join("game/BepInEx/plugins");
+        let taken = before.check_unmanaged(&plugins)?;
+        for entry in after.profile.entries.iter().filter(|e| e.enabled) {
+            let (unit, source) = deployment_unit(store, &entry.mod_id, &entry.version)?;
+            if entry.source.as_ref().is_some_and(|src| {
+                !store
+                    .read_entry(&entry.mod_id, &entry.version)
+                    .is_some_and(|m| &m.source == src)
+            }) {
+                return Err(ProfileError::PlanChanged);
+            }
+            if taken.contains(&unit.target.to_lowercase()) {
+                return Err(ProfileError::OccupiedTarget(plugins.join(&unit.target)));
+            }
+            if let Some(old) = before.units.iter().find(|u| u.mod_id == entry.mod_id) {
+                if old != &unit {
+                    return Err(ProfileError::PlanChanged);
+                }
+            } else {
+                let parked = disabled.join(key(entry));
+                if !exists(&parked)? {
+                    seed(root, entry, &unit, &source, &parked)?;
+                }
+                runtime_data::verify(&parked, &unit)?;
+                require_absent(&plugins.join(&unit.target))?;
+            }
+            after.units.push(unit);
+        }
+        let value = Self {
+            installation,
+            runtime,
+            before,
+            after,
+        };
+        value.check(root)?;
+        for (unit, enabling, id) in value.changes() {
+            if !enabling {
+                require_absent(&disabled.join(id))?;
+                if deployment_unit(store, &unit.mod_id, &unit.version)?.0 != *unit {
+                    return Err(ProfileError::PlanChanged);
+                }
+            }
+        }
+        Ok(value)
+    }
+
+    fn check(&self, root: &Path) -> Result<(), ProfileError> {
+        self.before.validate_layout(root)?;
+        self.after.validate_layout(root)?;
+        let mut expected = self.before.profile.clone();
+        expected.name.clone_from(&self.after.profile.name);
+        for (old, new) in expected.entries.iter_mut().zip(&self.after.profile.entries) {
+            if old.enabled != new.enabled
+                && (mutable::is_resource(old)
+                    || old.source.as_deref() == Some("cuprum:bridge")
+                    || old.source.as_deref() == Some("legacy:file")
+                        && !old.mod_id.to_ascii_lowercase().ends_with(".dll"))
+            {
+                return Err(ProfileError::PlanChanged);
+            }
+            old.enabled = new.enabled;
+        }
+        if expected != self.after.profile
+            || self.before.id == self.after.id
+            || !valid_id(&self.installation, "installation")
+            || !valid_id(&self.runtime, "runtime")
+            || root.file_name() != Some(std::ffi::OsStr::new(&self.runtime))
+            || root.parent().and_then(Path::file_name)
+                != Some(std::ffi::OsStr::new(&self.installation))
+        {
+            return Err(ProfileError::PlanChanged);
+        }
+        Ok(())
+    }
+
+    fn changes(&self) -> impl Iterator<Item = (&Unit, bool, String)> {
+        self.before
+            .profile
+            .entries
+            .iter()
+            .zip(&self.after.profile.entries)
+            .filter(|(a, b)| a.enabled != b.enabled)
+            .filter_map(|(a, b)| {
+                let units = if b.enabled {
+                    &self.after.units
+                } else {
+                    &self.before.units
+                };
+                units
+                    .iter()
+                    .find(|u| u.mod_id == a.mod_id)
+                    .map(|u| (u, b.enabled, key(a)))
+            })
+    }
+
+    fn reconcile(&self, root: &Path, forward: bool) -> Result<(), ProfileError> {
+        let plugins = root.join("game/BepInEx/plugins");
+        let disabled = root.join("disabled");
+        require_directory(&plugins)?;
+        require_directory(&disabled)?;
+        for (unit, enabling, id) in self.changes() {
+            let live = plugins.join(&unit.target);
+            let parked = disabled.join(id);
+            let (src, dst) = if forward == enabling {
+                (&parked, &live)
+            } else {
+                (&live, &parked)
+            };
+            match (exists(src)?, exists(dst)?) {
+                (true, false) => {
+                    runtime_data::verify(src, unit)?;
+                    require_absent(dst)?;
+                    at(dst, fs::rename(src, dst))?;
+                }
+                (false, true) => runtime_data::verify(dst, unit)?,
+                _ => return Err(invalid(&live, "ambiguous plugin location during toggle")),
+            }
+        }
+        sync_directory(&disabled);
+        sync_directory(&plugins);
+        Ok(())
+    }
+
+    pub(crate) fn start(&self, app: &Path, root: &Path) -> Result<(), ProfileError> {
+        let path = receipt(app);
+        require_absent(&path)?;
+        if runtime_image::snapshot(root, false)? != self.before {
+            return Err(ProfileError::PlanChanged);
+        }
+        let bytes = at(&path, serde_json::to_vec(self).map_err(io::Error::other))?;
+        at(&path, crate::atomic::replace(&path, &bytes))
+    }
+
+    pub(crate) fn apply(&self, root: &Path) -> Result<(), ProfileError> {
+        self.reconcile(root, true)?;
+        let plugins = root.join("game/BepInEx/plugins");
+        verify_plugins_with(&plugins, &self.after.units, &self.after.profile, |_, _| {
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    pub(crate) fn commit(&self, app: &Path, root: &Path) -> Result<(), ProfileError> {
+        if runtime_image::snapshot(root, false)? != self.before || read(app)? != *self {
+            return Err(ProfileError::PlanChanged);
+        }
+        self.after.write_manifest(&root.join("deployment.json"))?;
+        clear(app)
+    }
+
+    pub(crate) fn recover(
+        &self,
+        app: &Path,
+        root: &Path,
+        store: &Store,
+    ) -> Result<(), ProfileError> {
+        self.check(root)?;
+        let selected = runtime_image::snapshot(root, false)?;
+        let forward = if selected == self.before {
+            false
+        } else if selected == self.after {
+            true
+        } else {
+            return Err(ProfileError::PlanChanged);
+        };
+        self.before.verify_store(store)?;
+        self.after.verify_store(store)?;
+        self.reconcile(root, forward)?;
+        runtime_image::snapshot(root, true)?;
+        clear(app)
+    }
+}
+
+fn clear(app: &Path) -> Result<(), ProfileError> {
+    let path = receipt(app);
+    at(&path, fs::remove_file(&path))?;
+    sync_directory(app);
+    Ok(())
+}

@@ -263,11 +263,16 @@ fn v2_keeps_configuration_when_updating_switching_and_rolling_back() {
     hub.set_all_mods_enabled(false).unwrap();
     let second_plugins = hub.plugins_dir().unwrap();
     let second_config = second_plugins.with_file_name("config").join("sample.cfg");
-    assert_ne!(first_plugins, second_plugins);
+    assert_eq!(first_plugins, second_plugins);
     assert_eq!(fs::read(&second_config).unwrap(), b"first");
     assert!(!second_plugins.join("Sample.dll").exists());
     fs::write(&second_config, b"updated").unwrap();
 
+    assert!(hub.joint_rollback_candidates().unwrap().is_empty());
+    hub.set_all_mods_enabled(true).unwrap();
+    let item = crate::mods::build_mod(&second_plugins.join("Sample.dll"), &[]).unwrap();
+    hub.delete_mod(&item).unwrap();
+    assert!(!hub.plugins_dir().unwrap().join("Sample.dll").exists());
     let previous = hub.joint_rollback_candidates().unwrap().remove(0);
     hub.rollback_joint_generation(previous.id(), previous.profile())
         .unwrap();

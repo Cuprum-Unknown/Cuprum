@@ -1,7 +1,13 @@
 //! Confirmed removal of unreferenced, verified content library versions.
 use super::*;
 use crate::{
-    profiles::Profile,
+    profiles::{
+        Profile,
+        generations::{
+            history::{self, HistoryCleanup},
+            toggle,
+        },
+    },
     store::{StoreEntry, StoredMod},
 };
 use std::collections::BTreeSet;
@@ -16,6 +22,7 @@ pub struct StoreGcCandidate {
 pub struct StoreGcPlan {
     pub root: PathBuf,
     pub candidates: Vec<StoreGcCandidate>,
+    pub history: Vec<HistoryCleanup>,
     pub reclaimable_bytes: u64,
     pub protected_versions: usize,
     pub game_roots: Vec<PathBuf>,
@@ -62,6 +69,7 @@ impl Hub {
     }
 
     fn gc_references(&self) -> Result<(Vec<PathBuf>, BTreeSet<(String, String)>), HubError> {
+        self.check_pending_install()?;
         if !self.settings.store_path.trim().is_empty() {
             return Err(error("Cleanup is unavailable for a custom/shared Store"));
         }
@@ -82,10 +90,28 @@ impl Hub {
                 &mut used,
                 &crate::profiles::catalog::ProfileCatalog::old_profile(id, profile),
             );
-            for installation in state.installations.keys() {
-                for (_, runtime) in catalog.snapshot_history(installation, id)? {
-                    add_profile(&mut used, runtime.profile());
+        }
+        let legacy = self.app_data.join("Profiles");
+        match legacy.symlink_metadata() {
+            Ok(meta) if meta.is_dir() && !crate::paths::is_link(&meta) => {
+                for item in fs::read_dir(&legacy).map_err(HubError::Io)? {
+                    let path = item.map_err(HubError::Io)?.path();
+                    if path
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+                    {
+                        let profile: Profile = crate::profiles::generations::read_json(&path)?;
+                        add_profile(&mut used, &profile);
+                    }
                 }
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+            _ => return Err(error("Invalid legacy profiles directory")),
+        }
+        for (installation, record) in &state.installations {
+            roots.insert(record.game_root.canonicalize().map_err(HubError::Io)?);
+            for (_, runtime) in catalog.all_runtimes(installation)? {
+                add_profile(&mut used, runtime.profile());
             }
         }
         let links = LinkIndex::load(&self.app_data);
@@ -124,11 +150,39 @@ impl Hub {
         Ok((roots.into_iter().collect(), used))
     }
 
+    fn history_cleanup(&self) -> Result<Vec<HistoryCleanup>, HubError> {
+        let catalog = self.profile_catalog();
+        let mut plans = vec![];
+        for (installation, record) in catalog.load()?.installations {
+            if crate::install::game_running(&record.game_root).map_err(HubError::Io)? {
+                return Err(HubError::GameRunning);
+            }
+            let active = catalog
+                .active_snapshot(&installation, false)?
+                .map(|(id, _)| id);
+            let mut latest = BTreeSet::new();
+            for (id, snapshot) in catalog.all_runtimes(&installation)? {
+                let root = catalog.runtime_root(&installation, &id);
+                let protected =
+                    !history::compacted(&root)? && latest.insert(snapshot.profile().id.clone());
+                if protected || active.as_ref() == Some(&id) {
+                    continue;
+                }
+                if let Some(plan) = HistoryCleanup::preview(root, snapshot, &self.store)? {
+                    plans.push(plan);
+                }
+            }
+        }
+        plans.sort_by(|a, b| a.root.cmp(&b.root));
+        Ok(plans)
+    }
+
     pub fn preview_store_gc(&self) -> Result<StoreGcPlan, HubError> {
         let (roots, used) = self.gc_references()?;
         let mut plan = StoreGcPlan {
             root: self.store.root().to_owned(),
             candidates: vec![],
+            history: self.history_cleanup()?,
             reclaimable_bytes: 0,
             protected_versions: 0,
             game_roots: roots,
@@ -156,8 +210,18 @@ impl Hub {
 
     pub fn apply_store_gc(&self, confirmed: &StoreGcPlan) -> Result<usize, HubError> {
         let _lock = self.thunderstore_apply_lock()?;
+        let _guards = self
+            .profile_catalog()
+            .load()?
+            .installations
+            .values()
+            .map(|record| toggle::doorstop_lock(&record.game_root))
+            .collect::<Result<Vec<_>, _>>()?;
         if self.preview_store_gc()? != *confirmed {
             return Err(error("Cleanup preview changed; review again"));
+        }
+        for item in &confirmed.history {
+            item.apply(&self.store)?;
         }
         let mut removed = 0;
         for candidate in &confirmed.candidates {
@@ -219,9 +283,8 @@ mod tests {
         });
         fs::write(plugins.join("Sample.dll"), b"content").unwrap();
         hub.profiles.save(&profile).unwrap();
-        let migration = hub.preview_legacy_migration().unwrap();
-        hub.apply_legacy_migration(&migration).unwrap();
-        let before = hub.profiles.load("Test").unwrap();
+        crate::hub::profile_catalog::activate_profile_fixture(&hub, &profile);
+        let before = hub.desktop_profile("Test").unwrap();
         let mut after = before.clone();
         after.entries.clear();
         hub.apply_generation_profile_change(&before, &after)

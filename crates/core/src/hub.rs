@@ -36,6 +36,8 @@ mod bepinex;
 mod bridge_host;
 mod catalogues;
 mod cur;
+mod delete_mod;
+pub use delete_mod::DeleteDrift;
 mod deployment_transaction;
 mod store_gc;
 pub use store_gc::{StoreGcCandidate, StoreGcPlan};
@@ -46,12 +48,16 @@ mod local_mods;
 mod multiplayer;
 mod nexus;
 mod package_plan;
-mod profile_deployment;
 mod profile_catalog;
+mod profile_deployment;
+#[cfg(all(test, any(windows, target_os = "linux")))]
+mod runtime_tests;
 mod thunderstore;
+mod toggle;
 pub use bepinex::BepInExInstall;
 pub use bridge_host::{BridgeInstallReport, BridgeInstallStatus, BridgeSnapshot, HubEvent};
 pub use catalogues::{MetadataRefresh, SourcesRefresh};
+pub use cur::CurRegistry;
 pub use deployment_transaction::{LegacyMigrationPlan, ProfileSetupPlan};
 pub use error::HubError;
 pub use github::CheckOutcome;
@@ -306,9 +312,12 @@ impl Hub {
     }
 
     pub fn launch_game(&self) -> Result<String, HubError> {
+        let _lock = self.thunderstore_apply_lock()?;
+        self.check_pending_install()?;
         let game = self.game_folder().ok_or(HubError::NoGameFolder)?;
-        if !crate::profiles::catalog::ProfileCatalog::new(&self.app_data).selected_for_game(&game)? {
-            self.check_pending_install()?;
+        if !crate::profiles::catalog::ProfileCatalog::new(&self.app_data)
+            .selected_for_game(&game)?
+        {
             GenerationStore::managed_installation(&game)?;
         }
         let app_id = launch::launch_game(&game)?;
@@ -353,6 +362,7 @@ impl Hub {
     }
 
     fn require_generation_deployment(&self) -> Result<(), HubError> {
+        self.check_pending_install()?;
         if !self.generation_active()? {
             return Err(HubError::Plan(
                 "Open Mod Profiles and select a v2 profile to initialize deployment".into(),

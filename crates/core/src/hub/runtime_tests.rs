@@ -1,0 +1,427 @@
+//! End-to-end v2 storage checks in disposable game roots.
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "fixture setup is part of the test")]
+use super::*;
+use crate::mods;
+use crate::profiles::{self, Profile, ProfileEntry, generations::toggle};
+use crate::test_support::temp_dir;
+
+struct Fixture {
+    root: PathBuf,
+    hub: Hub,
+}
+
+impl Fixture {
+    fn new(label: &str) -> Self {
+        let root = temp_dir(label);
+        let game = root.join("game");
+        fs::create_dir_all(&game).unwrap();
+        let mut hub = Hub::open_at(root.join("app"));
+        hub.settings.game_path = game.to_string_lossy().into_owned();
+        let mut profile = Profile::new("A");
+        for id in ["one", "two"] {
+            let src = root.join(id);
+            fs::create_dir_all(src.join("defaults")).unwrap();
+            fs::write(src.join(format!("{id}.dll")), b"payload").unwrap();
+            fs::write(src.join("defaults/base.txt"), b"base").unwrap();
+            hub.store.import_dir(&src, id, "1", "local").unwrap();
+            profile.entries.push(ProfileEntry {
+                mod_id: id.into(),
+                source: Some("local".into()),
+                version: "1".into(),
+                ..Default::default()
+            });
+        }
+        profile_catalog::activate_profile_fixture(&hub, &profile);
+        Self { root, hub }
+    }
+    fn plugins(&self) -> PathBuf {
+        self.hub.plugins_dir().unwrap()
+    }
+    fn runtime(&self) -> PathBuf {
+        self.plugins().ancestors().nth(3).unwrap().to_owned()
+    }
+    fn profile(&self) -> Profile {
+        self.hub.active_runtime(false).unwrap().unwrap().1
+    }
+    fn switch(&mut self, name: &str) {
+        let ops = self.hub.plan_profile(name).unwrap();
+        self.hub.apply_confirmed_profile(name, &ops).unwrap();
+    }
+    fn update(&self, version: &str) -> Result<(), HubError> {
+        let before = self.profile();
+        let mut after = before.clone();
+        after.entries[0].version = version.into();
+        self.hub.apply_generation_profile_change(&before, &after)
+    }
+    fn journal(&self) -> toggle::Toggle {
+        let catalog = self.hub.profile_catalog();
+        let install = self.hub.v2_installation().unwrap().unwrap();
+        let launch = catalog.selected_launch(&install).unwrap().unwrap();
+        let (id, before, mut profile) = catalog.snapshot_for_launch(&launch, true).unwrap();
+        for entry in &mut profile.entries {
+            entry.enabled = false;
+        }
+        let tx = toggle::Toggle::prepare(
+            install,
+            id,
+            &self.runtime(),
+            before,
+            &profile,
+            &self.hub.store,
+        )
+        .unwrap();
+        tx.start(&self.hub.app_data, &self.runtime()).unwrap();
+        tx
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+#[test]
+fn toggles_reuse_files_and_carry_data_through_update_uninstall_and_rollback() {
+    let mut f = Fixture::new("runtime-data");
+    let first = f.plugins();
+    fs::create_dir_all(first.join("Together/empty")).unwrap();
+    fs::write(first.join("Together/config.json"), b"top").unwrap();
+    fs::write(first.join("one/defaults/user.txt"), b"edit").unwrap();
+    fs::create_dir_all(first.join("one/新建/empty")).unwrap();
+    assert_eq!(f.hub.unmanaged_plugins().unwrap(), [first.join("Together")]);
+    let item = mods::build_mod(&first.join("one"), &[]).unwrap();
+    #[cfg(unix)]
+    let inode = std::os::unix::fs::MetadataExt::ino(&first.join("two/two.dll").metadata().unwrap());
+    f.hub.set_mod_enabled(&item, false).unwrap();
+    assert_eq!(f.plugins(), first);
+    assert!(!first.join("one").exists());
+    #[cfg(unix)]
+    assert_eq!(
+        inode,
+        std::os::unix::fs::MetadataExt::ino(&first.join("two/two.dll").metadata().unwrap())
+    );
+    f.hub
+        .store
+        .import_dir(&f.root.join("one"), "one", "2", "local")
+        .unwrap();
+    f.update("2").unwrap();
+    let current = f.plugins();
+    assert_ne!(first, current);
+    assert!(!current.join("one").exists());
+    f.hub.set_all_mods_enabled(true).unwrap();
+    assert_eq!(
+        fs::read(current.join("one/defaults/user.txt")).unwrap(),
+        b"edit"
+    );
+    assert!(current.join("one/新建/empty").is_dir());
+    assert!(current.join("Together/empty").is_dir());
+    assert_eq!(
+        fs::read(current.join("Together/config.json")).unwrap(),
+        b"top"
+    );
+    fs::write(current.join("one/defaults/user.txt"), b"new").unwrap();
+    let item = mods::build_mod(&current.join("one"), &[]).unwrap();
+    f.hub.delete_mod(&item).unwrap();
+    assert!(!f.plugins().join("one").exists());
+    let old = f.hub.joint_rollback_candidates().unwrap().remove(0);
+    f.hub
+        .rollback_joint_generation(old.id(), old.profile())
+        .unwrap();
+    assert_eq!(
+        fs::read(f.plugins().join("one/defaults/user.txt")).unwrap(),
+        b"new"
+    );
+    assert!(
+        !f.hub
+            .store
+            .resolve("one", "2")
+            .unwrap()
+            .join("defaults/user.txt")
+            .exists()
+    );
+}
+
+#[test]
+fn failed_build_is_not_a_data_source_and_other_profiles_stay_separate() {
+    let mut f = Fixture::new("snapshot-source");
+    let first = f.plugins();
+    fs::write(first.join("top.json"), b"before").unwrap();
+    let profile = f.profile();
+    assert!(
+        f.hub
+            .publish_v2(Some(&profile), &profile, || Err(HubError::Cancelled))
+            .is_err()
+    );
+    assert_eq!(
+        fs::read_dir(f.runtime().parent().unwrap()).unwrap().count(),
+        1
+    );
+    fs::write(first.join("top.json"), b"after").unwrap();
+    f.hub.save_desktop_profile("B", false, false).unwrap();
+    f.switch("B");
+    assert!(!f.plugins().join("top.json").exists());
+    fs::write(f.plugins().join("top.json"), b"B").unwrap();
+    f.switch("A");
+    assert_eq!(fs::read(f.plugins().join("top.json")).unwrap(), b"after");
+    f.switch("B");
+    assert_eq!(fs::read(f.plugins().join("top.json")).unwrap(), b"B");
+}
+
+#[test]
+fn collisions_and_extra_dlls_fail_closed_without_overwriting_data() {
+    let f = Fixture::new("extra-collision");
+    let current = f.plugins();
+    fs::write(current.join("one/defaults/local.json"), b"user").unwrap();
+    fs::write(f.root.join("one/defaults/LOCAL.json"), b"package").unwrap();
+    f.hub
+        .store
+        .import_dir(&f.root.join("one"), "one", "2", "local")
+        .unwrap();
+    assert!(matches!(
+        f.update("2"),
+        Err(HubError::Profile(profiles::ProfileError::OccupiedTarget(_)))
+    ));
+    assert_eq!(f.plugins(), current);
+    assert_eq!(
+        fs::read(current.join("one/defaults/local.json")).unwrap(),
+        b"user"
+    );
+    fs::write(current.join("two/extra.DLL"), b"not in the package").unwrap();
+    assert!(f.hub.active_runtime(true).is_err());
+    fs::remove_file(current.join("two/extra.DLL")).unwrap();
+    fs::write(current.join("one/defaults/base.txt"), b"drift").unwrap();
+    assert!(f.hub.active_runtime(true).is_err());
+}
+
+#[test]
+fn recovery_reverses_partial_moves_and_completes_committed_toggles() {
+    let f = Fixture::new("toggle-recover");
+    let live = f.plugins();
+    let root = f.runtime();
+    let app = &f.hub.app_data;
+    let tx = f.journal();
+    tx.apply(&root).unwrap();
+    let slot = fs::read_dir(root.join("disabled"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let name = if slot.join("one.dll").exists() {
+        "one"
+    } else {
+        "two"
+    };
+    fs::rename(slot, live.join(name)).unwrap();
+    assert!(f.hub.launch_game().is_err());
+    f.hub.recover_joint_transaction().unwrap();
+    assert!(live.join("one/one.dll").exists() && live.join("two/two.dll").exists());
+    assert!(!f.hub.joint_recovery_pending());
+    let tx = f.journal();
+    let backup = fs::read(app.join("Toggle-v2.json")).unwrap();
+    tx.apply(&root).unwrap();
+    tx.commit(app, &root).unwrap();
+    fs::write(app.join("Toggle-v2.json"), backup).unwrap();
+    f.hub.recover_joint_transaction().unwrap();
+    f.hub.recover_joint_transaction().unwrap();
+    assert!(f.profile().entries.iter().all(|e| !e.enabled));
+    assert!(f.hub.joint_rollback_candidates().unwrap().is_empty());
+    assert!(!root.join("history").exists());
+}
+
+#[test]
+fn recovery_keeps_both_copies_if_the_target_has_been_reoccupied() {
+    let f = Fixture::new("toggle-ambiguous");
+    let live = f.plugins();
+    let root = f.runtime();
+    let tx = f.journal();
+    tx.apply(&root).unwrap();
+    fs::write(live.join("one"), b"foreign").unwrap();
+    assert!(f.hub.recover_joint_transaction().is_err());
+    assert!(f.hub.joint_recovery_pending());
+    assert_eq!(fs::read(live.join("one")).unwrap(), b"foreign");
+    assert!(
+        fs::read_dir(root.join("disabled"))
+            .unwrap()
+            .flatten()
+            .any(|e| e.path().join("one.dll").is_file())
+    );
+}
+
+#[test]
+fn compaction_is_confirmation_bound_and_rollback_checks_the_original_digest() {
+    let f = Fixture::new("compact-rollback");
+    let old = f.plugins();
+    let old_root = f.runtime();
+    fs::write(old.join("one/user.dat"), b"personal").unwrap();
+    fs::write(old.join("config.json"), b"top").unwrap();
+    fs::write(f.root.join("one/one.dll"), b"update").unwrap();
+    f.hub
+        .store
+        .import_dir(&f.root.join("one"), "one", "2", "local")
+        .unwrap();
+    f.update("2").unwrap();
+    let current = f.plugins();
+    fs::write(current.join("one/user.dat"), b"latest").unwrap();
+    let plan = f.hub.preview_store_gc().unwrap();
+    assert_eq!(plan.history.len(), 1);
+    assert_eq!(plan.history[0].root, old_root);
+    assert_eq!(plan.history[0].files.len(), 4);
+    fs::write(old.join("two/two.dll"), b"modified").unwrap();
+    assert!(f.hub.apply_store_gc(&plan).is_err());
+    assert!(old.join("one/one.dll").exists());
+    let plan = f.hub.preview_store_gc().unwrap();
+    assert_eq!(plan.history[0].files.len(), 3);
+    f.hub.apply_store_gc(&plan).unwrap();
+    assert!(f.hub.preview_store_gc().unwrap().history.is_empty());
+    assert!(!old.join("one/one.dll").exists());
+    assert_eq!(fs::read(old.join("two/two.dll")).unwrap(), b"modified");
+    assert_eq!(fs::read(old.join("one/user.dat")).unwrap(), b"personal");
+    assert!(old.join("config.json").exists());
+    assert!(old_root.join("deployment.json").exists());
+    let previous = f.hub.joint_rollback_candidates().unwrap().remove(0);
+    let stored = f.hub.store.resolve("one", "1").unwrap().join("one.dll");
+    fs::write(&stored, b"bad").unwrap();
+    assert!(
+        f.hub
+            .rollback_joint_generation(previous.id(), previous.profile())
+            .is_err()
+    );
+    assert_eq!(f.plugins(), current);
+    fs::write(stored, b"payload").unwrap();
+    f.hub
+        .rollback_joint_generation(previous.id(), previous.profile())
+        .unwrap();
+    assert_eq!(
+        fs::read(f.plugins().join("one/one.dll")).unwrap(),
+        b"payload"
+    );
+    assert_eq!(
+        fs::read(f.plugins().join("one/user.dat")).unwrap(),
+        b"latest"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn runtime_links_never_get_followed_on_rebuild_or_cleanup() {
+    let f = Fixture::new("runtime-links");
+    let live = f.plugins();
+    let data = f.root.join("one/defaults");
+    std::os::unix::fs::symlink(&data, live.join("outside")).unwrap();
+    let before = f.profile();
+    assert!(f.hub.publish_v2(Some(&before), &before, || Ok(())).is_err());
+    fs::remove_file(live.join("outside")).unwrap();
+    f.hub.publish_v2(Some(&before), &before, || Ok(())).unwrap();
+    fs::remove_dir_all(live.join("one/defaults")).unwrap();
+    std::os::unix::fs::symlink(&data, live.join("one/defaults")).unwrap();
+    assert!(f.hub.preview_store_gc().is_err());
+    assert_eq!(fs::read(data.join("base.txt")).unwrap(), b"base");
+}
+
+#[test]
+fn legacy_resources_keep_additions_edits_and_deletions_after_rebuild() {
+    let f = Fixture::new("mutable-resources");
+    let assets = f.root.join("assets");
+    fs::create_dir_all(&assets).unwrap();
+    fs::write(assets.join("old.png"), b"old").unwrap();
+    fs::write(assets.join("removed.png"), b"remove").unwrap();
+    let source = "legacy:preserved-directory";
+    f.hub
+        .store
+        .import_dir(&assets, "Sprites", "1", source)
+        .unwrap();
+    let before = f.profile();
+    let mut after = before.clone();
+    after.entries.push(ProfileEntry {
+        mod_id: "Sprites".into(),
+        version: "1".into(),
+        source: Some(source.into()),
+        ..Default::default()
+    });
+    f.hub
+        .apply_generation_profile_change(&before, &after)
+        .unwrap();
+    let active = f.plugins().join("Sprites");
+    fs::write(active.join("old.png"), b"edit").unwrap();
+    fs::write(active.join("new.png"), b"custom").unwrap();
+    fs::remove_file(active.join("removed.png")).unwrap();
+    let current = f.profile();
+    f.hub
+        .publish_v2(Some(&current), &current, || Ok(()))
+        .unwrap();
+    let now = f.plugins().join("Sprites");
+    assert_eq!(fs::read(now.join("old.png")).unwrap(), b"edit");
+    assert_eq!(fs::read(now.join("new.png")).unwrap(), b"custom");
+    assert!(!now.join("removed.png").exists());
+    assert_eq!(
+        fs::read(f.hub.store.resolve("Sprites", "1").unwrap().join("old.png")).unwrap(),
+        b"old"
+    );
+}
+
+#[test]
+fn compaction_resumes_and_protects_latest_inactive_profile() {
+    let mut f = Fixture::new("compact-interrupted");
+    let old = f.plugins();
+    let root = f.runtime();
+    let before = f.profile();
+    f.hub.publish_v2(Some(&before), &before, || Ok(())).unwrap();
+    let latest = f.plugins();
+    f.hub.save_desktop_profile("B", false, false).unwrap();
+    f.switch("B");
+    let initial = f.hub.preview_store_gc().unwrap();
+    assert_eq!(initial.history.len(), 1);
+    let snapshot = profiles::generations::runtime_image::snapshot(&root, false).unwrap();
+    fs::write(root.join("compacted"), snapshot.id()).unwrap();
+    fs::remove_file(old.join("one/one.dll")).unwrap();
+    assert!(f.hub.apply_store_gc(&initial).is_err());
+    let next = f.hub.preview_store_gc().unwrap();
+    assert_eq!(next.history.len(), 1);
+    assert_eq!(next.history[0].files.len(), 3);
+    f.hub.apply_store_gc(&next).unwrap();
+    assert!(latest.join("one/one.dll").is_file());
+    f.switch("A");
+    assert!(f.plugins().join("one/one.dll").is_file());
+}
+
+#[test]
+fn rollback_ignores_legacy_toggle_snapshots_and_keeps_distinct_packages() {
+    let mut f = Fixture::new("rollback-filter");
+    let old = profiles::generations::runtime_image::snapshot(&f.runtime(), false).unwrap();
+    let before = f.profile();
+    let mut toggled = before.clone();
+    toggled.entries.reverse();
+    toggled.entries[0].enabled = false;
+    f.hub
+        .publish_v2(Some(&before), &toggled, || Ok(()))
+        .unwrap();
+    assert!(f.hub.joint_rollback_candidates().unwrap().is_empty());
+    assert!(
+        f.hub
+            .rollback_joint_generation(old.id(), old.profile())
+            .is_err()
+    );
+    f.hub.set_all_mods_enabled(true).unwrap();
+    let current = f.profile();
+    for version in ["2", "3"] {
+        let id = &current.entries[0].mod_id;
+        f.hub
+            .store
+            .import_dir(&f.root.join(id), id, version, "local")
+            .unwrap();
+        f.update(version).unwrap();
+    }
+    f.hub.set_all_mods_enabled(false).unwrap();
+    let snapshots = f.hub.joint_rollback_candidates().unwrap();
+    assert_eq!(snapshots.len(), 2);
+    assert_eq!(snapshots[0].profile().entries[0].version, "2");
+    assert_eq!(snapshots[1].profile().entries[0].version, "1");
+    f.hub.rename_desktop_profile("A", "Renamed").unwrap();
+    let chosen = &snapshots[1];
+    f.hub
+        .rollback_joint_generation(chosen.id(), chosen.profile())
+        .unwrap();
+    assert_eq!(f.profile().name, "Renamed");
+    assert_eq!(f.profile().entries[0].version, "1");
+}

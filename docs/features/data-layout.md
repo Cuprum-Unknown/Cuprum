@@ -7,6 +7,13 @@
   Settings.json
   Theme.toml                     # 可选的本地主题
   Store/mods/<modId>/<version>/  # payload/ 与 entry.json
+  Profiles-v2.json
+  Toggle-v2.json                 # 仅启停事务期间存在
+  Runtimes/<安装 ID>/<运行 ID>/  # deployment.json、generation.json、game/BepInEx
+    disabled/                    # 已停用单元
+    mod-data/                    # 暂无匹配单元的数据
+    unselected                   # 新运行目录待选用标记
+    compacted                    # 已开始精简，须从 Store 重建
   Profiles/<name>.json
   Profiles/active.txt
   Links.json

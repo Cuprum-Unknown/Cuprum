@@ -51,14 +51,14 @@ enum Prepared {
 }
 
 impl Ui {
-
     pub fn preview_store_gc(&self) {
         if self.mod_files_busy() || self.profiles.is_busy() {
             return;
         }
         let hub = self.hub.clone();
         let ui = self.clone();
-        self.remote_busy.set(Some(crate::app_state::state::RemoteWork::StorePreview));
+        self.remote_busy
+            .set(Some(crate::app_state::state::RemoteWork::StorePreview));
         self.spawn_worker(async move {
             let result = blocking(move || {
                 hub.lock()
@@ -84,7 +84,9 @@ impl Ui {
         };
         let hub = self.hub.clone();
         let ui = self.clone();
-        self.remote_busy.set(Some(crate::app_state::state::RemoteWork::StoreCleanup));
+        let history = plan.history.len();
+        self.remote_busy
+            .set(Some(crate::app_state::state::RemoteWork::StoreCleanup));
         self.spawn_worker(async move {
             let result = blocking(move || {
                 hub.lock()
@@ -95,83 +97,9 @@ impl Ui {
             ui.remote_busy.set(None);
             ui.store_gc.set(None);
             match result {
-                Ok(Ok(count)) => ui.notice.set(t!("remote.gc_done", count = count)),
-                Ok(Err(error)) => ui.notice.set(t!("remote.failed", error = error)),
-                Err(error) => ui.notice.set(error.to_string()),
-            }
-        });
-    }
-
-    pub fn preview_joint_rollback(&self) {
-        if self.mod_files_busy() || self.profiles.is_busy() {
-            return;
-        }
-        let hub = self.hub.clone();
-        let ui = self.clone();
-        self.remote_busy.set(Some(crate::app_state::state::RemoteWork::RollbackPreview));
-        self.spawn_worker(async move {
-            let result = blocking(move || {
-                let hub = hub.lock().unwrap_or_else(|p| p.into_inner());
-                let next = hub
-                    .joint_rollback_candidates()?
-                    .into_iter()
-                    .next()
-                    .ok_or_else(|| HubError::Plan("No previous deployment snapshot".into()))?;
-                let before = hub
-                    .active_profile()
-                    .map(|(_, profile)| profile)
-                    .ok_or_else(|| HubError::Plan("No active profile".into()))?;
-                let mut after = next.profile().clone();
-                after.active = true;
-                let plan = cuprum_core::transactions::TransactionPlan::between(&before, &after)
-                    .map_err(HubError::Plan)?;
-                Ok::<_, HubError>((next, plan))
-            })
-            .await;
-            ui.remote_busy.set(None);
-            match result {
-                Ok(Ok((next, plan))) => {
-                    ui.joint_rollback.set(Some(next));
-                    ui.joint_preview.set(Some(Ok(plan)));
-                    ui.task_focus.set(Some("joint-preview"));
-                    ui.task_open.set(true);
-                }
-                Ok(Err(error)) => ui.notice.set(t!("remote.failed", error = error)),
-                Err(error) => ui.notice.set(error.to_string()),
-            }
-        });
-    }
-
-    pub fn apply_joint_rollback(&self) {
-        if self.mod_files_busy() || self.profiles.is_busy() {
-            return;
-        }
-        let Some(next) = self.joint_rollback.get() else {
-            return;
-        };
-        let Some(Ok(plan)) = self.joint_preview.get() else {
-            return;
-        };
-        let hub = self.hub.clone();
-        let ui = self.clone();
-        self.remote_busy.set(Some(crate::app_state::state::RemoteWork::Rollback));
-        self.spawn_worker(async move {
-            let result = blocking(move || {
-                let hub = hub.lock().unwrap_or_else(|p| p.into_inner());
-                if hub.active_profile().map(|(_, profile)| profile).as_ref() != Some(&plan.before) {
-                    return Err(HubError::Plan("Rollback preview changed".into()));
-                }
-                hub.rollback_joint_generation(next.id(), next.profile())
-            })
-            .await;
-            ui.remote_busy.set(None);
-            match result {
-                Ok(Ok(())) => {
-                    ui.joint_preview.set(None);
-                    ui.joint_rollback.set(None);
-                    ui.refresh_mods();
-                    ui.profiles_refresh();
-                    ui.notice.set(t!("remote.joint_applied"));
+                Ok(Ok(count)) => {
+                    ui.notice
+                        .set(t!("remote.gc_done", count = count, history = history))
                 }
                 Ok(Err(error)) => ui.notice.set(t!("remote.failed", error = error)),
                 Err(error) => ui.notice.set(error.to_string()),
@@ -196,10 +124,16 @@ impl Ui {
         }
         let request = plan.request.as_ref().map(|(id, version)| {
             let name = self.thunderstore_packages.with(|packages| {
-                packages.iter().find(|item| item.full_name.eq_ignore_ascii_case(id))
+                packages
+                    .iter()
+                    .find(|item| item.full_name.eq_ignore_ascii_case(id))
                     .map_or_else(|| id.clone(), |item| item.name.clone())
             });
-            InstallRequest { id: id.clone(), name, version: version.clone() }
+            InstallRequest {
+                id: id.clone(),
+                name,
+                version: version.clone(),
+            }
         });
         self.clear_report(Operation::Thunderstore);
         let hub = self.hub.clone();
@@ -207,7 +141,8 @@ impl Ui {
         self.joint_cancel
             .store(false, std::sync::atomic::Ordering::Relaxed);
         let cancel = self.joint_cancel.clone();
-        self.remote_busy.set(Some(crate::app_state::state::RemoteWork::JointApply));
+        self.remote_busy
+            .set(Some(crate::app_state::state::RemoteWork::JointApply));
         self.spawn_worker(async move {
             let mut tracker = DownloadTracker::start("Thunderstore");
             let result = blocking(move || {
@@ -229,15 +164,22 @@ impl Ui {
                     ui.notice.set(t!("remote.joint_applied"));
                 }
                 Ok(Err(error)) => {
-                    if matches!(&error, HubError::Profile(
-                        cuprum_core::profiles::ProfileError::PlanChanged
-                        | cuprum_core::profiles::ProfileError::DuplicatePlugin { .. }
-                    )) {
+                    if matches!(
+                        &error,
+                        HubError::Profile(
+                            cuprum_core::profiles::ProfileError::PlanChanged
+                                | cuprum_core::profiles::ProfileError::DuplicatePlugin { .. }
+                        )
+                    ) {
                         ui.joint_preview.set(None);
                     }
                     ui.record_error(Operation::Thunderstore, Stage::Apply, &error, request);
                 }
-                Err(error) => ui.report_worker_failed(Operation::Thunderstore, Stage::Apply, error.is_cancelled()),
+                Err(error) => ui.report_worker_failed(
+                    Operation::Thunderstore,
+                    Stage::Apply,
+                    error.is_cancelled(),
+                ),
             }
         });
     }
@@ -260,7 +202,8 @@ impl Ui {
         }
         self.thunderstore_refreshing.set(true);
         if retry.is_some() {
-            self.remote_busy.set(Some(crate::app_state::state::RemoteWork::ConflictRefresh));
+            self.remote_busy
+                .set(Some(crate::app_state::state::RemoteWork::ConflictRefresh));
         }
         let catalogue = Catalogue::new(std::path::Path::new(&self.app_data));
         let ui = self.clone();
@@ -289,7 +232,11 @@ impl Ui {
                 Err(error) => {
                     ui.thunderstore_error.set(Some(error.to_string()));
                     if retry.is_some() {
-                        ui.report_worker_failed(Operation::Thunderstore, Stage::Refresh, error.is_cancelled());
+                        ui.report_worker_failed(
+                            Operation::Thunderstore,
+                            Stage::Refresh,
+                            error.is_cancelled(),
+                        );
                     }
                 }
             }
@@ -297,7 +244,8 @@ impl Ui {
     }
 
     fn reported_install_request(&self) -> Option<InstallRequest> {
-        self.reports.with(|reports| reports.get(&Operation::Thunderstore)?.request.clone())
+        self.reports
+            .with(|reports| reports.get(&Operation::Thunderstore)?.request.clone())
     }
 
     pub fn retry_thunderstore_preview(&self) {
@@ -310,27 +258,41 @@ impl Ui {
         if self.mod_files_busy() || self.profiles.is_busy() {
             return;
         }
-        let Some(request) = self.reported_install_request() else { return };
+        let Some(request) = self.reported_install_request() else {
+            return;
+        };
         let hub = self.hub.clone();
         let ui = self.clone();
         let attempted = request.clone();
-        self.remote_busy.set(Some(crate::app_state::state::RemoteWork::Alternatives));
+        self.remote_busy
+            .set(Some(crate::app_state::state::RemoteWork::Alternatives));
         self.spawn_worker(async move {
             let result = blocking(move || {
                 let hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                 hub.preview_compatible_thunderstore(&attempted.id, &attempted.version)
-            }).await;
+            })
+            .await;
             ui.remote_busy.set(None);
             match result {
                 Ok(Ok(Some(plan))) => {
                     ui.clear_report(Operation::Thunderstore);
+                    ui.joint_rollback.set(None);
                     ui.joint_preview.set(Some(Ok(plan)));
                     ui.task_focus.set(Some("joint-preview"));
                     ui.task_open.set(true);
                 }
                 Ok(Ok(None)) => ui.no_compatible_version(),
-                Ok(Err(error)) => ui.record_error(Operation::Thunderstore, Stage::CheckVersions, &error, Some(request)),
-                Err(error) => ui.report_worker_failed(Operation::Thunderstore, Stage::CheckVersions, error.is_cancelled()),
+                Ok(Err(error)) => ui.record_error(
+                    Operation::Thunderstore,
+                    Stage::CheckVersions,
+                    &error,
+                    Some(request),
+                ),
+                Err(error) => ui.report_worker_failed(
+                    Operation::Thunderstore,
+                    Stage::CheckVersions,
+                    error.is_cancelled(),
+                ),
             }
         });
     }
@@ -365,9 +327,14 @@ impl Ui {
             self.joint_preview.set(None);
             self.joint_rollback.set(None);
         }
-        self.remote_busy.set(Some(crate::app_state::state::RemoteWork::Prepare));
+        self.remote_busy
+            .set(Some(crate::app_state::state::RemoteWork::Prepare));
         self.notice.set(t!("remote.preparing", name = name.clone()));
-        let request = InstallRequest { id: id.clone(), name: name.clone(), version: version.clone() };
+        let request = InstallRequest {
+            id: id.clone(),
+            name: name.clone(),
+            version: version.clone(),
+        };
         let hub = self.hub.clone();
         let ui = self.clone();
         self.spawn_worker(async move {
@@ -415,11 +382,20 @@ impl Ui {
                     ui.notice.set(t!("dependency.blocked"));
                 }
                 Ok(Err(error)) => {
-                    ui.record_error(Operation::Thunderstore, Stage::Prepare, &error, (!migrate).then_some(request));
+                    ui.record_error(
+                        Operation::Thunderstore,
+                        Stage::Prepare,
+                        &error,
+                        (!migrate).then_some(request),
+                    );
                     ui.focus_report(Operation::Thunderstore);
                 }
                 Err(error) => {
-                    ui.report_worker_failed(Operation::Thunderstore, Stage::Prepare, error.is_cancelled());
+                    ui.report_worker_failed(
+                        Operation::Thunderstore,
+                        Stage::Prepare,
+                        error.is_cancelled(),
+                    );
                 }
             }
         });

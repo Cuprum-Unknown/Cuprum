@@ -340,6 +340,7 @@ fn card(ui: &Ui, operation: Operation, report: Report) -> TaskCard {
         status: reference,
         buttons,
         busy,
+        dependency_evidence: Vec::new(),
         copy_details: Some(copy_details),
     }
 }

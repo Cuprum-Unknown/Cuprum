@@ -38,8 +38,17 @@ const STORE_PROBE_FILE: &str = ".cuprum-write-check";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RemoteWork {
-    Batch, CurPreview, Dependencies, StorePreview, StoreCleanup, RollbackPreview, Rollback,
-    JointApply, ConflictRefresh, Alternatives, Prepare,
+    Batch,
+    CurPreview,
+    Dependencies,
+    StorePreview,
+    StoreCleanup,
+    RollbackPreview,
+    Rollback,
+    JointApply,
+    ConflictRefresh,
+    Alternatives,
+    Prepare,
 }
 
 #[derive(Clone)]
@@ -70,7 +79,7 @@ pub struct Ui {
     pub thunderstore_error: Signal<Option<String>>,
     pub thunderstore_docs: ThunderstoreDocuments,
     pub remote_rows: Signal<Vec<RemoteRow>>,
-    pub cur_index: Signal<Option<Arc<cuprum_core::cur::Index>>>,
+    pub(crate) cur_browser: super::cur::CurBrowser,
     pub cur_refreshing: Signal<bool>,
     pub cur_error: Signal<Option<String>>,
     pub remote_all: Signal<Vec<RemoteRow>>,
@@ -88,7 +97,7 @@ pub struct Ui {
     pub local_import_busy: Signal<bool>,
     pub pending_install: Signal<Option<PendingInstall>>,
     pub store_gc: Signal<Option<Result<cuprum_core::hub::StoreGcPlan, String>>>,
-    pub joint_rollback: Signal<Option<cuprum_core::profiles::generations::Generation>>,
+    pub(crate) joint_rollback: Signal<Option<super::rollback::Rollback>>,
     pub joint_preview: Signal<Option<Result<cuprum_core::transactions::TransactionPlan, String>>>,
     pub dependency_prompt: Signal<Option<DependencyPrompt>>,
     pub update_busy: Signal<Option<String>>,
@@ -253,7 +262,7 @@ impl Ui {
             remote_all: signal(remote_all),
             remote_page: signal(0usize),
             remote_total: signal(remote_total),
-            cur_index: signal(None),
+            cur_browser: super::cur::CurBrowser::new(),
             cur_refreshing: signal(false),
             cur_error: signal(None),
             remote_query: signal(String::new()),
@@ -365,14 +374,18 @@ impl Ui {
         match result {
             Ok(mods) => {
                 let count = mods.len();
-                self.mods.set(mods);
-                self.rebuild_nexus(&metadata);
-                self.rebuild_local_rows();
-                self.refresh_bridge_install();
+                self.apply_scanned_mods(mods, &metadata);
                 self.notice.set(t!("notice.scanned", count = count));
             }
             Err(error) => self.notice.set(error.to_string()),
         }
+    }
+
+    pub(super) fn apply_scanned_mods(&self, mods: Vec<InstalledMod>, metadata: &[MetadataMod]) {
+        self.mods.set(mods);
+        self.rebuild_nexus(metadata);
+        self.rebuild_local_rows();
+        self.refresh_bridge_install();
     }
 
     pub(super) fn rebuild_nexus(&self, metadata: &[MetadataMod]) {

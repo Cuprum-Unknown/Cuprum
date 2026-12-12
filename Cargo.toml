@@ -6,3 +6,6 @@ resolver = "3"
 undocumented_unsafe_blocks = "warn"
 unwrap_used = "warn"
 expect_used = "warn"
+
+[profile.dev.package."sha2:0.10"]
+opt-level = 3

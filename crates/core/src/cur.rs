@@ -4,8 +4,11 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use reqwest::Url;
+mod catalog;
 mod dependency;
 pub mod images;
+mod reachable;
+pub use catalog::{CATALOG_URL, Catalog, Summary};
 pub use dependency::Dependency;
 use serde::{Deserialize, Serialize};
 
@@ -90,13 +93,17 @@ impl Index {
         if index.schema_version != 1 {
             return Err("Unsupported CUR index version".into());
         }
-        let mut releases = BTreeSet::new();
-        for release in &index.releases {
+        Self::from_releases(index.releases)
+    }
+
+    fn from_releases(releases: Vec<Release>) -> Result<Self, String> {
+        let mut seen = BTreeSet::new();
+        for release in &releases {
             let package = &release.package;
             let publication = &release.publication;
             if !package.valid()
                 || !publication.valid()
-                || !releases.insert((&package.id, &package.version))
+                || !seen.insert((&package.id, &package.version))
             {
                 return Err(format!(
                     "Invalid or duplicate CUR release {}@{}",
@@ -104,15 +111,17 @@ impl Index {
                 ));
             }
         }
-        Ok(Self {
-            releases: index.releases,
-        })
+        Ok(Self { releases })
     }
 
     pub fn available(&self) -> impl Iterator<Item = &Release> {
-        self.releases
-            .iter()
-            .filter(|release| release.publication.revoked_at.is_none())
+        self.releases.iter().filter(|release| release.available())
+    }
+}
+
+impl Release {
+    fn available(&self) -> bool {
+        self.publication.revoked_at.is_none()
     }
 }
 
@@ -145,11 +154,15 @@ impl Package {
     }
 
     pub(crate) fn store_id(&self) -> String {
-        if self.id == BRIDGE_ID {
-            return crate::bridge::install::BRIDGE_DIR.into();
-        }
-        format!("cur.{}", self.id[PREFIX.len()..].replace('/', "."))
+        store_id(&self.id)
     }
+}
+
+fn store_id(id: &str) -> String {
+    if id == BRIDGE_ID {
+        return crate::bridge::install::BRIDGE_DIR.into();
+    }
+    format!("cur.{}", id[PREFIX.len()..].replace('/', "."))
 }
 
 impl Publication {
@@ -176,11 +189,7 @@ impl Publication {
                     chrono::DateTime::parse_from_rfc3339(time).is_ok_and(|revoked| revoked >= date)
                 })
             })
-            && self.sha256.len() == 64
-            && self
-                .sha256
-                .bytes()
-                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+            && valid_lower_hex(&self.sha256, 64)
     }
 }
 
@@ -188,6 +197,13 @@ fn description_field<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<String>, D::Error> {
     String::deserialize(deserializer).map(Some)
+}
+
+fn valid_lower_hex(value: &str, width: usize) -> bool {
+    value.len() == width
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
 }
 
 fn valid_text(value: &str, max: usize) -> bool {

@@ -2,8 +2,8 @@
 use super::{Hub, HubError};
 use crate::profiles::{
     Profile, ProfileError,
-    generations::{GenerationStore, runtime_image::LoaderData},
     catalog::{ProfileCatalog, RuntimeSelection},
+    generations::{history, runtime_image::LoaderData},
 };
 use std::path::PathBuf;
 
@@ -139,6 +139,7 @@ impl Hub {
         migrate_loader_data: bool,
         validate: impl FnOnce(&std::path::Path) -> Result<(), HubError>,
     ) -> Result<(), HubError> {
+        self.check_pending_install()?;
         let game = self.game_folder().ok_or(HubError::NoGameFolder)?;
         if self.game_running()? {
             return Err(HubError::GameRunning);
@@ -152,19 +153,23 @@ impl Hub {
         }
         self.validate_generation_dependencies(profile)?;
         let profile_id = profile.id.as_deref().ok_or(ProfileError::PlanChanged)?;
-        let previous = active
-            .as_ref()
-            .filter(|(_, active)| active.id == profile.id)
-            .map(|(runtime, _)| runtime.clone())
-            .or_else(|| {
-                catalog
-                    .snapshot_history(&installation, profile_id)
-                    .ok()?
-                    .into_iter()
-                    .next()
-                    .map(|(id, _)| id)
-            });
-        let runtime_id = catalog.build_snapshot(
+        let previous =
+            if let Some((runtime, _)) = active.as_ref().filter(|(_, old)| old.id == profile.id) {
+                Some(runtime.clone())
+            } else if migrate_loader_data {
+                None
+            } else {
+                let mut previous = None;
+                for (id, _) in catalog.runtime_history(&installation, profile_id)? {
+                    if !history::compacted(&catalog.runtime_root(&installation, &id))? {
+                        catalog.verify_runtime(&installation, &id)?;
+                        previous = Some(id);
+                        break;
+                    }
+                }
+                previous
+            };
+        let staged = catalog.build_snapshot(
             &installation,
             &game,
             profile,
@@ -175,7 +180,7 @@ impl Hub {
                 LoaderData::Previous(previous.as_deref())
             },
         )?;
-        let plugins = catalog.runtime_plugins(&installation, &runtime_id);
+        let plugins = staged.plugins();
         self.validate_runtime_payload(&plugins)?;
         validate(&plugins)?;
         // Keep the selected snapshot authoritative if recording the last-used entries fails.
@@ -184,6 +189,7 @@ impl Hub {
         {
             catalog.set_entries(id, ProfileCatalog::entries_from(active))?;
         }
+        let runtime_id = staged.publish()?;
         catalog.select_if_current(
             &installation,
             selected.as_ref(),
@@ -213,14 +219,13 @@ impl Hub {
         let Some(plugins) = self.v2_plugins()? else {
             return Ok(Vec::new());
         };
-        let Some(game) = plugins.parent().and_then(|loader| loader.parent()) else {
-            return Ok(Vec::new());
-        };
-        let deployment = GenerationStore::open(game)?;
-        let Some(id) = deployment.active_id()? else {
-            return Ok(Vec::new());
-        };
-        Ok(deployment.unmanaged_plugins(&id)?)
+        let catalog = self.profile_catalog();
+        let installation = self.v2_installation()?.ok_or(ProfileError::PlanChanged)?;
+        let launch = catalog
+            .selected_launch(&installation)?
+            .ok_or(ProfileError::PlanChanged)?;
+        let (_, generation, _) = catalog.snapshot_for_launch(&launch, false)?;
+        Ok(generation.unmanaged(&plugins)?)
     }
 }
 
@@ -328,9 +333,18 @@ fn profile_setup_preserves_old_deployment_and_rejects_changed_inputs() {
     assert!(hub.desktop_profile("Default").unwrap().active);
     assert!(!hub.desktop_profile("Offline").unwrap().active);
     assert_eq!(fs::read(plugins.join(plugin)).unwrap(), b"plugin data");
-    assert_eq!(fs::read(loader.join("plugins").join(plugin)).unwrap(), b"plugin data");
-    assert_eq!(fs::read(runtime_loader.join("config/mod.cfg")).unwrap(), b"after");
-    assert_eq!(fs::read(runtime_loader.join("patchers/example.dat")).unwrap(), b"patcher data");
+    assert_eq!(
+        fs::read(loader.join("plugins").join(plugin)).unwrap(),
+        b"plugin data"
+    );
+    assert_eq!(
+        fs::read(runtime_loader.join("config/mod.cfg")).unwrap(),
+        b"after"
+    );
+    assert_eq!(
+        fs::read(runtime_loader.join("patchers/example.dat")).unwrap(),
+        b"patcher data"
+    );
     assert_eq!(fs::read(loader.join("config/mod.cfg")).unwrap(), b"after");
     assert!(game.join("doorstop_config.ini.cuprum-original").is_file());
 

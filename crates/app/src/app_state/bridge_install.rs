@@ -3,11 +3,11 @@
 use std::sync::Arc;
 
 use cuprum_core::cur::BRIDGE_ID;
-use cuprum_core::hub::Hub;
+use cuprum_core::hub::HubError;
 use cuprum_core::version::HubVersion;
 use nsh_core::prelude::*;
 
-use super::state::Ui;
+use super::{cur::cur_registry, state::Ui};
 
 impl Ui {
     pub fn refresh_bridge_install(&self) {
@@ -39,30 +39,36 @@ impl Ui {
         self.bridge_install_text.set(String::new());
         let ui = self.clone();
         self.spawn_worker(async move {
-            let index = blocking(Hub::fetch_cur_index).await;
+            let hub = ui.hub.clone();
+            let result = blocking(move || {
+                let registry = cur_registry(&hub);
+                let catalog = registry.fetch_catalog()?;
+                let version = if catalog
+                    .packages()
+                    .iter()
+                    .any(|package| package.id == BRIDGE_ID)
+                {
+                    registry
+                        .fetch_package(&catalog, BRIDGE_ID)?
+                        .available()
+                        .max_by_key(|release| HubVersion::parse(&release.package.version))
+                        .map(|release| release.package.version.clone())
+                } else {
+                    None
+                };
+                Ok::<_, HubError>((catalog, version))
+            })
+            .await;
             ui.bridge_install_busy.set(false);
-            let index = match index {
-                Ok(Ok(index)) => Arc::new(index),
-                Ok(Err(error)) => {
-                    ui.bridge_install_text.set(error.to_string());
-                    return;
+            match result {
+                Ok(Ok((catalog, Some(version)))) => {
+                    ui.preview_cur_bridge(Arc::new(catalog), version)
                 }
-                Err(error) => {
-                    ui.bridge_install_text.set(error.to_string());
-                    return;
-                }
-            };
-            let version = index
-                .available()
-                .filter(|release| release.package.id == BRIDGE_ID)
-                .max_by_key(|release| HubVersion::parse(&release.package.version))
-                .map(|release| release.package.version.clone());
-            ui.cur_index.set(Some(index.clone()));
-            if let Some(version) = version {
-                ui.preview_cur(index, BRIDGE_ID.into(), version);
-            } else {
-                ui.bridge_install_text
-                    .set(t!("local.bridge_cur_unavailable"));
+                Ok(Ok((_, None))) => ui
+                    .bridge_install_text
+                    .set(t!("local.bridge_cur_unavailable")),
+                Ok(Err(error)) => ui.bridge_install_text.set(error.to_string()),
+                Err(error) => ui.bridge_install_text.set(error.to_string()),
             }
         });
     }

@@ -2,6 +2,8 @@
 
 use std::io;
 
+use super::DeleteDrift;
+
 use crate::bridge::server::BridgeError;
 use crate::easytier::{ReleaseError, TunnelError};
 use crate::launch::LaunchError;
@@ -36,6 +38,7 @@ pub enum HubError {
     Elevation,
     EasyTier(ReleaseError),
     ManagedByProfile,
+    DeleteDrift(Box<DeleteDrift>),
     Package(PackageError),
     Launch(LaunchError),
     MissingMetadataLink,
@@ -60,6 +63,7 @@ pub enum HubError {
     Dependencies(Vec<DependencyIssue>),
     Install(String),
     Plan(String),
+    CurRegistry(String),
     DependencyResolution(crate::transactions::solver::SolveError),
     Cancelled,
     Apply(String),
@@ -106,6 +110,11 @@ impl std::fmt::Display for HubError {
             Self::ManagedByProfile => write!(
                 formatter,
                 "This mod is deployed by a profile. Switch profiles instead of changing its files."
+            ),
+            Self::DeleteDrift(drift) => write!(
+                formatter,
+                "{} known file(s) in this mod have changed; confirm again to uninstall it.",
+                drift.files().len()
             ),
             Self::Package(error) => error.fmt(formatter),
             Self::Launch(error) => error.fmt(formatter),
@@ -171,6 +180,7 @@ impl std::fmt::Display for HubError {
             }
             Self::Install(message) => write!(formatter, "Could not unpack the update: {message}"),
             Self::Plan(message) => write!(formatter, "The update cannot be installed: {message}"),
+            Self::CurRegistry(message) => formatter.write_str(message),
             Self::DependencyResolution(error) => error.fmt(formatter),
             Self::Cancelled => formatter.write_str("Operation cancelled"),
             Self::Apply(message) => write!(formatter, "The update failed: {message}"),
@@ -202,7 +212,10 @@ impl std::error::Error for HubError {
             Self::Port(error) => Some(error),
             Self::GamePort { .. } | Self::NoRoom => None,
             Self::EasyTier(error) => Some(error),
-            Self::ProfileNotFound(_) | Self::Elevation | Self::ManagedByProfile => None,
+            Self::ProfileNotFound(_)
+            | Self::Elevation
+            | Self::ManagedByProfile
+            | Self::DeleteDrift(_) => None,
             Self::Package(error) => Some(error),
             Self::DependencyResolution(error) => Some(error),
             Self::Launch(error) => Some(error),
@@ -219,6 +232,7 @@ impl std::error::Error for HubError {
             Self::Dependencies(_)
             | Self::Install(_)
             | Self::Plan(_)
+            | Self::CurRegistry(_)
             | Self::Cancelled
             | Self::Apply(_)
             | Self::GameRunning

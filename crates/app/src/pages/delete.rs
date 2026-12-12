@@ -28,7 +28,8 @@ pub fn delete_overlay(ui: &Ui) -> impl IntoElement {
     when(
         move || prompt.get().is_some(),
         move || {
-            let Some(prompt) = prompt.get() else {
+            let pending = prompt;
+            let Some(prompt) = pending.get_untracked() else {
                 return view().into_element();
             };
             let title_key = prompt.title_key();
@@ -41,12 +42,19 @@ pub fn delete_overlay(ui: &Ui) -> impl IntoElement {
             let irreversible_color = if managed { TEXT_MUTED } else { DANGER };
             let files = prompt.scope.files;
             let root_count = prompt.scope.roots.len();
-            let mut list = view().flex_col();
-            for root in &prompt.scope.roots {
-                list = list.child(pix(root.display().to_string(), 10.0, TEXT_MUTED, &z).w_full());
-            }
+            let roots = prompt.scope.roots;
+            let has_drift = move || pending.with(|p| p.as_ref().is_some_and(|p| p.drift.is_some()));
             let cancel_ref = element_ref();
             let busy_ref = element_ref();
+            effect(move || {
+                if has_drift() && !busy.get() {
+                    after_answer(move || {
+                        if has_drift() && !busy.get_untracked() {
+                            cancel_ref.focus();
+                        }
+                    });
+                }
+            });
             let confirm_ui = confirm_ui.clone();
             let cancel_ui = cancel_ui.clone();
             let confirm = when(
@@ -59,12 +67,22 @@ pub fn delete_overlay(ui: &Ui) -> impl IntoElement {
                     let confirm_ui = confirm_ui.clone();
                     danger_button(
                         &z,
-                        move || t!(action_key),
+                        move || {
+                            if has_drift() {
+                                t!("delete.drift_continue")
+                            } else {
+                                t!(action_key)
+                            }
+                        },
                         true,
                         move || {
                             confirm_ui.confirm_delete();
                             if busy.get_untracked() {
-                                after_answer(move || busy_ref.focus());
+                                after_answer(move || {
+                                    if busy.get_untracked() {
+                                        busy_ref.focus();
+                                    }
+                                });
                             }
                         },
                     )
@@ -111,14 +129,51 @@ pub fn delete_overlay(ui: &Ui) -> impl IntoElement {
                     TEXT,
                     &z,
                 ))
-                .child(pix(move || t!(note_key), 10.0, TEXT_MUTED, &z))
-                .child(pix(
-                    move || t!(irreversible_key),
-                    10.0,
-                    irreversible_color,
-                    &z,
-                ))
-                .child(scroll().w_full().max_h(scaled(&z, 132.0)).child(list))
+                .child(
+                    when(has_drift, move || {
+                        view()
+                            .flex_col()
+                            .gap(scaled(&z, 8.0))
+                            .child(pix(
+                                move || t!("delete.drift_summary"),
+                                10.0,
+                                TEXT_MUTED,
+                                &z,
+                            ))
+                            .child(pix(move || t!("delete.drift_warning"), 10.0, DANGER, &z))
+                    })
+                    .otherwise(move || {
+                        view()
+                            .flex_col()
+                            .gap(scaled(&z, 8.0))
+                            .child(pix(move || t!(note_key), 10.0, TEXT_MUTED, &z))
+                            .child(pix(
+                                move || t!(irreversible_key),
+                                10.0,
+                                irreversible_color,
+                                &z,
+                            ))
+                    }),
+                )
+                .child(
+                    scroll()
+                        .w_full()
+                        .max_h(scaled(&z, 132.0))
+                        .child(dynamic(move || {
+                            let changed = pending.with(|p| {
+                                p.as_ref()
+                                    .and_then(|p| p.drift.as_ref())
+                                    .map(|d| d.files().to_vec())
+                            });
+                            let mut list = view().flex_col();
+                            for path in changed.as_deref().unwrap_or(&roots) {
+                                list = list.child(
+                                    pix(path.display().to_string(), 10.0, TEXT_MUTED, &z).w_full(),
+                                );
+                            }
+                            list
+                        })),
+                )
                 .child(
                     view()
                         .flex_row()

@@ -1,27 +1,35 @@
 //! Read-only CUR preview and confirmed Profile v2 deployment.
 
 use super::{Hub, HubError, unique_download_dir};
-use crate::cur::{BRIDGE_ID, INDEX_URL, Index, MAX_INDEX_BYTES, PREFIX, Release};
+use crate::cur::{BRIDGE_ID, Catalog, Index, PREFIX, Release};
 use crate::install::{self, PackageFile, StagedArchive};
-use crate::network::{DownloadProgress, Fetch, Network};
+use crate::network::{DownloadProgress, Network};
 use crate::packages::{self, PackagePlan};
 use crate::profiles::{Profile, ProfileError};
 use crate::transactions::{
     DependencyState, PackageAction, TransactionPlan, solver,
     universe::{CandidateUniverse, ExactRequirement, VerifiedProvider},
 };
+use std::borrow::Borrow;
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+mod registry;
+pub use registry::CurRegistry;
+
 impl Hub {
-    pub fn fetch_cur_index() -> Result<Index, HubError> {
-        let network = Network::same_host("raw.githubusercontent.com")?;
-        if let Fetch::Fetched { body, .. } = network.get(INDEX_URL, None, None, MAX_INDEX_BYTES)? {
-            return Index::parse(&body).map_err(HubError::Plan);
-        }
-        Err(HubError::Plan("CUR registry returned no index".into()))
+    pub fn preview_cur_snapshot(
+        &self,
+        catalog: &Catalog,
+        id: &str,
+        version: &str,
+    ) -> Result<TransactionPlan, HubError> {
+        self.preview_cur_with(id, version, |before| {
+            self.cur_registry()
+                .load_candidates(catalog, id, version, before, || Ok(()))
+        })
     }
 
     pub fn preview_cur_transaction(
@@ -30,13 +38,23 @@ impl Hub {
         id: &str,
         version: &str,
     ) -> Result<TransactionPlan, HubError> {
+        self.preview_cur_with(id, version, |_| Ok(index))
+    }
+
+    fn preview_cur_with<I: Borrow<Index>>(
+        &self,
+        id: &str,
+        version: &str,
+        load: impl FnOnce(&Profile) -> Result<I, HubError>,
+    ) -> Result<TransactionPlan, HubError> {
         self.require_generation_deployment()?;
         let (_, before) = self
             .active_runtime(true)?
             .ok_or(ProfileError::PlanChanged)?;
         self.validate_generation_dependencies(&before)?;
         let context = (self.plugins_dir()?, self.store.root().to_owned());
-        let mut plan = self.solve_cur(index, &before, id, version)?;
+        let index = load(&before)?;
+        let mut plan = self.solve_cur(index.borrow(), &before, id, version)?;
         plan.generation_active = true;
         plan.unmanaged = self.unmanaged_plugins()?;
         plan.deployment_context = Some(context);
@@ -117,7 +135,12 @@ impl Hub {
         progress: &mut dyn FnMut(DownloadProgress),
         cancel: &AtomicBool,
     ) -> Result<(), HubError> {
-        self.apply_cur_with(confirmed, cancel, Self::fetch_cur_index, |release| {
+        let registry = self.cur_registry();
+        let refresh = |before: &Profile, id: &str, version: &str| {
+            let catalog = registry.fetch_catalog()?;
+            registry.load_candidates(&catalog, id, version, before, || check_cancel(cancel))
+        };
+        self.apply_cur_with(confirmed, cancel, refresh, |release| {
             let network = Network::cur_artifacts()?;
             let dir = unique_download_dir(&self.download_cache())?;
             let result = (|| {
@@ -142,7 +165,7 @@ impl Hub {
         &self,
         confirmed: &TransactionPlan,
         cancel: &AtomicBool,
-        refresh: impl FnOnce() -> Result<Index, HubError>,
+        refresh: impl FnOnce(&Profile, &str, &str) -> Result<Index, HubError>,
         mut import: impl FnMut(&Release) -> Result<(), HubError>,
     ) -> Result<(), HubError> {
         check_cancel(cancel)?;
@@ -152,13 +175,13 @@ impl Hub {
             .request
             .as_ref()
             .ok_or(ProfileError::PlanChanged)?;
-        let fresh = refresh()?;
-        let current = match self.preview_cur_transaction(&fresh, id, version) {
-            Err(HubError::Plan(_) | HubError::DependencyResolution(_)) => {
-                return Err(ProfileError::PlanChanged.into());
-            }
-            result => result?,
-        };
+        let current =
+            match self.preview_cur_with(id, version, |before| refresh(before, id, version)) {
+                Err(HubError::Plan(_) | HubError::DependencyResolution(_)) => {
+                    return Err(ProfileError::PlanChanged.into());
+                }
+                result => result?,
+            };
         if current != *confirmed {
             return Err(ProfileError::PlanChanged.into());
         }

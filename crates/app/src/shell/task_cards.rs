@@ -5,7 +5,7 @@ use crate::app_state::batch::BatchMode;
 use crate::app_state::{
     TaskAction, TaskCard, TaskKind, TaskProgress, TaskSection, Ui, bytes_label,
 };
-use crate::components::{focus_ring, pix, scaled, spinner, states};
+use crate::components::{choice_button, focus_ring, pix, scaled, spinner, states};
 use crate::palette::*;
 use nsh_core::animation::{MotionSpec, stagger_delay};
 use nsh_core::prelude::*;
@@ -123,6 +123,10 @@ fn card_view(z: &Signal<u8>, ui: &Ui, card: ReadSignal<TaskCard>) -> View {
     )
     .child(dynamic(move || card_description(&z, &card.get())))
     .child(when(
+        move || card.with(|card| !card.dependency_evidence.is_empty()),
+        move || dependency_evidence(&z, card),
+    ))
+    .child(when(
         move || actions.with(|(copy, buttons)| copy.is_some() || !buttons.is_empty()),
         move || {
             let ui = ui.clone();
@@ -183,7 +187,7 @@ fn card_view(z: &Signal<u8>, ui: &Ui, card: ReadSignal<TaskCard>) -> View {
 fn card_accent(kind: TaskKind) -> ColorRole {
     match kind {
         TaskKind::Install => ACCENT,
-        TaskKind::Dependency => WARN,
+        TaskKind::Dependency | TaskKind::Cleanup => WARN,
         TaskKind::BepInEx => ACCENT,
         TaskKind::Batch => ACCENT,
         TaskKind::Download => TEXT_MUTED,
@@ -228,6 +232,39 @@ fn card_description(z: &Signal<u8>, card: &TaskCard) -> View {
         body = body.child(pix(card.status.clone(), 9.0, TEXT_MUTED, z));
     }
     body
+}
+
+fn dependency_evidence(z: &Signal<u8>, card: ReadSignal<TaskCard>) -> View {
+    let z = *z;
+    let expanded = signal(false);
+    view()
+        .flex_col()
+        .gap(scaled(&z, 4.0))
+        .child(
+            choice_button(
+                &z,
+                move || t!("task.verified_dependencies"),
+                move || expanded.get(),
+                move || expanded.update(|value| *value = !*value),
+            )
+            .role(AccessibilityRole::Button)
+            .accessibility_state(move || AccessibilityState {
+                expanded: Some(expanded.get()),
+                ..AccessibilityState::default()
+            }),
+        )
+        .child(when(
+            move || expanded.get(),
+            move || {
+                dynamic(move || {
+                    let mut details = view().flex_col().gap(scaled(&z, 4.0));
+                    for line in card.with(|card| card.dependency_evidence.clone()) {
+                        details = details.child(pix(line, 11.0, TEXT_MUTED, &z));
+                    }
+                    details
+                })
+            },
+        ))
 }
 
 fn progress_bar(z: &Signal<u8>, progress: TaskProgress) -> View {
@@ -275,6 +312,7 @@ fn kind_label(kind: TaskKind) -> String {
     match kind {
         TaskKind::Install => t!("task.kind_install"),
         TaskKind::Dependency => t!("task.kind_dependency"),
+        TaskKind::Cleanup => t!("task.kind_cleanup"),
         TaskKind::BepInEx => t!("task.kind_bepinex"),
         TaskKind::Batch => t!("task.kind_batch"),
         TaskKind::Download => t!("task.kind_download"),
@@ -299,6 +337,7 @@ fn press_action(ui: &Ui, action: TaskAction) {
             .store(true, std::sync::atomic::Ordering::Relaxed),
         TaskAction::ApplyJointPreview => ui.apply_joint_upgrade(),
         TaskAction::ApplyJointRollback => ui.apply_joint_rollback(),
+        TaskAction::SelectRollback(index) => ui.select_rollback(index),
         TaskAction::DismissJointPreview => {
             ui.joint_preview.set(None);
             ui.joint_rollback.set(None);

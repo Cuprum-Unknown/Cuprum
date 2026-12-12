@@ -342,18 +342,43 @@ impl Hub {
         let Some(installation) = self.v2_installation()? else {
             return Ok(Vec::new());
         };
-        let Some((active, profile)) = self.active_runtime(true)? else {
+        let Some((_, profile)) = self.active_runtime(true)? else {
             return Ok(Vec::new());
         };
-        let profile_id = profile.id.as_deref().ok_or_else(changed)?;
+        Ok(self
+            .rollback_history(&installation, &profile)?
+            .into_iter()
+            .map(|(_, generation)| generation)
+            .collect())
+    }
+
+    fn rollback_history(
+        &self,
+        installation: &str,
+        active: &Profile,
+    ) -> Result<Vec<(String, profiles::generations::Generation)>, HubError> {
+        let profile_id = active.id.as_deref().ok_or_else(changed)?;
+        let packages = |profile: &Profile| {
+            let mut entries: Vec<_> = profile
+                .entries
+                .iter()
+                .map(|entry| {
+                    (
+                        entry.mod_id.to_ascii_lowercase(),
+                        entry.version.clone(),
+                        entry.source.clone(),
+                    )
+                })
+                .collect();
+            entries.sort_unstable();
+            entries
+        };
+        let mut seen = std::collections::BTreeSet::from([packages(active)]);
         Ok(self
             .profile_catalog()
-            .snapshot_history(&installation, profile_id)?
+            .runtime_history(installation, profile_id)?
             .into_iter()
-            .filter(|(id, generation)| {
-                id != &active && generation.profile().entries != profile.entries
-            })
-            .map(|(_, generation)| generation)
+            .filter(|(_, generation)| seen.insert(packages(generation.profile())))
             .collect())
     }
 
@@ -365,14 +390,17 @@ impl Hub {
         let _lock = self.thunderstore_apply_lock()?;
         let installation = self.v2_installation()?.ok_or_else(changed)?;
         let (_, active) = self.active_runtime(true)?.ok_or_else(changed)?;
-        let profile_id = active.id.as_deref().ok_or_else(changed)?;
         let catalog = self.profile_catalog();
-        let (runtime_id, snapshot) = catalog
-            .snapshot_history(&installation, profile_id)?
+        let (runtime_id, snapshot) = self
+            .rollback_history(&installation, &active)?
             .into_iter()
             .find(|(_, candidate)| candidate.id() == generation && candidate.profile() == confirmed)
             .ok_or_else(changed)?;
-        catalog.verify_runtime(&installation, &runtime_id)?;
+        let root = catalog.runtime_root(&installation, &runtime_id);
+        if !profiles::generations::history::compacted(&root)? {
+            catalog.verify_runtime(&installation, &runtime_id)?;
+        }
+        snapshot.verify_store(&self.store)?;
         let mut restored = snapshot.profile().clone();
         restored.name.clone_from(&active.name);
         restored.active = true;

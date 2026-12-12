@@ -17,6 +17,7 @@ mod nexus;
 mod profiles;
 mod remote;
 mod reports;
+mod rollback;
 mod rows;
 mod sources;
 mod state;
@@ -25,6 +26,7 @@ mod tasks;
 mod thunderstore_docs;
 
 pub(crate) use bridge::{bridge_color, bridge_text};
+pub(crate) use cur::CurPackageState;
 pub(crate) use multiplayer::{MpBusy, MultiplayerUi, busy_key};
 pub(crate) use multiplayer_rules::{
     GamePhase, HOST_ADDRESS, detected_port, game_address, game_status_key, host_port, join_port,

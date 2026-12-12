@@ -66,6 +66,9 @@ impl Hub {
     }
 
     pub fn joint_recovery_pending(&self) -> bool {
+        if profiles::generations::toggle::pending(&self.app_data) {
+            return true;
+        }
         match self.joint_receipt_path().symlink_metadata() {
             Ok(_) => true,
             Err(error) => error.kind() != std::io::ErrorKind::NotFound,
@@ -77,6 +80,12 @@ impl Hub {
             return Ok(());
         }
         let _lock = self.thunderstore_apply_lock()?;
+        if profiles::generations::toggle::pending(&self.app_data) {
+            self.recover_toggle()?;
+            if !self.joint_recovery_pending() {
+                return Ok(());
+            }
+        }
         let path = self.joint_receipt_path();
         let metadata = match path.symlink_metadata() {
             Ok(metadata) => metadata,

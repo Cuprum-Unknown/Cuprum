@@ -1,6 +1,7 @@
 //! Delete confirmation flow for one mod or every mod.
 
 use super::state::Ui;
+use cuprum_core::hub::{DeleteDrift, HubError};
 use cuprum_core::mods::{DeleteScope, InstalledMod};
 use nsh_core::prelude::*;
 
@@ -24,6 +25,7 @@ pub struct DeletePrompt {
     pub target: DeleteTarget,
     pub scope: DeleteScope,
     pub managed: bool,
+    pub drift: Option<Box<DeleteDrift>>,
 }
 
 impl DeletePrompt {
@@ -144,6 +146,7 @@ impl Ui {
                         target,
                         scope,
                         managed,
+                        drift: None,
                     }));
                 }
                 Ok(Err(error)) => {
@@ -188,16 +191,29 @@ impl Ui {
         let ui = self.clone();
         self.spawn_worker(async move {
             let target = prompt.target.clone();
+            let drift = prompt.drift.clone();
             let result = blocking(move || {
                 let mut hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                 match &target {
-                    DeleteTarget::Mod(item) => hub.delete_mod(item),
+                    DeleteTarget::Mod(item) => match drift.as_deref() {
+                        Some(drift) => hub.delete_mod_with_drift(item, drift),
+                        None => hub.delete_mod(item),
+                    },
                     DeleteTarget::All => hub.delete_all_mods(),
                 }
             })
             .await;
-            ui.delete_busy.set(false);
+            if let Ok(Err(HubError::DeleteDrift(drift))) = result {
+                ui.delete_prompt.set(Some(DeletePrompt {
+                    drift: Some(drift),
+                    ..prompt
+                }));
+                ui.delete_busy.set(false);
+                ui.notice.set(t!("delete.drift_summary"));
+                return;
+            }
             ui.delete_prompt.set(None);
+            ui.delete_busy.set(false);
             match result {
                 Ok(Ok(count)) => {
                     ui.refresh_mods();

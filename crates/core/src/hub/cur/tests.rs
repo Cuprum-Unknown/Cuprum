@@ -230,6 +230,71 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn cur_catalog_cache_keeps_last_valid_directory_after_failed_refresh() {
+    let root = crate::test_support::temp_dir("cur-cache");
+    let fixture = Fixture {
+        hub: Hub::open_at(root.join("app")),
+        root,
+    };
+    let registry = fixture.hub.cur_registry();
+    let revision = "a".repeat(40);
+    let body = serde_json::to_vec(&json!({
+        "schema_version": 2, "revision": revision, "packages": []
+    }))
+    .unwrap();
+    assert!(registry.cached_catalog().unwrap().is_none());
+    assert_eq!(
+        registry.refresh_with(|| Ok(body)).unwrap().revision(),
+        revision
+    );
+    assert!(registry.refresh_with(|| Ok(b"malformed".to_vec())).is_err());
+    assert!(
+        registry
+            .refresh_with(|| Err(HubError::NetworkUnavailable))
+            .is_err()
+    );
+    let reopened = fixture.hub.cur_registry();
+    assert_eq!(
+        reopened.cached_catalog().unwrap().unwrap().revision(),
+        revision
+    );
+}
+
+#[test]
+fn cur_confirmation_rechecks_revocation_and_preserves_registry_error() {
+    let fixture = Fixture::new();
+    let hub = &fixture.hub;
+    let id = "cur:test/example";
+    let mut record = release(id, "1.0.0");
+    let index = parse(&[record.clone()]).unwrap();
+    let plan = hub.preview_cur_transaction(&index, id, "1.0.0").unwrap();
+    let cancel = AtomicBool::new(false);
+    let failure = hub.apply_cur_with(
+        &plan,
+        &cancel,
+        |_, actual_id, version| {
+            assert_eq!((actual_id, version), (id, "1.0.0"));
+            Err(HubError::CurRegistry("Invalid CUR package index".into()))
+        },
+        |_| panic!("broken index cannot reach import"),
+    );
+    assert!(matches!(failure, Err(HubError::CurRegistry(_))));
+    record["publication"]["revoked_at"] = json!("2026-12-08T00:00:01Z");
+    let fresh = parse(&[record]).unwrap();
+    let failure = hub.apply_cur_with(
+        &plan,
+        &cancel,
+        |_, _, _| Ok(fresh),
+        |_| panic!("revoked release cannot reach import"),
+    );
+    assert!(matches!(
+        failure,
+        Err(HubError::Profile(ProfileError::PlanChanged))
+    ));
+    assert!(hub.store.list().unwrap().is_empty());
+}
+
+#[test]
 fn verified_zip_installs_transactionally_and_retains_user_config() {
     let fixture = Fixture::new();
     let hub = &fixture.hub;
@@ -269,7 +334,12 @@ fn verified_zip_installs_transactionally_and_retains_user_config() {
     record["publication"]["sha256"] = json!("a".repeat(64));
     let changed = parse(&[record]).unwrap();
     assert!(matches!(
-        hub.apply_cur_with(&plan, &cancel, || Ok(changed), |_| panic!("plan changed")),
+        hub.apply_cur_with(
+            &plan,
+            &cancel,
+            |_, _, _| Ok(changed),
+            |_| panic!("plan changed")
+        ),
         Err(HubError::Profile(ProfileError::PlanChanged))
     ));
     let stage = fixture.root.join("stage");
@@ -277,7 +347,7 @@ fn verified_zip_installs_transactionally_and_retains_user_config() {
         hub.apply_cur_with(
             &plan,
             &cancel,
-            || Ok(index.clone()),
+            |_, _, _| Ok(index.clone()),
             |release| { hub.import_cur_zip(release, &bad, &stage) }
         )
         .is_err()
@@ -287,7 +357,7 @@ fn verified_zip_installs_transactionally_and_retains_user_config() {
     hub.apply_cur_with(
         &plan,
         &cancel,
-        || Ok(index),
+        |_, _, _| Ok(index),
         |release| hub.import_cur_zip(release, &artifact, &stage),
     )
     .unwrap();
@@ -310,6 +380,41 @@ fn verified_zip_installs_transactionally_and_retains_user_config() {
 }
 
 #[test]
+#[ignore = "requires a Store-generated v2 snapshot and the published Bridge 0.1.2 ZIP"]
+fn installs_bridge_from_a_store_generated_v2_snapshot() {
+    let fixture = Fixture::new();
+    let hub = &fixture.hub;
+    let snapshot = PathBuf::from(std::env::var_os("CUPRUM_CUR_TEST_SNAPSHOT").unwrap());
+    let zip = PathBuf::from(std::env::var_os("CUPRUM_CUR_TEST_ZIP").unwrap());
+    let catalog = Catalog::parse(&fs::read(snapshot.join("catalog.json")).unwrap()).unwrap();
+    let load = |before: &Profile, id: &str, version: &str| {
+        catalog.resolve_index_for_profile(id, version, before, |package| {
+            let slug = package.strip_prefix(PREFIX).unwrap();
+            let path = snapshot.join("packages").join(format!("{slug}.json"));
+            let bytes = fs::read(path).map_err(HubError::Io)?;
+            catalog
+                .parse_package(package, &bytes)
+                .map_err(HubError::CurRegistry)
+        })
+    };
+    let version = "0.1.2";
+    let plan = hub
+        .preview_cur_with(BRIDGE_ID, version, |before| {
+            load(before, BRIDGE_ID, version)
+        })
+        .unwrap();
+    let stage = fixture.root.join("stage");
+    hub.apply_cur_with(&plan, &AtomicBool::new(false), load, |release| {
+        hub.import_cur_zip(release, &zip, &stage)
+    })
+    .unwrap();
+    let (_, profile) = hub.active_profile().unwrap();
+    assert_eq!(profile.entries.len(), 1);
+    assert_eq!(profile.entries[0].source.as_deref(), Some(BRIDGE_ID));
+    assert_eq!(profile.entries[0].version, version);
+}
+
+#[test]
 #[ignore = "requires the local test index and the published CuprumBridge ZIP"]
 fn installs_the_published_bridge_as_the_only_test_package() {
     let fixture = Fixture::new();
@@ -329,7 +434,7 @@ fn installs_the_published_bridge_as_the_only_test_package() {
     hub.apply_cur_with(
         &plan,
         &AtomicBool::new(false),
-        || Ok(index),
+        |_, _, _| Ok(index),
         |release| hub.import_cur_zip(release, &zip, &stage),
     )
     .unwrap();
@@ -391,7 +496,7 @@ fn migrates_legacy_bridge_through_confirmed_cur_transaction() {
     hub.apply_cur_with(
         &plan,
         &AtomicBool::new(false),
-        || Ok(index),
+        |_, _, _| Ok(index),
         |release| hub.import_cur_zip(release, &new, &stage),
     )
     .unwrap();

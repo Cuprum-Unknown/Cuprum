@@ -54,16 +54,11 @@ pub fn cur(ui: &Ui) -> impl IntoElement {
             move || total.get() == 0,
             move || remote_empty(&empty_z, &empty_ui),
         ))
-        .child(
-            view()
-                .flex_col()
-                .gap(scaled(&z, 6.0))
-                .child(each(
-                    rows,
-                    |row| row.row_key(),
-                    move |row, _| row::catalogue(&list_z, &row.get(), &rows_ui),
-                )),
-        )
+        .child(view().flex_col().gap(scaled(&z, 6.0)).child(each(
+            rows,
+            |row| row.row_key(),
+            move |row, _| row::catalogue(&list_z, &row.get(), &rows_ui),
+        )))
         .child(when(
             move || total.get() > 0,
             move || remote_pager(&z, &pager_ui),
@@ -113,11 +108,26 @@ fn remote_filter_button(
 }
 
 fn remote_pager(z: &Signal<u8>, ui: &Ui) -> View {
-    let z = *z;
     let page = ui.remote_page;
     let total = ui.remote_total;
-    let prev = ui.clone();
-    let next = ui.clone();
+    let ui = ui.clone();
+    pager(
+        z,
+        move || page.get(),
+        move || total.get(),
+        move |page| ui.set_remote_page(page),
+    )
+}
+
+fn pager(
+    z: &Signal<u8>,
+    page: impl Fn() -> usize + Copy + 'static,
+    total: impl Fn() -> usize + Copy + 'static,
+    go_to: impl Fn(usize) + Clone + 'static,
+) -> View {
+    let z = *z;
+    let prev = go_to.clone();
+    let next = go_to;
     view()
         .flex_row()
         .items_center()
@@ -127,9 +137,9 @@ fn remote_pager(z: &Signal<u8>, ui: &Ui) -> View {
             move || {
                 t!(
                     "remote.pager",
-                    page = page.get() + 1,
-                    pages = nexus_page_count(total.get()),
-                    total = total.get()
+                    page = page() + 1,
+                    pages = nexus_page_count(total()),
+                    total = total()
                 )
             },
             10.0,
@@ -143,14 +153,14 @@ fn remote_pager(z: &Signal<u8>, ui: &Ui) -> View {
                 .gap(scaled(&z, 6.0))
                 .child(
                     when(
-                        move || page.get() > 0,
+                        move || page() > 0,
                         move || {
                             let prev = prev.clone();
                             button(
                                 &z,
                                 move || t!("common.previous"),
                                 true,
-                                move || prev.set_remote_page(page.get().saturating_sub(1)),
+                                move || prev(page().saturating_sub(1)),
                             )
                         },
                     )
@@ -158,14 +168,14 @@ fn remote_pager(z: &Signal<u8>, ui: &Ui) -> View {
                 )
                 .child(
                     when(
-                        move || page.get() + 1 < nexus_page_count(total.get()),
+                        move || page() + 1 < nexus_page_count(total()),
                         move || {
                             let next = next.clone();
                             button(
                                 &z,
                                 move || t!("common.next"),
                                 true,
-                                move || next.set_remote_page(page.get() + 1),
+                                move || next(page() + 1),
                             )
                         },
                     )

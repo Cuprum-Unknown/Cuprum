@@ -472,11 +472,15 @@ fn scan_tree(src: &Path) -> Result<(Vec<SourceFile>, Vec<String>), StoreError> {
 }
 
 pub(crate) fn scan_source_paths(src: &Path) -> Result<Vec<String>, StoreError> {
-    Ok(scan_tree(src)?
-        .0
-        .into_iter()
-        .map(|file| file.relative)
-        .collect())
+    Ok(payload_inventory(src)?.0)
+}
+
+pub(crate) fn payload_inventory(src: &Path) -> Result<(Vec<String>, Vec<String>), StoreError> {
+    let (files, directories) = scan_tree(src)?;
+    Ok((
+        files.into_iter().map(|file| file.relative).collect(),
+        directories,
+    ))
 }
 
 fn copy_manifest(files: &[SourceFile], temporary: &Path) -> Result<Vec<StoreFile>, StoreError> {

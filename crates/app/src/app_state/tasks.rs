@@ -2,8 +2,8 @@
 
 use super::batch::{BatchPhase, selected_count, updatable_count};
 use super::install::{DependencyPrompt, PendingInstall};
-use super::state::Ui;
 use super::reports::{self, Operation};
+use super::state::Ui;
 use super::task_issues::{blocker_cards, failure_cards};
 use crate::palette::*;
 use cuprum_core::hub::BepInExInstall;
@@ -24,6 +24,7 @@ const BYTE_UNITS: [&str; 4] = ["B", "KiB", "MiB", "GiB"];
 pub enum TaskKind {
     Install,
     Dependency,
+    Cleanup,
     BepInEx,
     Batch,
     Download,
@@ -50,6 +51,7 @@ pub enum TaskAction {
     ApplyJointPreview,
     CancelJointPreparation,
     ApplyJointRollback,
+    SelectRollback(usize),
     ApplyBepInEx,
     CancelBepInEx,
     UpdateSelected,
@@ -109,6 +111,7 @@ pub struct TaskCard {
     pub status: String,
     pub buttons: Vec<TaskButton>,
     pub busy: bool,
+    pub dependency_evidence: Vec<String>,
     pub copy_details: Option<String>,
 }
 
@@ -210,8 +213,9 @@ pub fn cards(ui: &Ui) -> Vec<TaskCard> {
     if let Some(result) = ui.joint_preview.get() {
         let mut card = joint_preview::card(
             result,
-            ui.mod_files_busy(),
-            ui.joint_rollback.get().is_some(),
+            ui.mod_files_busy() || ui.profiles.is_busy(),
+            ui.joint_rollback
+                .with(|value| value.as_ref().map(|r| r.position())),
         );
         if ui.remote_busy.get() == Some(super::state::RemoteWork::JointApply) {
             card.buttons.push(TaskButton {
@@ -316,6 +320,7 @@ fn dependency_card(ui: &Ui, prompt: &DependencyPrompt) -> TaskCard {
             },
         ],
         busy,
+        dependency_evidence: Vec::new(),
         copy_details: Some(format!(
             "{}\n{}",
             t!("task.dependency_title"),
@@ -413,6 +418,7 @@ fn install_card(ui: &Ui, pending: &PendingInstall) -> TaskCard {
             },
         ],
         busy: running,
+        dependency_evidence: Vec::new(),
         copy_details: if game_running {
             Some(format!(
                 "{}\n{}",
@@ -484,6 +490,7 @@ fn bepinex_card(ui: &Ui, install: &BepInExInstall) -> TaskCard {
             },
         ],
         busy,
+        dependency_evidence: Vec::new(),
         copy_details: if game_running {
             Some(format!(
                 "{}\n{}",
@@ -551,6 +558,7 @@ fn batch_card(ui: &Ui) -> Option<TaskCard> {
             },
         ],
         busy,
+        dependency_evidence: Vec::new(),
         copy_details: None,
     })
 }
@@ -569,6 +577,7 @@ fn download_card(track: &DownloadTrack) -> TaskCard {
         status: String::new(),
         buttons: Vec::new(),
         busy: false,
+        dependency_evidence: Vec::new(),
         copy_details: None,
     }
 }

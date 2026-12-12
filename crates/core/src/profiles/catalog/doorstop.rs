@@ -19,10 +19,11 @@ pub(super) fn active_target(game: &Path) -> Result<Option<String>, ProfileError>
         .then(|| settings.target.to_owned()))
 }
 
-pub(super) fn select(
+pub(super) fn select_checked(
     game: &Path,
     target: &str,
     expected: Option<&str>,
+    check: impl FnOnce() -> Result<(), ProfileError>,
 ) -> Result<(), ProfileError> {
     if target.trim() != target || target.contains(['\r', '\n', '\0', '"']) {
         return Err(invalid(game, "invalid Doorstop preload path"));
@@ -57,6 +58,14 @@ pub(super) fn select(
             continue;
         };
         replacement.push_str(&value);
+    }
+
+    check()?;
+    if read_file(&file)?.as_deref() != Some(bytes.as_slice()) {
+        return Err(ProfileError::PlanChanged);
+    }
+    if at(game, crate::install::game_running(game))? {
+        return Err(invalid(game, "close the game before selecting a profile"));
     }
 
     let backup = game.join("doorstop_config.ini.cuprum-original");

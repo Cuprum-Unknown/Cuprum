@@ -97,7 +97,10 @@ impl Hub {
                 count += 1;
             }
         }
-        self.apply_generation_profile_change(&previous, &profile)?;
+        if count == 0 {
+            return Ok(0);
+        }
+        self.toggle_entries(&previous, &profile)?;
         Ok(count)
     }
 
@@ -106,10 +109,6 @@ impl Hub {
         Ok(mods::delete_scope(&plugins, item)?)
     }
 
-    pub fn delete_mod(&mut self, item: &InstalledMod) -> Result<usize, HubError> {
-        self.require_generation_deployment()?;
-        self.remove_profile_entry(item)
-    }
     pub fn delete_all_scope(&self) -> Result<mods::DeleteScope, HubError> {
         let plugins = self.plugins_dir()?;
         Ok(mods::delete_all_scope(&plugins)?)
@@ -142,21 +141,7 @@ impl Hub {
         }
         let previous = profile.clone();
         profile.entries[index].enabled = enabled;
-        self.apply_generation_profile_change(&previous, &profile)?;
-        Ok(1)
-    }
-
-    fn remove_profile_entry(&mut self, item: &InstalledMod) -> Result<usize, HubError> {
-        self.require_generation_deployment()?;
-        let (_, mut profile, index) = self
-            .profile_entry_index(&item.source_path)
-            .ok_or(HubError::ManagedByProfile)?;
-        if protected_runtime_entry(&profile.entries[index]) {
-            return Err(HubError::ManagedByProfile);
-        }
-        let previous = profile.clone();
-        profile.entries.remove(index);
-        self.apply_generation_profile_change(&previous, &profile)?;
+        self.toggle_entries(&previous, &profile)?;
         Ok(1)
     }
 
@@ -284,7 +269,7 @@ impl Hub {
     }
 }
 
-fn protected_runtime_entry(entry: &profiles::ProfileEntry) -> bool {
+pub(super) fn protected_runtime_entry(entry: &profiles::ProfileEntry) -> bool {
     matches!(
         entry.source.as_deref(),
         Some("cuprum:bridge" | "legacy:preserved-directory")
