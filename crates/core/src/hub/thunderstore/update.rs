@@ -213,9 +213,8 @@ impl Hub {
         }) {
             let mut requirements = self.catalogs.dependencies.requirements_for(&[&item.name]);
             requirements.extend(item.declared_dependencies.clone());
-            let existing =
-                crate::mods::check_requirements(&requirements, before, self.sources.as_ref());
-            let new = crate::mods::check_requirements(&requirements, after, self.sources.as_ref());
+            let existing = crate::mods::check_requirements(&requirements, before, None);
+            let new = crate::mods::check_requirements(&requirements, after, None);
             let regressions: Vec<_> = new
                 .into_iter()
                 .filter(|issue| !existing.contains(issue))

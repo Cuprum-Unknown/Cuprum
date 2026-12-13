@@ -241,6 +241,32 @@ impl Hub {
             .collect()
     }
 
+    pub fn legacy_github_targets(&self) -> Vec<PathBuf> {
+        let Some((_, profile)) = self.active_profile() else {
+            return Vec::new();
+        };
+        let Ok(plugins) = self.plugins_dir() else {
+            return Vec::new();
+        };
+        profile
+            .entries
+            .iter()
+            .filter(|entry| {
+                entry
+                    .source
+                    .as_deref()
+                    .is_some_and(|source| source.starts_with("github:"))
+            })
+            .filter_map(|entry| profiles::entry_target(entry, &self.store, &plugins))
+            .collect()
+    }
+
+    pub fn has_legacy_github_source(&self, item: &InstalledMod) -> bool {
+        self.legacy_github_targets()
+            .iter()
+            .any(|target| paths::same_target(target, &item.source_path))
+    }
+
     pub(super) fn profile_entry_index(
         &self,
         path: &Path,

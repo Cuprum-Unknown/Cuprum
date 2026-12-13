@@ -1,5 +1,9 @@
 # 游戏目录、安装与档案
 
+## 档案整合包（U12）
+
+在档案页确认导出 `.cupkg`，手动模组默认只引用；只有逐项确认分发权才能内嵌。导入本地文件或 CUR 元包快照时列出来源、版本、启停、自动依赖、内嵌项和阻塞项。离线预览列出待下载项和可能访问的 HTTPS 主机；确认后才补齐缺失的 CUR 与 Thunderstore 锁定版本。Nexus、旧 GitHub 和手动项缺失时，需自行补齐后重试。确认后发布为新档案，不合并、不覆盖原档案。详见[格式和边界](../core/profiles/cupkg.md)。
+
 状态与其他领域见[功能索引](../FEATURES.md)。
 
 ### B. 游戏目录识别
@@ -25,7 +29,7 @@
 - **E11 (P1)** 第三列（分享码）可手动隐藏/显示（开关持久化）；隐藏时网格第三列宽度归零。
 - **E12 (P1)** 本地搜索框：匹配名称、GUID、依赖标签。
 - **E13 (P1)** 「导入模组」单选本地 ZIP、7z、RAR 或 DLL，任务中心显示版本、目标与警告。确认后入库并部署到活动档案，必要时沿用 `Default` 回退。已安装或目标冲突时拒绝，取消只清理临时副本。Refresh 重扫并重新比对元数据。
-- **E14 (P1)** 行内动作按上下文出现：Toggle（Enable/Disable）、DependencyActionLabel（Download / Open Download）、Ignore（依赖）、Out of date（打开 Nexus Files 页或来源页）、ShareCodeActionLabel（Open Download / Search Nexus）、Ignore（分享码）、Delete；来源为 GitHub 时“Out of date”打开 release 页。
+- **E14 (P1)** 行内动作按上下文出现：Toggle（Enable/Disable）、DependencyActionLabel（Download / Open Download）、Ignore（依赖）、Out of date（打开 Nexus Files 页或来源页）、ShareCodeActionLabel（Open Download / Search Nexus）、Ignore（分享码）、Delete。
 - **E15 (P1)** 未匹配元数据的模组：名称用文件名去扩展，版本取第一个未禁用 DLL，“Not listed in the community catalogue, so update status is not checked.”。
 - **E16 (P2)** 版本证据缺失、GUID 缺失的模组仍要能显示与操作，不能因缺数据整页失败。
 - **E17 (P1)** 匹配算法：DLL 名与元数据 `DllNames` 先去掉 `.dll`/`.dll.disabled` 后缀，再忽略大小写求交；优先“归一化名 == DLL 茎名”，其次 `DllNames` 只有一项的，最后按 `DllNames` 数量升序（避免同名不同模组串台，例如自带 CUCoreLib.dll 的模组）。活动档案条目带 `github:` source 时，先用清单显示名匹配元数据，并要求该元数据仍包含条目的 `match.dll`，避免整包被更小的候选抢走。
@@ -73,16 +77,15 @@
 
 ### Y. 模组浏览与 CUR（P1）
 
-「模组浏览」默认展示 Thunderstore，可切到 Nexus。两平台共用搜索词，各自保留筛选、翻页和滚动位置。宽窗并排显示结果与详情，窄窗进入详情后可以回到原结果。CUR 自动加载轻量 [社区包目录](../core/cur/overview.md)，按包读取版本、来源、许可证和可展开 Markdown 描述，并在任务中心预览依赖后安装预构建 ZIP。测试期间社区索引仅提供 CuprumBridge，旧 GitHub 清单暂时为空。
+「模组浏览」默认展示 Thunderstore，可切到 Nexus。两平台共用搜索词，各自保留筛选、翻页和滚动位置。宽窗并排显示结果与详情，窄窗进入详情后可以回到原结果。CUR 自动加载轻量 [社区包目录](../core/cur/overview.md)，按包读取版本、来源、许可证和可展开 Markdown 描述，并在任务中心预览依赖后安装预构建 ZIP。测试期间社区索引仅提供 CuprumBridge。旧 GitHub 模组清单已移除；CUR 仍可从已核实的 GitHub Releases 下载发布物。
 
 - **Y1 (P0)** 模组组侧栏依次提供「模组浏览」「CUR」「已安装」「模组档案」。清单缺失时在 CUR 显示清单路径。 CUR 与已安装使用统一的条目间距和操作区，已安装列表保留键盘操作、批量选择和详情展开。
-- **Y2 (P0)** 列表：行内左侧显示名称、来源、本地版本和查询状态，右侧显示主要操作。其他来源操作及仓库入口在「更多」。GitHub 发布标签按需查询，区分未检查、检查中和检查失败。
-- **Y3 (P0)** 匹配：用清单 matcher（guid / dll / name）与已装模组匹配；同一 entry 命中多个已装模组时按 guid > dll > name 取最优，与 `sources::best_match` 的优先级一致。
+- **Y2 (P0)** 列表：行内左侧显示名称、来源、本地版本和查询状态，右侧显示主要操作。其他来源操作及仓库入口在「更多」。CUR 版本在选中对应包时读取。
+- **Y3 (P0)** 历史 GitHub 身份仍可用于只读识别；不联网刷新旧清单。
 - **Y4 (P0)** 搜索与过滤：按名称、仓库、Nexus 作者和描述搜索；安装状态与搜索可组合；每页 50 行（`NEXUS_PAGE_SIZE` + `page_slice`）；搜索词、过滤与页码只在内存里，不写设置。
-- **Y5 (P0)** 安装：`Hub::prepare_remote_install(entry)` 先做依赖门禁（G7），通过后下载、staging 并生成 `PackagePlan`，成功即交给任务中心（A12）的安装卡；卡片里的 Apply 走 `Hub::apply_package`，载荷先进 Store，再部署至已确认的 Plugins 目标，保存账本后提交活动档案。依赖检查被阻断时不进 pending，改为显示任务中心的依赖卡；准备期间与已有 pending 或依赖待处理时所有行按钮一起禁用；同一时间只接受一份 pending，后来的计划直接丢弃 staging 并提示先处理已有更新。
-- **Y6 (P0)** 更新：已装行复用 `prepare_update`，来源固定为该行的 GitHub 仓库与 asset（精确名缺失时仅回退到唯一同形的版本号资产，同形多资产报错），不再按 Nexus Premium 重新选源；生成 `PackagePlan` 后同样跑 G7，阻断时显示依赖提示；若下载包内版本低于已装版本，则拒绝并清 staging，不允许借更新降级；世代中的受管模组更新先入 Store，再由目标档案构建和校验完整快照。更新不会自动续跑，装完依赖后需要用户再点一次更新；同样进任务中心的安装卡。
+- **Y5 (P0)** 安装：CUR 和 Thunderstore 使用任务中心的来源专用预览；Nexus 沿用 `PackagePlan` 与现有授权流程。
+- **Y6 (P0)** 更新：官方来源使用各自的版本和部署计划。旧 GitHub 模组不再通过旧源检查或更新，不自动改标为 Nexus。
 - **Y7 (P1)** 空态：清单缺失、清单无条目、过滤后为空三种情况分开提示；只有清单缺失时显示路径小字。
-- **GitHub 备用线路。** 服务设置可启用 GH-Proxy。版本查询和已核实的公开资产下载遇到连接故障时分别匿名重试。资产须通过 GitHub 官方响应提供的 SHA-256 校验。 [调用与失败规则](../core/github/overview.md)
 - **Y8 (P1)** 语言：新增文案全部走 `nav.mods` / `nav.mod_browser` / `nav.cur` / `nav.breadcrumb` / `cur.*` / `remote.*` / `dependency.*` / `panel.dependencies`；界面不出现 sha256、staging、plan、文件数等实现词。
 - **Y9 (P0)** Thunderstore 单包：模组浏览默认展示 Thunderstore，Nexus 可通过平台切换打开。结果以响应式卡片显示名称、作者、最多两行简介、安装状态和最新版本图标；图标以 1:1 图位完整显示，无图、离线未缓存或加载失败时使用同尺寸占位。可浏览 CU 社区分块目录、选精确版本，任一分块刷新失败时保留最后一次完整目录。详情按所选版本读取说明和更新日志，可重试，失败时仍可使用缓存中的版本与依赖。普通 Plugins 包在任务中心确认后入库，部署并保存账本后提交档案。待安装依赖由 Y10 处理。版本冲突、已有包或插件冲突，以及包含 loader、patchers、config 的包均阻止整包安装。来源限定的包身份独立于 DLL 的 GUID 和版本。
   `BepInEx-BepInExPack-5.4.2305` 由已安装的完整 Mono BepInEx 5 运行时满足，最低版本为 5.4.23.5。普通模组依赖仍要求当前档案启用精确版本。
@@ -91,7 +94,7 @@
 
 - **Y12 (P0，0.1.0 发布门槛)** CUR 支持任意版本、精确版本和版本范围；同一依赖的比较项必须同时满足。预览和切档都复核包与宿主约束，实际安装版本保持精确。见 [CUR 依赖](../core/cur/overview.md)。
 
-当前接线：`crates/app/src/app_state/remote.rs` 负责行模型、过滤、分页和 GitHub 安装及更新，Thunderstore 的刷新与安装入口在 `app_state/remote/thunderstore.rs`。普通单包走 `PackagePlan → Store → 部署世代`，Thunderstore 的安装或更新按钮直接生成联合计划，由任务中心确认。跨源匹配时显示切换来源入口。BepInEx 本体使用专用计划和 `apply_install`，GitHub 清单缓存 6 小时并使用条件请求，CUR 和两个平台目录分别刷新各自的来源。GitHub 发布版本按需查询，资产精确名缺失时只接受唯一同形的可安装资产。 [部署与提交](../core/profiles/overview.md#部署与提交)
+当前接线：[远程列表](../../crates/app/src/app_state/remote.rs)负责筛选和分页；[Thunderstore 入口](../../crates/app/src/app_state/remote/thunderstore.rs)在任务中心确认联合计划。CUR 和两个平台目录分别刷新。BepInEx 使用专用安装路径。 [部署与提交](../core/profiles/overview.md#部署与提交)
 
 边界：只读清单，不在应用内编辑或抓取；不重托管模组、不伪造下载 URL；游戏进程检查、路径越界与目标已存在由 core 拒绝，界面只展示错误。
 
@@ -102,8 +105,8 @@
 - **Z2 (P0)** 可以创建空白档案，或从已接管安装的活动档案复制条目。名称只允许 `[A-Za-z0-9._-]`，排除 `.` 和 `..`。同名覆盖需要确认，活动世代档案禁止覆盖。
 - **Z3 (P0)** 应用：先调用 `plan_profile(name)` 生成操作列表，内联确认显示操作数并说明会改动 Plugins、游戏必须关闭。确认后在 worker 调用 `apply_confirmed_profile`，重算并逐项比对已确认的操作列表。范围变化时需要重新预览。预览与确认后的复核都会检查未托管目标占用，发现冲突时显示路径并停止部署；Plugins 顶层不属于部署的其它条目列在预览里，不阻塞部署。部署中途失败时显示已完成数、总数和原因，同路径替换失败会尝试恢复旧目标。部署与账本保存成功后提交激活标记，提交失败单独报告。
 - **Z4 (P0)** 删除：二次确认；删除当前档案先 `set_active_profile(None)` 再 `profiles().remove(name)`。删除只删档案文件，不回滚已部署文件，确认文案写明这一点。
-- **Z5 (P0)** 扫描迁移：列出 Plugins 模组的名称、本地版本、GitHub 来源候选、默认动作与跳过原因。默认导入原文件，允许逐项选择 GitHub 重装。扫描只读，已禁用、已托管、内置 Bridge、缺版本和目标冲突等条目列明原因。
-- **Z6 (P0)** 执行迁移：本地导入保留原版本与文件。GitHub 重装先校验插件身份与依赖，显示旧版本、包内版本、整体备份范围和新目标，明确确认后允许同版本重装或升级。降级和无法可靠判定版本时可选本地导入。游戏关闭后核对确认范围，复用 Store、Links 和 Profiles 部署。逐项报告结果与备份位置，所有成功项进入同一新建并激活的 `adopt_*` 档案。
+- **Z5 (P0)** 扫描迁移：预览现有散装模组、保留路径和跳过原因，不通过旧 GitHub 源重装。
+- **Z6 (P0)** 执行迁移：游戏关闭后核对确认范围，保留现有文件与版本，构建独立运行快照。
 - **Z7 (P1)** 语言与实现词：新增文案全部走 `nav.profiles` / `profiles.*`（en / zh-CN / ja），界面不出现 plan、staging、manifest 等实现词；破坏性操作的范围写在确认框里。
 - **Z8 (P1)** 档案操作在 worker 中执行，UI 读取信号。档案切换验证完整快照并切换 Plugins 入口。BepInEx 本体和配置独立维护。
 - **Z9 (P1)** 重命名：档案行内「重命名」展开输入框，预填原名；提交时 core 校验名称字符集、目标不存在与原名不变，成功后就地刷新列表。重命名不改变激活状态：激活档案改名后 `active.txt` 跟随新名，已部署文件不受影响；不做同名覆盖确认，目标重名直接报错。
@@ -118,7 +121,7 @@ Thunderstore 同源更新使用目录发布版本，更新前检查反向依赖�
 
 Thunderstore 身份目录支持显式版本提供关系、冲突及受管来源迁移；浏览页在已知身份的唯一受管候选上提供切换来源按钮，确认前校验同路径单插件及等价版本。
 
-Thunderstore 详情页提供实验性联合升级预览，使用 Resolvo 生成事务或冲突原因。Linux 可在任务中心确认执行。Windows 在本地 NTFS 游戏副本上可通过「模组档案 → 接管现有模组」显式试用，接管后可确认联合执行。迁移预览列出散装文件，确认时验证完整目录一致，保留原 Plugins 和快照并支持恢复。隔离模式下启停使用可恢复的增量事务，卸载及切档重新构建。单个受管模组的已知文件内容变化阻塞卸载时，原弹窗列出差异并提供显式再次确认；其他风险仍阻塞，旧运行目录保留，普通本地导入与 GitHub/Nexus PackagePlan 已接线；同路径显式跨源迁移和 Bridge 更新已接入。Windows 仍待 Steam 加载及实机中断验收。
+Thunderstore 详情页提供实验性联合升级预览，使用 Resolvo 生成事务或冲突原因。Linux 可在任务中心确认执行。Windows 在本地 NTFS 游戏副本上可通过「模组档案 → 接管现有模组」显式试用，接管后可确认联合执行。迁移预览列出散装文件，确认时验证完整目录一致，保留原 Plugins 和快照并支持恢复。隔离模式下启停使用可恢复的增量事务，卸载及切档重新构建。单个受管模组的已知文件内容变化阻塞卸载时，原弹窗列出差异并提供显式再次确认；其他风险仍阻塞，旧运行目录保留，普通本地导入与 Nexus PackagePlan 已接线；同路径显式跨源迁移和 Bridge 更新已接入。Windows 仍待 Steam 加载及实机中断验收。
 
 Thunderstore 浏览列表隐藏 `BepInEx-BepInExPack` 和 `Kesomannen-GaleModManager`，按完整包 ID 不区分大小写匹配；底层目录、依赖求解与 BepInEx 独立安装保持不变。
 

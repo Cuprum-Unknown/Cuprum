@@ -10,6 +10,14 @@
 
 来源记录为 `thunderstore:<namespace>-<name>`。Store 在现有目录模型内使用小写、来源限定的 `thunderstore.<namespace>-<name>` ID，版本取发布版本。包身份、插件 GUID 和 DLL 版本分别处理。
 
+## `.cupkg` 锁定版本暂存
+
+Hub 的在线补齐适配器从官方 Casualties: Unknown 社区目录匹配大小写一致的 `thunderstore:<namespace>-<name>` 和精确版本，并要求目录依赖与锁定声明匹配，不使用整合包 URL、不升级也不递归下载依赖。目录、分块及归档请求沿用 Thunderstore 的 HTTPS 域和逐跳检查：`thunderstore.io`、`old.thunderstore.io`、`gcdn.thunderstore.io`、`cdn.thunderstore.io`、`ccdn.thunderstore.io`。请求不携带凭据、不使用代理。
+
+ZIP 下载要求实际大小与目录一致，沿用安全解包、根清单与目录的名称、版本和依赖匹配，以及常规 Plugins 载荷选择。一次补齐复用同一份内存目录快照，不写浏览缓存。下载和解包只使用调用方提供的临时目录；只向调用方的临时 Store 导入，返回 Store ID，不部署或改档案。
+
+## 安装
+
 安装支持普通 Plugins 载荷。根目录 DLL 可携带同名资源子目录，Cuprum 会保留两者的相对路径并一起部署。与根 DLL 同名且具有 .NET 编译器文档结构的 XML 文档不参与部署，以保持单 DLL 的部署路径；任意 XML 配置不自动丢弃。根清单须与目录中的版本及依赖一致。包身份或插件冲突、无法取得满足精确版本的依赖，以及无法映射到 Plugins 的载荷都会阻止安装。
 
 `BepInEx-BepInExPack-5.4.2305` 由游戏目录里的运行时满足。此包对应 BepInEx 5.4.23.5，要求完整的 Mono BepInEx 5，按 DLL 的四段装配版本判断是否达到下限。准备与确认安装时都会重新检测，BepInEx 本体继续由独立入口管理。[Thunderstore 的版本说明](https://thunderstore.io/c/casualties-unknown/p/BepInEx/BepInExPack/v/5.4.2305)。

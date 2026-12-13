@@ -10,9 +10,38 @@ Store CI 从这些源记录生成目录和分包索引。`cur-v2` 生成分支�
 
 首次上线先由维护者在 Store 的 `main` 手动发布 v2 快照并验证目录和分包，再分发使用 v2 的客户端。v2 客户端不回退到 v1。冻结的 v1 入口不会收到后续版本或撤销，仍使用 v1 的客户端应升级。
 
+## `.cupkg` 锁定版本暂存
+
+Hub 的在线补齐适配器只接受精确的 `cur:<namespace>/<name>` 与版本。它在线读取官方 v2 目录和该修订的单包索引，校验分包摘要并排除已撤销的发布，且要求发布的依赖及 CUR 关系与锁定声明匹配；只采用该发布指定的 GitHub Release ZIP，不读整合包提供的 URL，也不求解依赖。目录和单包索引只访问 `raw.githubusercontent.com`（同域 HTTPS 重定向）；ZIP 首跳仅为 `github.com`，其重定向仅为 `release-assets.githubusercontent.com`。请求不携带凭据、不使用代理。
+
+ZIP 遵守常规下载上限，先验证发布记录的 SHA-256，再用常规安全解包及插件载荷规则（含 Bridge 特检）。下载和解包只使用调用方提供的临时目录，不写浏览缓存；只向调用方的临时 Store 导入，返回 Store ID，不部署或改档案。
+
+## 可选元包：本地快照
+
+[metapack](../../../crates/core/src/cur/metapack.rs) 只读用户已下载到本地的独立 JSON 索引和同目录的[纯 JSON 清单](../profiles/cupkg.md)。不改普通插件索引；索引和清单自身不联网读取，确认后可按整合包规则补齐缺项。CUR 元包只发布索引和纯 JSON 清单，不分发二进制，也不接收固实容器；元包本身不入 Store、不部署。平台专属打开与文件身份检查分别位于 `metapack_unix.rs` 和 `metapack_windows.rs`。示例索引（发布时将示意摘要换成对应文件原始字节的 SHA-256）：
+
+```json
+{
+  "schema_version": 1,
+  "releases": [
+    {
+      "id": "cur:demo/starter",
+      "version": "1.0.0",
+      "file": "starter-1.0.0.cupkg",
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "revoked_at": null
+    }
+  ]
+}
+```
+
+- 沿用 CUR 的 ID、精确版本和 64 位小写十六进制摘要规则。`revoked_at` 可省略或为 null，填写 RFC 3339 时间即撤销。未知索引字段、非法记录或重复的 `ID@version`（包括已撤销记录）使整个索引无效。
+- `file` 只能是单个安全文件名，限 200 字节，首字符为 ASCII 字母或数字，其余为 ASCII 字母、数字、点、短横线或下划线，后缀为 `.cupkg`。拒绝路径、URL 和设备名。索引和所选清单各沿用 CUR 的 2 MiB 上限，只读普通文件；拒绝符号链接、Windows 重解析点及多重硬链接。
+- `versions` 只列索引中未撤销的版本（如 `cur:demo/starter@1.0.0`），不预读所有清单。预览、确认各调用 `read` 重读本地快照，只接受精确匹配且未撤销的版本；缺文件、摘要不符、非 v1 JSON 或声明内嵌均失败。成功返回原字节，完整清单校验与预览比对由 Hub 负责。摘要不认证发布者，旧快照不能反映仓库后续撤销。
+
 ## 发布与部署规则
 
-旧 GitHub 清单 `manifest.json` 暂无条目。公开包用 `cur:<namespace>/<name>` 表示，包含命名空间的 Store ID 用于既有单段路径布局。版本发布后保持不可变。
+CUR 不再接入旧 GitHub 模组清单。公开包用 `cur:<namespace>/<name>` 表示，包含命名空间的 Store ID 用于既有单段路径布局。版本发布后保持不可变。
 
 `dependencies` 支持 `cur:namespace/name`（任意版本）、`cur:namespace/name@1.2.0`（精确版本），以及 `cur:namespace/name>=1.2.0,<2.0.0` 等范围。允许 `=`, `<`, `<=`, `>`, `>=`；逗号连接的比较须同时满足，不允许空白、`^`、`~` 或 `||`。显式安装/更新仍指定实际包及精确版本。只有已启用且明确安装或本次明确请求的包可通过精确的 CUR `provides`（`cur:namespace/name@version`）满足别名依赖。`conflicts` 仍按实际包 ID 匹配。档案保存实际包的精确版本及依赖声明，切档或停用前按同一规则复核。
 

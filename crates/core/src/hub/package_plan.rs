@@ -10,15 +10,8 @@ use crate::catalogs::DependencyRequirement;
 use crate::install;
 use crate::mods::{self, DependencyIssue, InstalledMod};
 use crate::packages::{PackagePlan, PackageReport};
-use crate::sources::SourceEntry;
 use crate::version::HubVersion;
 use crate::{paths, profiles};
-
-#[derive(Debug, Clone)]
-pub struct RemoteInstall {
-    pub name: String,
-    pub package: PackagePlan,
-}
 
 pub(super) struct PackageRequest<'a> {
     pub installed: Option<&'a InstalledMod>,
@@ -43,53 +36,7 @@ impl Hub {
                 .iter()
                 .any(|(name, guid)| requirement.matches(name, guid.as_deref()))
         });
-        mods::check_requirements(&requirements, installed, self.sources.as_ref())
-    }
-
-    pub fn remote_install_issues(
-        &self,
-        entry: &SourceEntry,
-    ) -> Result<Vec<DependencyIssue>, HubError> {
-        let installed = self.scan_mods()?;
-        let requirements = mods::requirements_for(entry, &self.catalogs);
-        Ok(mods::check_requirements(
-            &requirements,
-            &installed,
-            self.sources.as_ref(),
-        ))
-    }
-
-    pub fn prepare_remote_install(&self, entry: &SourceEntry) -> Result<RemoteInstall, HubError> {
-        self.require_generation_deployment()?;
-        self.ensure_game_closed()?;
-        let installed = self.scan_mods()?;
-        let requirements = mods::requirements_for(entry, &self.catalogs);
-        let issues = mods::check_requirements(&requirements, &installed, self.sources.as_ref());
-        if !issues.is_empty() {
-            return Err(HubError::Dependencies(issues));
-        }
-        let downloads = self.download_cache();
-        let archive =
-            self.download_github_asset(&entry.repo, entry.asset.as_deref(), &downloads)?;
-        let staging = self.staging_root();
-        let staged = self.stage_download(&archive, &staging)?;
-        let source = format!("github:{}", entry.repo.slug());
-        let package =
-            match self.finish_package(&staged, None, Some(&entry.name), &source, Vec::new()) {
-                Ok(package) => package,
-                Err(error) => {
-                    self.discard_staging(&staged.staging_root);
-                    return Err(error);
-                }
-            };
-        self.logs.activity(
-            "Install",
-            &format!("Prepared remote install {}", entry.name),
-        );
-        Ok(RemoteInstall {
-            name: entry.name.clone(),
-            package,
-        })
+        mods::check_requirements(&requirements, installed, None)
     }
 
     pub(super) fn stage_download(
@@ -338,6 +285,11 @@ impl Hub {
         staging: &Path,
         source: &str,
     ) -> Result<PackagePlan, HubError> {
+        if source.starts_with("github:") || self.has_legacy_github_source(installed) {
+            return Err(HubError::Update(String::from(
+                "legacy GitHub mod identities are only supported offline",
+            )));
+        }
         if self
             .profile_entry_index(&installed.source_path)
             .is_some_and(|(_, profile, index)| {

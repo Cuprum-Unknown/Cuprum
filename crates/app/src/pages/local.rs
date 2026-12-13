@@ -405,19 +405,13 @@ fn mod_marker(z: &Signal<u8>, color: ColorRole) -> View {
 }
 
 fn visible_version(row: &LocalModRow) -> Option<String> {
-    use cuprum_core::{sources::SourceKind, version::HubVersion};
+    use cuprum_core::version::HubVersion;
 
     let installed = row.item.installed_version.as_ref()?;
     if row.can_update() {
-        let candidate = match row.source.effective {
-            Some(SourceKind::Github) => {
-                row.source.release_version.as_ref().map(ToString::to_string)
-            }
-            _ => row.item.expected_version.clone(),
-        };
-        if let Some(candidate) = candidate
+        if let Some(candidate) = row.item.expected_version.as_ref()
             && let Some(current) = HubVersion::parse_external(installed)
-            && let Some(next) = HubVersion::parse_external(&candidate)
+            && let Some(next) = HubVersion::parse_external(candidate)
             && current < next
         {
             return Some(format!("{installed} → {candidate}"));
@@ -427,26 +421,12 @@ fn visible_version(row: &LocalModRow) -> Option<String> {
 }
 
 fn update_status(row: &LocalModRow) -> (&'static str, ColorRole) {
-    use cuprum_core::sources::SourceKind;
-
     if row.item.disabled {
         ("status.disabled", TEXT_MUTED)
+    } else if row.legacy_github {
+        ("local.legacy_github_source", TEXT_MUTED)
     } else if row.can_update() {
         ("status.update_available", WARN)
-    } else if row.source.effective == Some(SourceKind::Github) {
-        use cuprum_core::version::HubVersion;
-
-        let installed = row
-            .item
-            .installed_version
-            .as_deref()
-            .and_then(HubVersion::parse_external);
-        if matches!((installed.as_ref(), row.source.release_version.as_ref()), (Some(current), Some(latest)) if current >= latest)
-        {
-            ("local.no_newer_github", TEXT_MUTED)
-        } else {
-            ("status.update_unknown", TEXT_MUTED)
-        }
     } else if row.item.status == ModStatus::UpToDate {
         ("local.no_newer_catalogue", TEXT_MUTED)
     } else {
@@ -505,13 +485,10 @@ fn row_details(z: &Signal<u8>, row: &LocalModRow) -> View {
             z,
         ))
         .child(pix(row.item.evidence_label(), 10.0, TEXT_MUTED, z))
-        .child(pix(move || t!(detail_key), 10.0, TEXT_MUTED, z))
-        .child(pix(
-            row.source.text.clone(),
-            10.0,
-            if row.source.warning { WARN } else { TEXT_MUTED },
-            z,
-        ));
+        .child(pix(move || t!(detail_key), 10.0, TEXT_MUTED, z));
+    if let Some(id) = &row.item.thunderstore_package {
+        details = details.child(pix(format!("Thunderstore · {id}"), 10.0, TEXT_MUTED, z));
+    }
     if row.managed {
         details = details.child(pix(
             move || t!("local.managed_by_profile"),

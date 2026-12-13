@@ -65,16 +65,14 @@ BepInEx 本体使用专用的 `plan_install` 生成计划，经 `Hub::apply_inst
 
 本地模组页的手选文件入口调用 `Hub::prepare_local_import`。它按同样的规则准备 ZIP、7z、RAR 或裸 DLL，并通过任务中心预览和确认。文件名去扩展后按现有规则规范化为模组 ID，版本沿用载荷检测与回退规则。原文件由用户保管，准备失败或取消时只清理 staging。
 
-GitHub 自动下载和 Nexus 自动安装使用 `<AppData>/Cache/Downloads/<stamp>-<pid>`，保留资产文件名。Nexus 页面的手动下载使用设置中的下载目录。Hub 把已下载资产解包或复制到 `<AppData>/Staging/<nanos>-<pid>`。`install::plan_package` 提取可部署载荷，Hub 据此生成 `PackagePlan`。属于其他已装模组的同 GUID DLL 会从计划剔除，并在预览里列为警告。取消或准备失败时清理 staging。
+Nexus 自动安装使用 `<AppData>/Cache/Downloads/<stamp>-<pid>`，保留资产文件名。Nexus 页面的手动下载使用设置中的下载目录。Hub 把已下载资产解包或复制到 `<AppData>/Staging/<nanos>-<pid>`。`install::plan_package` 提取可部署载荷，Hub 据此生成 `PackagePlan`。属于其他已装模组的同 GUID DLL 会从计划剔除，并在预览里列为警告。取消或准备失败时清理 staging。
 
 任务中心展示确认范围。用户确认后，`Hub::apply_package` 入库、复核已确认目标、部署到 Plugins 并保存账本，最后提交档案。 [普通包部署](../packages/overview.md#流程) · [各入口的提交顺序](../profiles/overview.md#部署与提交)
 
-「已安装」的更新入口由 app 选择来源，CUR 中的 GitHub 条目沿用该行的仓库与资产。GitHub 资产优先精确匹配清单 `asset`，精确名缺失时只接受唯一同形的可安装资产。清单未指定资产时取 release 里第一个 ZIP、7z、RAR 或裸 DLL。裸 DLL 先经 `stage_dll`，再进入对应的包计划。
+已安装条目的 Nexus 更新不回退到 GitHub。CUR 和 Thunderstore 各自使用来源专用的精确版本预览流程。已有的 `github:` 来源值不迁移，也不会发起独立 GitHub 装包或更新。
 
 `apply_install` 先查游戏进程。BepInEx 确认执行若遇到 `GameRunning`，本次执行结束并提示游戏仍在运行，保留计划供再次确认。`apply_upgrade` 在写入前备份全部替换目标，逐文件提交，失败时按逆序尝试回滚，并报告回滚失败。备份保留在配置的备份目录。
 
 BepInEx 本体由 `Hub::prepare_bepinex` 下载并校验固定发行版的 SHA-256，解包后按本体白名单生成专用计划。确认后经 `apply_install` 执行，再由 `finish_bepinex` 确保 `BepInEx/plugins` 存在。取消时清理 staging。
 
-GitHub 首次安装由 `Hub::prepare_remote_install` 检查游戏进程并确保 Plugins 目录存在。依赖预检通过后才下载和暂存，包内声明的依赖在生成计划时复查。准备时可以创建缺失的目录，载荷要等确认后才写入 Plugins。 [Hub 接口](../hub/overview.md#调用边界)
-
-不做：一键升级、后台自动安装、release 页链接、把归档送进收件箱再确认。Update 在 `OutOfDate`、或生效源为 GitHub 且 release 版本高于已装版本时出现；禁用模组与无法确定来源的行不给，Nexus Standard 的 403 仍按失败展示。
+不做：后台自动安装、把归档送进收件箱再确认。已禁用或没有可用更新来源的行不显示更新入口；Nexus Standard 的 403 仍按失败展示。

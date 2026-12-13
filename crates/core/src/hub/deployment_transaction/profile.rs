@@ -229,7 +229,7 @@ impl Hub {
                 requirements
             })
             .collect::<Vec<_>>();
-        let issues = crate::mods::check_requirements(&requirements, &mods, self.sources.as_ref());
+        let issues = crate::mods::check_requirements(&requirements, &mods, None);
         if !issues.is_empty() {
             return Err(HubError::Dependencies(issues));
         }

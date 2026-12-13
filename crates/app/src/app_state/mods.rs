@@ -1,15 +1,8 @@
 //! Mod list actions: toggles, source checks and pins, details and launch.
 
 use super::install::{DependencyPrompt, RemoteAttempt, accept_pending, prepare_update};
-use super::rows::CheckState;
 use super::rows::build_local_rows;
-use super::rows::failure_notice;
-use super::rows::release_notice;
-use super::rows::source_kind_label;
 use super::state::Ui;
-use cuprum_core::github::CheckFailure;
-use cuprum_core::hub::CheckOutcome;
-use cuprum_core::sources::{Repo, SourceKind};
 use nsh_core::prelude::*;
 use std::collections::BTreeSet;
 
@@ -24,7 +17,7 @@ impl Ui {
             .unwrap_or_default();
         let rows = {
             let hub = self.hub();
-            build_local_rows(&hub, &self.mods.get(), &self.checks.get(), &loaded)
+            build_local_rows(&hub, &self.mods.get(), &loaded)
         };
         let valid: BTreeSet<String> = rows
             .iter()
@@ -177,64 +170,6 @@ impl Ui {
             || self.install_preparing()
     }
 
-    pub fn check_source(&self, key: String, repo: Repo) {
-        let revision = self.github_check_revision.get();
-        let mut checks = self.checks.get();
-        if checks.get(&key) == Some(&CheckState::Checking) {
-            return;
-        }
-        checks.insert(key.clone(), CheckState::Checking);
-        self.checks.set(checks);
-        self.rebuild_local_rows();
-        self.notice
-            .set(t!("notice.checking_github_repo", repo = repo.slug()));
-        let hub = self.hub.clone();
-        let ui = self.clone();
-        self.spawn_worker(async move {
-            let target = repo.clone();
-            let result = blocking(move || {
-                let hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                hub.check_release(&target)
-            })
-            .await;
-            if ui.github_check_revision.get() != revision {
-                return;
-            }
-            let mut checks = ui.checks.get();
-            match result {
-                Ok(Ok(CheckOutcome::Release(release))) => {
-                    ui.notice.set(release_notice(&repo, &release));
-                    checks.insert(key.clone(), CheckState::Release(release));
-                }
-                Ok(Ok(CheckOutcome::Failure(failure))) => {
-                    ui.notice.set(failure_notice(&failure));
-                    checks.insert(key.clone(), CheckState::Failed(failure));
-                }
-                Ok(Err(error)) => {
-                    ui.notice.set(error.to_string());
-                    checks.insert(
-                        key.clone(),
-                        CheckState::Failed(CheckFailure::Network {
-                            detail: error.to_string(),
-                        }),
-                    );
-                }
-                Err(error) => {
-                    ui.notice
-                        .set(t!("notice.check_worker_stopped", error = error));
-                    checks.insert(
-                        key.clone(),
-                        CheckState::Failed(CheckFailure::Network {
-                            detail: error.to_string(),
-                        }),
-                    );
-                }
-            }
-            ui.checks.set(checks);
-            ui.rebuild_local_rows();
-        });
-    }
-
     pub fn update_source(&self, key: String) {
         if self.update_busy.get().is_some() {
             self.notice.set(t!("notice.update_preparing"));
@@ -273,11 +208,9 @@ impl Ui {
             }
             return;
         }
-        let pinned = row.source.pinned;
-        let effective = row.source.effective;
-        let repo = row.source.repo.clone();
-        let asset = row.source.asset.clone();
-        let nexus_id = item.metadata_id.clone();
+        let Some(nexus_id) = item.metadata_id.clone() else {
+            return;
+        };
         let name = item.name.clone();
         self.update_busy.set(Some(key));
         self.notice.set(t!("notice.preparing_update", name = name));
@@ -286,15 +219,7 @@ impl Ui {
         self.spawn_worker(async move {
             let result = blocking(move || {
                 let hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                prepare_update(
-                    &hub,
-                    &item,
-                    pinned,
-                    effective,
-                    repo.as_ref(),
-                    asset.as_deref(),
-                    nexus_id.as_deref(),
-                )
+                prepare_update(&hub, &item, &nexus_id)
             })
             .await;
             match result {
@@ -307,10 +232,7 @@ impl Ui {
                     }
                 }
                 Ok(Ok(RemoteAttempt::Blocked(issues))) => {
-                    ui.dependency_prompt.set(Some(DependencyPrompt {
-                        target: None,
-                        issues,
-                    }));
+                    ui.dependency_prompt.set(Some(DependencyPrompt { issues }));
                     ui.notice.set(t!("dependency.blocked"));
                 }
                 Ok(Err(error)) => ui.notice.set(error.to_string()),
@@ -320,43 +242,6 @@ impl Ui {
             }
             ui.update_busy.set(None);
         });
-    }
-
-    pub fn cycle_source_pin(&self, key: String, options: Vec<SourceKind>) {
-        let current = {
-            let hub = self.hub();
-            hub.source_choice(&key)
-        };
-        let next = match current {
-            None => options.first().copied(),
-            Some(kind) => options
-                .iter()
-                .position(|option| *option == kind)
-                .and_then(|index| options.get(index + 1).copied()),
-        };
-        self.set_source_pin(key, next);
-    }
-
-    pub fn set_source_pin(&self, key: String, kind: Option<SourceKind>) {
-        let result = {
-            let mut hub = self.hub();
-            match kind {
-                Some(kind) => hub.pin_source(&key, kind),
-                None => hub.clear_source_pin(&key),
-            }
-        };
-        match result {
-            Ok(()) => {
-                self.rebuild_local_rows();
-                self.notice.set(match kind {
-                    Some(kind) => t!("notice.pinned", kind = source_kind_label(kind)),
-                    None => t!("notice.pin_auto"),
-                });
-            }
-            Err(error) => self
-                .notice
-                .set(t!("notice.save_source_failed", error = error)),
-        }
     }
 
     pub fn launch_game(&self) {

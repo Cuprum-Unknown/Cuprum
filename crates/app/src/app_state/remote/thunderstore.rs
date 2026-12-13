@@ -26,7 +26,6 @@ pub(in crate::app_state) fn append_thunderstore(
             .filter(|package| browse_package(&package.full_name))
             .map(|package| RemoteRow {
                 key: format!("thunderstore:{}", package.full_name.to_ascii_lowercase()),
-                github: None,
                 nexus: None,
                 installed: if installed
                     .iter()
@@ -358,7 +357,6 @@ impl Ui {
                 Ok::<_, HubError>(Prepared::Single(Box::new(PendingInstall {
                     mod_name: name,
                     package,
-                    notes: Vec::new(),
                     game_running,
                 })))
             })
@@ -379,10 +377,7 @@ impl Ui {
                     }
                 }
                 Ok(Err(cuprum_core::hub::HubError::Dependencies(issues))) => {
-                    ui.dependency_prompt.set(Some(DependencyPrompt {
-                        target: None,
-                        issues,
-                    }));
+                    ui.dependency_prompt.set(Some(DependencyPrompt { issues }));
                     ui.notice.set(t!("dependency.blocked"));
                 }
                 Ok(Err(error)) => {

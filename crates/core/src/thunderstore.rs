@@ -79,34 +79,14 @@ impl Catalogue {
 
     pub fn refresh(&self) -> io::Result<Vec<Package>> {
         let network = Network::thunderstore().map_err(io::Error::other)?;
-        self.refresh_with(|url, limit| {
-            match network
-                .get(url, None, None, limit)
-                .map_err(io::Error::other)?
-            {
-                Fetch::Fetched { body, .. } => Ok(body),
-                Fetch::NotModified => Err(invalid(format!("{url}: unexpected HTTP 304"))),
-            }
-        })
+        self.refresh_with(|url, limit| fetch_catalogue_bytes(&network, url, limit))
     }
 
     fn refresh_with(
         &self,
-        mut fetch: impl FnMut(&str, u64) -> io::Result<Vec<u8>>,
+        fetch: impl FnMut(&str, u64) -> io::Result<Vec<u8>>,
     ) -> io::Result<Vec<Package>> {
-        let index = fetch(INDEX, MAX_INDEX_BYTES)?;
-        let chunks = chunk_urls(&decode_blob(&index, MAX_INDEX_BYTES, INDEX)?)?;
-        let mut packages = Vec::new();
-        let mut remaining = MAX_CATALOGUE_BYTES;
-        for url in chunks {
-            let chunk = fetch(url.as_str(), MAX_CHUNK_BYTES)?;
-            let body = decode_blob(&chunk, remaining.min(MAX_CHUNK_BYTES), url.as_str())?;
-            remaining -= body.len() as u64;
-            let entries: Vec<Package> = serde_json::from_slice(&body)
-                .map_err(|error| invalid(format!("{url}: invalid Thunderstore chunk: {error}")))?;
-            packages.extend(entries);
-        }
-        let packages = validate_packages(packages)?;
+        let packages = fetch_catalogue_with(fetch)?;
         let body = serde_json::to_vec(&packages)?;
         if body.len() as u64 > MAX_CATALOGUE_BYTES {
             return Err(invalid(String::from(
@@ -116,6 +96,38 @@ impl Catalogue {
         crate::atomic::replace(&self.path, &body)?;
         Ok(packages)
     }
+}
+
+pub(crate) fn fetch_catalogue(network: &Network) -> io::Result<Vec<Package>> {
+    fetch_catalogue_with(|url, limit| fetch_catalogue_bytes(network, url, limit))
+}
+
+fn fetch_catalogue_bytes(network: &Network, url: &str, limit: u64) -> io::Result<Vec<u8>> {
+    match network
+        .get(url, None, None, limit)
+        .map_err(|error| io::Error::other(error.without_url_parameters()))?
+    {
+        Fetch::Fetched { body, .. } => Ok(body),
+        Fetch::NotModified => Err(invalid(format!("{url}: unexpected HTTP 304"))),
+    }
+}
+
+fn fetch_catalogue_with(
+    mut fetch: impl FnMut(&str, u64) -> io::Result<Vec<u8>>,
+) -> io::Result<Vec<Package>> {
+    let index = fetch(INDEX, MAX_INDEX_BYTES)?;
+    let chunks = chunk_urls(&decode_blob(&index, MAX_INDEX_BYTES, INDEX)?)?;
+    let mut packages = Vec::new();
+    let mut remaining = MAX_CATALOGUE_BYTES;
+    for url in chunks {
+        let chunk = fetch(url.as_str(), MAX_CHUNK_BYTES)?;
+        let body = decode_blob(&chunk, remaining.min(MAX_CHUNK_BYTES), url.as_str())?;
+        remaining -= body.len() as u64;
+        let entries: Vec<Package> = serde_json::from_slice(&body)
+            .map_err(|error| invalid(format!("{url}: invalid Thunderstore chunk: {error}")))?;
+        packages.extend(entries);
+    }
+    validate_packages(packages)
 }
 
 fn chunk_urls(body: &[u8]) -> io::Result<Vec<Url>> {

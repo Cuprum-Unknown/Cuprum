@@ -24,7 +24,6 @@ use crate::platform;
 use crate::profiles::{ProfileStore, generations::GenerationStore};
 use crate::room::RoomCode;
 use crate::settings::{Settings, SettingsStore};
-use crate::source_choice::SourceChoices;
 use crate::sources::{self, SourceCache, SourceManifest};
 use crate::steam;
 use crate::store::Store;
@@ -35,7 +34,11 @@ use crate::bridge::server::BridgeServer;
 mod bepinex;
 mod bridge_host;
 mod catalogues;
+mod cupkg;
+#[cfg(all(test, any(windows, target_os = "linux")))]
+mod cupkg_tests;
 mod cur;
+pub use cupkg::{CupkgItem, CupkgPlan};
 mod delete_mod;
 pub use delete_mod::DeleteDrift;
 mod deployment_transaction;
@@ -56,13 +59,11 @@ mod thunderstore;
 mod toggle;
 pub use bepinex::BepInExInstall;
 pub use bridge_host::{BridgeInstallReport, BridgeInstallStatus, BridgeSnapshot, HubEvent};
-pub use catalogues::{MetadataRefresh, SourcesRefresh};
+pub use catalogues::MetadataRefresh;
 pub use cur::CurRegistry;
 pub use deployment_transaction::{LegacyMigrationPlan, ProfileSetupPlan};
 pub use error::HubError;
-pub use github::CheckOutcome;
 pub use multiplayer::EasyTierDownload;
-pub use package_plan::RemoteInstall;
 pub use thunderstore::{DependencyPlan, DependencyState, PlannedDependency};
 
 pub struct Hub {
@@ -78,8 +79,6 @@ pub struct Hub {
     nexus: Option<Nexus>,
     github_tokens: GithubTokenStore,
     sources: Option<SourceManifest>,
-    sources_cache: SourceCache,
-    source_choices: SourceChoices,
     store: Store,
     links: LinkIndex,
     profiles: ProfileStore,
@@ -157,13 +156,6 @@ impl Hub {
                 }
             },
         };
-        let source_choices = match SourceChoices::load(&app_data) {
-            Ok(choices) => choices,
-            Err(error) => {
-                logs.error("Sources", &io::Error::other(error.to_string()));
-                SourceChoices::empty(&app_data)
-            }
-        };
 
         let github_tokens = GithubTokenStore::new(app_data.clone());
         let store = Store::new(loaded.settings.store_dir(&app_data));
@@ -184,8 +176,6 @@ impl Hub {
             nexus,
             github_tokens,
             sources,
-            sources_cache,
-            source_choices,
             store,
             links,
             profiles,

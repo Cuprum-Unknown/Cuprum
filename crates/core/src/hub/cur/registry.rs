@@ -10,7 +10,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-const REGISTRY_HOST: &str = "raw.githubusercontent.com";
+pub(super) const REGISTRY_HOST: &str = "raw.githubusercontent.com";
 
 #[derive(Clone)]
 pub struct CurRegistry {
@@ -30,13 +30,7 @@ impl Hub {
 impl CurRegistry {
     pub fn fetch_catalog(&self) -> Result<Catalog, HubError> {
         let network = Network::same_host(REGISTRY_HOST)?;
-        self.refresh_with(|| {
-            fetched(network.get_with_headers(
-                CATALOG_URL,
-                &[("Cache-Control", "no-cache")],
-                MAX_INDEX_BYTES,
-            )?)
-        })
+        self.refresh_with(|| fetch_catalog_bytes(&network))
     }
 
     pub(super) fn refresh_with(
@@ -44,8 +38,7 @@ impl CurRegistry {
         fetch: impl FnOnce() -> Result<Vec<u8>, HubError>,
     ) -> Result<Catalog, HubError> {
         let body = fetch()?;
-        let catalog = Catalog::parse(&body)
-            .map_err(|error| HubError::CurRegistry(format!("Invalid CUR catalogue: {error}")))?;
+        let catalog = parse_catalog(&body)?;
         if let Err(error) = crate::atomic::replace(&self.cache, &body) {
             self.logs.error(
                 &format!("Could not save CUR catalogue {}", self.cache.display()),
@@ -86,7 +79,24 @@ impl CurRegistry {
     }
 }
 
-fn fetch_package(network: &Network, catalog: &Catalog, id: &str) -> Result<Index, HubError> {
+pub(super) fn fetch_catalog_bytes(network: &Network) -> Result<Vec<u8>, HubError> {
+    fetched(network.get_with_headers(
+        CATALOG_URL,
+        &[("Cache-Control", "no-cache")],
+        MAX_INDEX_BYTES,
+    )?)
+}
+
+pub(super) fn parse_catalog(body: &[u8]) -> Result<Catalog, HubError> {
+    Catalog::parse(body)
+        .map_err(|error| HubError::CurRegistry(format!("Invalid CUR catalogue: {error}")))
+}
+
+pub(super) fn fetch_package(
+    network: &Network,
+    catalog: &Catalog,
+    id: &str,
+) -> Result<Index, HubError> {
     let url = catalog.package_url(id).ok_or_else(|| {
         HubError::CurRegistry(format!("Package {id} is not in the CUR catalogue"))
     })?;

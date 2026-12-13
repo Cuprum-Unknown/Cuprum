@@ -2,6 +2,7 @@
 
 mod about;
 mod bepinex;
+mod cupkg;
 mod delete;
 mod home;
 mod local;

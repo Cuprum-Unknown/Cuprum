@@ -4,7 +4,6 @@ use crate::app_state::install::{DependencyPrompt, PendingInstall, RemoteAttempt,
 use crate::app_state::state::Ui;
 use cuprum_core::hub::{Hub, HubError};
 use cuprum_core::mods::{DependencyIssue, InstalledMod};
-use cuprum_core::sources::{Repo, SourceEntry, SourceKind};
 use nsh_core::prelude::*;
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
@@ -33,12 +32,7 @@ pub struct BatchProgress {
 struct BatchTarget {
     item: InstalledMod,
     name: String,
-    pinned: Option<SourceKind>,
-    effective: Option<SourceKind>,
-    repo: Option<Repo>,
-    asset: Option<String>,
-    nexus_id: Option<String>,
-    entry: Option<SourceEntry>,
+    nexus_id: String,
 }
 
 #[allow(
@@ -46,7 +40,7 @@ struct BatchTarget {
     reason = "short-lived preflight value; boxing would complicate the batch flow"
 )]
 enum Preflight {
-    Ready(Option<PendingInstall>),
+    Ready(PendingInstall),
     Blocked(Vec<DependencyIssue>),
 }
 
@@ -108,15 +102,6 @@ pub fn prune(selection: &BTreeSet<String>, valid: &BTreeSet<String>) -> BTreeSet
     selection.intersection(valid).cloned().collect()
 }
 
-fn entry_for(hub: &Hub, repo: &Repo) -> Option<SourceEntry> {
-    let slug = repo.slug();
-    hub.sources()?
-        .entries
-        .iter()
-        .find(|entry| entry.repo.slug() == slug)
-        .cloned()
-}
-
 fn dedupe_issues(issues: Vec<DependencyIssue>) -> Vec<DependencyIssue> {
     let mut unique: Vec<DependencyIssue> = Vec::new();
     for issue in issues {
@@ -141,76 +126,14 @@ fn log_failure(hub: &Hub, name: &str, detail: &str) {
 }
 
 fn preflight_target(hub: &Hub, target: &BatchTarget) -> Result<Preflight, HubError> {
-    if let Some(entry) = target.entry.as_ref() {
-        let issues = hub.remote_install_issues(entry)?;
-        return Ok(if issues.is_empty() {
-            Preflight::Ready(None)
-        } else {
-            Preflight::Blocked(issues)
-        });
-    }
-    let attempt = prepare_update(
-        hub,
-        &target.item,
-        target.pinned,
-        target.effective,
-        target.repo.as_ref(),
-        target.asset.as_deref(),
-        target.nexus_id.as_deref(),
-    )?;
+    let attempt = prepare_update(hub, &target.item, &target.nexus_id)?;
     Ok(match attempt {
-        RemoteAttempt::Ready(pending) => Preflight::Ready(Some(*pending)),
+        RemoteAttempt::Ready(pending) => Preflight::Ready(*pending),
         RemoteAttempt::Blocked(issues) => Preflight::Blocked(issues),
     })
 }
 
-fn apply_target(
-    hub: &mut Hub,
-    target: &BatchTarget,
-    pending: Option<PendingInstall>,
-) -> ItemOutcome {
-    let pending = match pending {
-        Some(pending) => pending,
-        None => {
-            let attempt = match prepare_update(
-                hub,
-                &target.item,
-                target.pinned,
-                target.effective,
-                target.repo.as_ref(),
-                target.asset.as_deref(),
-                target.nexus_id.as_deref(),
-            ) {
-                Ok(attempt) => attempt,
-                Err(error) => {
-                    log_failure(hub, &target.name, &error.to_string());
-                    return ItemOutcome::Failed;
-                }
-            };
-            match attempt {
-                RemoteAttempt::Ready(pending) => *pending,
-                RemoteAttempt::Blocked(issues) => {
-                    log_failure(hub, &target.name, &issues_summary(&issues));
-                    return ItemOutcome::Blocked(issues);
-                }
-            }
-        }
-    };
-    if let Some(entry) = target.entry.as_ref() {
-        match hub.remote_install_issues(entry) {
-            Ok(issues) if !issues.is_empty() => {
-                hub.discard_staging(&pending.package.staging);
-                log_failure(hub, &target.name, &issues_summary(&issues));
-                return ItemOutcome::Blocked(issues);
-            }
-            Ok(_) => {}
-            Err(error) => {
-                hub.discard_staging(&pending.package.staging);
-                log_failure(hub, &target.name, &error.to_string());
-                return ItemOutcome::Failed;
-            }
-        }
-    }
+fn apply_target(hub: &mut Hub, target: &BatchTarget, pending: PendingInstall) -> ItemOutcome {
     let applied = hub.apply_package(&pending.package);
     hub.discard_staging(&pending.package.staging);
     match applied {
@@ -220,6 +143,10 @@ fn apply_target(
                 &format!("Updated {} ({} file(s)).", target.name, report.files),
             );
             ItemOutcome::Applied
+        }
+        Err(HubError::Dependencies(issues)) => {
+            log_failure(hub, &target.name, &issues_summary(&issues));
+            ItemOutcome::Blocked(issues)
         }
         Err(error) => {
             log_failure(hub, &target.name, &error.to_string());
@@ -268,7 +195,7 @@ fn run_batch(ui: &Ui, hub: Arc<Mutex<Hub>>, targets: Vec<BatchTarget>) {
             })
             .await;
             match result {
-                Ok(Ok(Preflight::Ready(pending))) => prepared[index] = pending,
+                Ok(Ok(Preflight::Ready(pending))) => prepared[index] = Some(pending),
                 Ok(Ok(Preflight::Blocked(issues))) => blockers.extend(issues),
                 Ok(Err(error)) => {
                     abort = Some(error.to_string());
@@ -294,7 +221,6 @@ fn run_batch(ui: &Ui, hub: Arc<Mutex<Hub>>, targets: Vec<BatchTarget>) {
             ui.batch_progress.set(None);
             ui.remote_busy.set(None);
             ui.dependency_prompt.set(Some(DependencyPrompt {
-                target: None,
                 issues: dedupe_issues(blockers),
             }));
             ui.notice.set(t!("dependency.blocked"));
@@ -308,7 +234,10 @@ fn run_batch(ui: &Ui, hub: Arc<Mutex<Hub>>, targets: Vec<BatchTarget>) {
                 total,
                 name: target.name.clone(),
             }));
-            let pending = prepared.get_mut(index).and_then(Option::take);
+            let Some(pending) = prepared.get_mut(index).and_then(Option::take) else {
+                tally.record(Err(()));
+                continue;
+            };
             let lock = hub.clone();
             let outcome = blocking(move || {
                 let mut hub = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -324,7 +253,6 @@ fn run_batch(ui: &Ui, hub: Arc<Mutex<Hub>>, targets: Vec<BatchTarget>) {
         let late = std::mem::take(&mut tally.late);
         if !late.is_empty() {
             ui.dependency_prompt.set(Some(DependencyPrompt {
-                target: None,
                 issues: dedupe_issues(late),
             }));
         }
@@ -397,28 +325,21 @@ impl Ui {
         let rows = self.local_rows.get();
         let selection = self.batch_selection.get();
         let mut targets = Vec::new();
-        {
-            let hub = self.hub();
-            for row in rows.iter() {
-                if row.item.thunderstore_package.is_some() || !row.can_update() {
-                    continue;
-                }
-                if mode == BatchMode::Selected && !selection.contains(&row.source_key) {
-                    continue;
-                }
-                let repo = row.source.repo.clone();
-                let entry = repo.as_ref().and_then(|repo| entry_for(&hub, repo));
-                targets.push(BatchTarget {
-                    item: row.item.clone(),
-                    name: row.item.name.clone(),
-                    pinned: row.source.pinned,
-                    effective: row.source.effective,
-                    repo,
-                    asset: row.source.asset.clone(),
-                    nexus_id: row.item.metadata_id.clone(),
-                    entry,
-                });
+        for row in &rows {
+            if row.item.thunderstore_package.is_some() || !row.can_update() {
+                continue;
             }
+            if mode == BatchMode::Selected && !selection.contains(&row.source_key) {
+                continue;
+            }
+            let Some(nexus_id) = row.item.metadata_id.clone() else {
+                continue;
+            };
+            targets.push(BatchTarget {
+                item: row.item.clone(),
+                name: row.item.name.clone(),
+                nexus_id,
+            });
         }
         if targets.is_empty() {
             self.notice.set(t!("notice.batch_nothing"));

@@ -325,7 +325,6 @@ fn press_action(ui: &Ui, action: TaskAction) {
     match action {
         TaskAction::Apply => ui.apply_pending(),
         TaskAction::Discard => ui.discard_pending(),
-        TaskAction::InstallDependencies => ui.install_dependencies(),
         TaskAction::DismissDependencies => ui.dismiss_dependency_prompt(),
         TaskAction::ApplyStoreGc => ui.apply_store_gc(),
         TaskAction::DismissStoreGc => {

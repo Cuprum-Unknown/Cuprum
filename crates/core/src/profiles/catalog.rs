@@ -180,6 +180,26 @@ impl ProfileCatalog {
         })
     }
 
+    pub(crate) fn create_imported_profile(&self, input: &Profile) -> Result<String, ProfileError> {
+        self.update(|state| {
+            let profile = ProfileV2 {
+                name: input.name.clone(),
+                entries: Self::entries_from(input),
+            };
+            validate_profile(&profile)?;
+            if state
+                .profiles
+                .values()
+                .any(|p| p.name.eq_ignore_ascii_case(&profile.name))
+            {
+                return Err(ProfileError::PlanChanged);
+            }
+            let id = new_id("profile");
+            state.profiles.insert(id.clone(), profile);
+            Ok(id)
+        })
+    }
+
     pub(crate) fn import_profiles(&self, profiles: &[Profile]) -> Result<String, ProfileError> {
         self.update(|state| {
             let mut ids = Vec::with_capacity(profiles.len());

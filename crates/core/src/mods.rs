@@ -12,8 +12,8 @@ mod dotnet;
 mod mutations;
 mod scan;
 
+pub(crate) use dependencies::check_requirements;
 pub use dependencies::{DependencyIssue, IssueKind};
-pub(crate) use dependencies::{check_requirements, requirements_for};
 pub(crate) use dotnet::bridge_protocol;
 pub(crate) use dotnet::read_dll as read_dll_evidence;
 pub use mutations::{

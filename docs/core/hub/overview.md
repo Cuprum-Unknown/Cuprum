@@ -1,5 +1,7 @@
 # Hub
 
+[整合包](../profiles/cupkg.md)由 Hub 读写本地文件、匹配内容库，确认后将 CUR／Thunderstore 缺项下载至临时 Store，再持锁复核并发布新档案；普通 CUR 包不经过元包入口。
+
 `Hub` 持有设置、缓存目录、部署状态和游戏联动服务。启动时加载本地状态、开启日志并创建服务。后台任务和界面快照由 app 管理。 [应用入口](../../app/overview.md)
 
 | 改动 | 源码入口 |
@@ -11,7 +13,7 @@
 | BepInEx 安装和修复 | [BepInEx](../../../crates/core/src/hub/bepinex.rs) |
 | 目录刷新与来源偏好 | [目录](../../../crates/core/src/hub/catalogues.rs) |
 | CUR 目录、分包读取、确认复核 | [注册表服务](../../../crates/core/src/hub/cur/registry.rs) · [事务](../../../crates/core/src/hub/cur.rs) |
-| GitHub Releases 和 Nexus 接入 | [GitHub](../../../crates/core/src/hub/github.rs) · [Nexus](../../../crates/core/src/hub/nexus.rs) |
+| GitHub 凭据与 Nexus 接入 | [GitHub](../../../crates/core/src/hub/github.rs) · [Nexus](../../../crates/core/src/hub/nexus.rs) |
 | Thunderstore 精确版本、依赖与续装 | [Thunderstore](../../../crates/core/src/hub/thunderstore.rs) |
 | 房间与游戏桥状态 | [联机](../../../crates/core/src/hub/multiplayer.rs) · [桥宿主](../../../crates/core/src/hub/bridge_host.rs) |
 
@@ -19,6 +21,6 @@
 
 档案写入、部署与联机各有确认或状态入口。UI 通过后台任务执行网络与部署，现有档案页也会调用 `ProfileStore`，Thunderstore 刷新由 core 的目录服务提供。保持这些调用点与模块约束一致。 [档案](../profiles/overview.md) · [Thunderstore](../thunderstore/overview.md)
 
-准备普通 GitHub 安装时会先检查游戏进程并确保 Plugins 目录存在。依赖预检通过后才下载，暂存载荷复查通过后才交给确认。删除预览只统计范围，实际删除与批量启停要求游戏关闭。散装模组的单项启停走安全改名条件。 [安装](../install/overview.md) · [本地模组](../mods/overview.md)
+旧 GitHub 模组安装已移除。删除预览只统计范围，实际删除与批量启停要求游戏关闭。散装模组的单项启停走安全改名条件。 [安装](../install/overview.md) · [本地模组](../mods/overview.md)
 
 单项和批量启停通过档案 v2 的可恢复移动事务调整启用单元，不提供单独的启停回滚。部署回滚只接受同档案下不同的安装组合，预览与执行共用候选规则，按历史清单和 Store 重建。单项和批量启停在状态已满足时返回 0，不发布内容相同的运行目录。需要全列表刷新的调用方使用 `set_mod_enabled` 后统一扫描；仅需要单行结果时仍可用 `set_managed_mod_enabled`。

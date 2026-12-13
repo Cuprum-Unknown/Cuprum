@@ -4,6 +4,7 @@ pub mod batch;
 mod bepinex;
 mod bridge;
 mod bridge_install;
+mod cupkg;
 mod cur;
 mod delete;
 mod github;
@@ -19,13 +20,13 @@ mod remote;
 mod reports;
 mod rollback;
 mod rows;
-mod sources;
 mod state;
 mod task_issues;
 mod tasks;
 mod thunderstore_docs;
 
 pub(crate) use bridge::{bridge_color, bridge_text};
+pub(crate) use cupkg::CupkgSource;
 pub(crate) use cur::CurPackageState;
 pub(crate) use multiplayer::{MpBusy, MultiplayerUi, busy_key};
 pub(crate) use multiplayer_rules::{
@@ -35,7 +36,7 @@ pub(crate) use multiplayer_rules::{
 pub(crate) use profiles::ProfileRow;
 pub(crate) use remote::{RemoteFilter, RemoteRow};
 pub(crate) use reports::{Operation, Stage};
-pub(crate) use rows::{CheckState, LocalModRow, NEXUS_PAGE_SIZE, NexusModRow, nexus_page_count};
+pub(crate) use rows::{LocalModRow, NEXUS_PAGE_SIZE, NexusModRow, nexus_page_count};
 pub(crate) use state::Ui;
 pub(crate) use tasks::{
     TaskAction, TaskCard, TaskKind, TaskProgress, TaskSection, attention_count, bytes_label, cards,

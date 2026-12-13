@@ -4,13 +4,11 @@ use super::delete::DeletePrompt;
 use super::install::{DependencyPrompt, PendingInstall};
 use super::multiplayer::MultiplayerUi;
 use super::profiles::ProfilesUi;
-use super::remote::{RemoteFilter, RemoteRow, append_thunderstore, merge_catalogues};
-use super::rows::CheckState;
+use super::remote::{RemoteRow, append_thunderstore, remote_nexus_rows};
 use super::rows::LocalModRow;
 use super::rows::NexusModRow;
 use super::rows::build_local_rows;
 use super::rows::build_nexus_rows;
-use super::rows::page_slice;
 use super::task_issues::TaskFailure;
 use super::tasks::DownloadTrack;
 use super::thunderstore_docs::ThunderstoreDocuments;
@@ -40,7 +38,6 @@ const STORE_PROBE_FILE: &str = ".cuprum-write-check";
 pub(crate) enum RemoteWork {
     Batch,
     CurPreview,
-    Dependencies,
     StorePreview,
     StoreCleanup,
     RollbackPreview,
@@ -72,24 +69,15 @@ pub struct Ui {
     pub nexus_refreshing: Signal<bool>,
     pub nexus_error: Signal<String>,
     pub local_rows: Signal<Vec<LocalModRow>>,
-    pub checks: Signal<BTreeMap<String, CheckState>>,
-    pub(super) github_check_revision: Signal<u64>,
     pub(super) thunderstore_packages: Signal<Vec<cuprum_core::thunderstore::Package>>,
     pub thunderstore_refreshing: Signal<bool>,
     pub thunderstore_error: Signal<Option<String>>,
     pub thunderstore_docs: ThunderstoreDocuments,
-    pub remote_rows: Signal<Vec<RemoteRow>>,
     pub(crate) cur_browser: super::cur::CurBrowser,
     pub cur_refreshing: Signal<bool>,
     pub cur_error: Signal<Option<String>>,
     pub remote_all: Signal<Vec<RemoteRow>>,
-    pub remote_page: Signal<usize>,
-    pub remote_total: Signal<usize>,
     pub remote_query: Signal<String>,
-    pub remote_filter: Signal<RemoteFilter>,
-    pub remote_versions: Signal<BTreeMap<String, CheckState>>,
-    pub sources_ready: Signal<bool>,
-    pub sources_refreshing: Signal<bool>,
     pub announcement: Signal<Option<String>>,
     pub joint_cancel: Arc<std::sync::atomic::AtomicBool>,
     pub(crate) remote_busy: Signal<Option<RemoteWork>>,
@@ -163,18 +151,14 @@ impl Ui {
         apply_theme(Theme::selected(&settings.theme, custom_theme).palette(custom_theme));
         let zoom = settings.ui_scale;
         let mods = hub.scan_mods().unwrap_or_default();
-        let checks = BTreeMap::new();
-        let local_rows = build_local_rows(&hub, &mods, &checks, &BTreeSet::new());
-        let mut nexus_rows = build_nexus_rows(hub.metadata(), &mods);
+        let local_rows = build_local_rows(&hub, &mods, &BTreeSet::new());
+        let mut nexus_rows = build_nexus_rows(hub.metadata(), &mods, &hub.legacy_github_targets());
         for row in &mut nexus_rows {
             row.dependencies = hub.nexus_dependencies(&row.name);
         }
         let nexus_total = nexus_rows.len();
-        let entries = hub
-            .sources()
-            .map_or(&[][..], |manifest| manifest.entries.as_slice());
         let thunderstore_packages = hub.thunderstore_catalogue().cached().unwrap_or_default();
-        let mut remote_all = merge_catalogues(entries, &mut nexus_rows, &mods);
+        let mut remote_all = remote_nexus_rows(&nexus_rows, &mods);
         append_thunderstore(
             &mut remote_all,
             &thunderstore_packages,
@@ -182,15 +166,6 @@ impl Ui {
             &hub,
             &mods,
         );
-        let visible = remote_all
-            .iter()
-            .filter(|row| {
-                row.github.is_some() && (settings.dashboard_show_adult_mods || !row.adult())
-            })
-            .cloned()
-            .collect::<Vec<_>>();
-        let remote_total = visible.len();
-        let remote_rows = page_slice(&visible, 0);
         let metadata_synced = hub
             .metadata_last_synced_label()
             .unwrap_or_else(|| t!("common.never"));
@@ -206,7 +181,6 @@ impl Ui {
         } else {
             t!("notice.no_token_saved")
         };
-        let has_sources = hub.sources().is_some();
         let announcement = hub
             .hub_config_cached()
             .config
@@ -249,8 +223,6 @@ impl Ui {
             nexus_refreshing: signal(false),
             nexus_error: signal(String::new()),
             local_rows: signal(local_rows),
-            checks: signal(checks),
-            github_check_revision: signal(0),
             nav_collapsed: signal(false),
             open_multiplayer_settings: signal(false),
             nav_closed_group: signal(""),
@@ -258,18 +230,11 @@ impl Ui {
             thunderstore_refreshing: signal(false),
             thunderstore_error: signal(None),
             thunderstore_docs: ThunderstoreDocuments::new(),
-            remote_rows: signal(remote_rows),
             remote_all: signal(remote_all),
-            remote_page: signal(0usize),
-            remote_total: signal(remote_total),
             cur_browser: super::cur::CurBrowser::new(),
             cur_refreshing: signal(false),
             cur_error: signal(None),
             remote_query: signal(String::new()),
-            remote_filter: signal(RemoteFilter::All),
-            remote_versions: signal(BTreeMap::new()),
-            sources_ready: signal(has_sources),
-            sources_refreshing: signal(false),
             announcement: signal(announcement),
             joint_cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             remote_busy: signal(None),
@@ -340,13 +305,6 @@ impl Ui {
         if needs_refresh {
             self.refresh_metadata(false);
         }
-        let needs_sources = {
-            let hub = self.hub();
-            hub.sources_needs_refresh()
-        };
-        if needs_sources {
-            self.refresh_sources();
-        }
         self.refresh_thunderstore();
         self.profiles_refresh();
         self.watch_downloads();
@@ -390,16 +348,13 @@ impl Ui {
 
     pub(super) fn rebuild_nexus(&self, metadata: &[MetadataMod]) {
         let mods = self.mods.get();
-        let mut rows = build_nexus_rows(metadata, &mods);
-        let remote = {
+        let (rows, remote) = {
             let hub = self.hub();
+            let mut rows = build_nexus_rows(metadata, &mods, &hub.legacy_github_targets());
             for row in &mut rows {
                 row.dependencies = hub.nexus_dependencies(&row.name);
             }
-            let entries = hub
-                .sources()
-                .map_or(&[][..], |manifest| manifest.entries.as_slice());
-            let mut remote = merge_catalogues(entries, &mut rows, &mods);
+            let mut remote = remote_nexus_rows(&rows, &mods);
             append_thunderstore(
                 &mut remote,
                 &self.thunderstore_packages.get(),
@@ -407,13 +362,12 @@ impl Ui {
                 &hub,
                 &mods,
             );
-            remote
+            (rows, remote)
         };
         let total = rows.len();
         self.nexus_rows.set(rows);
         self.nexus_total.set(total);
         self.remote_all.set(remote);
-        self.refresh_remote_view();
     }
 
     pub(crate) fn save_setup_game(&self, draft: &str) -> Result<(), String> {

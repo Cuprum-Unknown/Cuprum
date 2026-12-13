@@ -231,7 +231,7 @@ fn build_into(
     let deployment = GenerationStore::open(&game)?;
     let plugins = game.join("BepInEx").join(PLUGINS);
     let generation =
-        deployment.stage_plugins(profile, store, &new_id("generation"), &plugins, false)?;
+        deployment.stage_plugins(profile, |_| store, &new_id("generation"), &plugins, false)?;
     if let Some(root) = previous_root {
         runtime_data::inherit(root, staging, &generation, store)?;
     }

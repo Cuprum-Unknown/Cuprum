@@ -14,6 +14,7 @@ use crate::packages::{self, PackagePlan};
 use crate::profiles::{self, Profile};
 use crate::thunderstore::{self, Catalogue, Package, SOURCE_PREFIX, Version};
 
+mod cupkg;
 mod dependencies;
 mod joint_apply;
 mod local_dependency;
@@ -122,16 +123,40 @@ impl Hub {
         cancel: Option<&std::sync::atomic::AtomicBool>,
     ) -> Result<PackagePlan, HubError> {
         let archive = directory.join("package.zip");
+        Self::download_thunderstore_zip(
+            &Network::thunderstore()?,
+            package,
+            version,
+            &archive,
+            progress,
+            cancel,
+        )?;
+        let staged = self.stage_download(&archive, &self.staging_root())?;
+        let result = self.plan_thunderstore(package, version, &staged);
+        if result.is_err() {
+            self.discard_staging(&staged.staging_root);
+        }
+        result
+    }
+
+    fn download_thunderstore_zip(
+        network: &Network,
+        package: &Package,
+        version: &Version,
+        archive: &Path,
+        progress: &mut dyn FnMut(DownloadProgress),
+        cancel: Option<&std::sync::atomic::AtomicBool>,
+    ) -> Result<(), HubError> {
         if version.file_size == 0 || version.file_size > install::MAX_ARCHIVE_BYTES {
             return Err(plan_error(format!(
                 "unsupported archive size for {}",
                 package.full_name
             )));
         }
-        let size = Network::thunderstore()?
+        let size = network
             .download_with_timeout_control(
                 &version.download_url,
-                &archive,
+                archive,
                 version.file_size,
                 Duration::from_secs(300),
                 progress,
@@ -153,12 +178,7 @@ impl Hub {
                 package.full_name
             )));
         }
-        let staged = self.stage_download(&archive, &self.staging_root())?;
-        let result = self.plan_thunderstore(package, version, &staged);
-        if result.is_err() {
-            self.discard_staging(&staged.staging_root);
-        }
-        result
+        Ok(())
     }
 
     fn plan_thunderstore(
@@ -166,6 +186,15 @@ impl Hub {
         package: &Package,
         version: &Version,
         staged: &StagedArchive,
+    ) -> Result<PackagePlan, HubError> {
+        Self::plan_thunderstore_into(package, version, staged, || self.plugins_dir())
+    }
+
+    fn plan_thunderstore_into(
+        package: &Package,
+        version: &Version,
+        staged: &StagedArchive,
+        target_root: impl FnOnce() -> Result<PathBuf, HubError>,
     ) -> Result<PackagePlan, HubError> {
         let manifest = read_manifest(&staged.staging_root)?;
         let declared: BTreeSet<_> = manifest.dependencies.iter().collect();
@@ -181,10 +210,9 @@ impl Hub {
         }
         let files = plugin_payload(staged)?;
         let mod_id = package.mod_id();
-        let plugins = self.plugins_dir()?;
         let deployment =
             profiles::deployment_from_paths(files.iter().filter_map(|file| file.relative.to_str()));
-        let target = deployment.target(&mod_id, &plugins);
+        let target = deployment.target(&mod_id, &target_root()?);
         let plan = PackagePlan {
             mod_id,
             version: version.version_number.clone(),
@@ -312,8 +340,7 @@ impl Hub {
         if let Some(previous) = &plan.managed_previous {
             self.check_reverse_plugin_dependencies(previous, &installed, &available)?;
         }
-        let issues =
-            crate::mods::check_requirements(&requirements, &available, self.sources.as_ref());
+        let issues = crate::mods::check_requirements(&requirements, &available, None);
         if !issues.is_empty() {
             return Err(HubError::Dependencies(issues));
         }

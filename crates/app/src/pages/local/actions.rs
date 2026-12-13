@@ -1,6 +1,6 @@
 use crate::app_state::{LocalModRow, Ui};
 use crate::components::{
-    action_menu, action_menu_item as menu_item_style, button, focus_ring, pix, scaled, spinner,
+    action_menu, action_menu_item as menu_item_style, button, focus_ring, pix, scaled,
 };
 use crate::palette::*;
 use crate::shell::keyboard::Keyboard;
@@ -96,21 +96,6 @@ fn mod_buttons(z: &Signal<u8>, row: &LocalModRow, ui: &Ui, enabled: bool) -> Vie
                 update.update_source(key.clone());
             },
         ));
-    } else if let Some(repo) = row.source.repo.clone() {
-        if row.source.can_check {
-            let check = ui.clone();
-            let key = row.source_key.clone();
-            buttons = buttons.child(button(
-                z,
-                move || t!("local.check_updates"),
-                enabled,
-                move || {
-                    check.check_source(key.clone(), repo.clone());
-                },
-            ));
-        } else {
-            buttons = buttons.child(spinner(z));
-        }
     }
     let toggle = ui.clone();
     let key = row.source_key.clone();
@@ -153,7 +138,7 @@ fn row_menu(z: &Signal<u8>, row: &LocalModRow, ui: &Ui, state: RowActionState) -
     let delete = ui.clone();
     let delete_busy = ui.clone();
     let delete_key = row.source_key.clone();
-    let mut menu = actions_menu(z, "local.row_actions")
+    let menu = actions_menu(z, "local.row_actions")
         .open(move || Some(menu_open.get()))
         .on_open_change(move |event: &MenuEvent| {
             if let MenuEvent::OpenChange(next, reason) = event {
@@ -180,38 +165,6 @@ fn row_menu(z: &Signal<u8>, row: &LocalModRow, ui: &Ui, state: RowActionState) -
                 .on_select(move || toggle_details(details))
                 .child(pix(detail_label, 11.0, TEXT, z)),
         );
-    if row.source.can_pin() {
-        let pin = ui.clone();
-        let key = row.source_key.clone();
-        let options = row.source.options.clone();
-        let current = row.source.pin_key();
-        let busy = ui.clone();
-        menu = menu.child(
-            menu_item_style(z)
-                .disabled(move || busy.mod_files_busy())
-                .on_select(move || pin.cycle_source_pin(key.clone(), options.clone()))
-                .child(pix(
-                    move || t!("local.change_source", current = t!(current)),
-                    11.0,
-                    TEXT,
-                    z,
-                )),
-        );
-    }
-    if row.can_update()
-        && row.source.can_check
-        && let Some(repo) = row.source.repo.clone()
-    {
-        let check = ui.clone();
-        let key = row.source_key.clone();
-        let busy = ui.clone();
-        menu = menu.child(
-            menu_item_style(z)
-                .disabled(move || busy.mod_files_busy())
-                .on_select(move || check.check_source(key.clone(), repo.clone()))
-                .child(pix(move || t!("local.check_updates"), 11.0, TEXT, z)),
-        );
-    }
     menu.child(
         menu_item_style(z)
             .disabled(move || delete_busy.mod_files_busy())

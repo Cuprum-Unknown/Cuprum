@@ -1,5 +1,6 @@
 //! Saved deployment profiles and first-time profile setup.
 
+use super::cupkg;
 use crate::app_state::{ProfileRow, Ui};
 use crate::components::{button, danger_button, panel, pix, rise_in, scaled, text_input};
 use crate::palette::*;
@@ -9,12 +10,20 @@ use nsh_core::prelude::*;
 pub fn profiles(ui: &Ui) -> impl IntoElement {
     let z = ui.zoom;
     let list_ui = ui.clone();
+    let pack_ui = ui.clone();
+    let pack = ui.profiles.cupkg;
     view()
         .flex_col()
         .flex_1()
         .gap(scaled(&z, 12.0))
         .bind_motion(&rise_in())
-        .child(profile_panel(&list_ui))
+        .child(
+            when(
+                move || pack.source.with(Option::is_some),
+                move || cupkg::editor(&pack_ui),
+            )
+            .otherwise(move || profile_panel(&list_ui)),
+        )
 }
 
 fn profile_panel(ui: &Ui) -> View {
@@ -53,6 +62,7 @@ fn profile_panel(ui: &Ui) -> View {
                         move || refresh_ui.profiles_refresh(),
                     )),
             )
+            .child(cupkg::imports(ui))
             .child(button(
                 &z,
                 move || t!("remote.gc_preview"),
@@ -78,8 +88,8 @@ fn profile_panel(ui: &Ui) -> View {
                 rows,
                 |row| row.name.clone(),
                 move |row, _| {
-                    let row = row.get();
-                    profile_row(&list_ui, &row)
+                    let ui = list_ui.clone();
+                    dynamic(move || profile_row(&ui, &row.get()))
                 },
             ))
             .child(when(
@@ -166,6 +176,8 @@ fn profile_row(ui: &Ui, row: &ProfileRow) -> View {
                 .flex_row()
                 .items_center()
                 .justify_between()
+                .flex_wrap()
+                .gap(scaled(&z, 8.0))
                 .child(
                     view()
                         .flex_row()
@@ -188,6 +200,8 @@ fn profile_row(ui: &Ui, row: &ProfileRow) -> View {
                         .flex_row()
                         .items_center()
                         .gap(scaled(&z, 8.0))
+                        .flex_wrap()
+                        .child(cupkg::export(ui, &row.name))
                         .child(button(
                             &z,
                             move || t!("profiles.rename"),

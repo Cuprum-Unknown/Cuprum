@@ -1,5 +1,7 @@
 # 模组档案与部署
 
+[整合包](cupkg.md)只复用档案声明、内容库验证和 v2 发布流程；跨库交换不用档案 ID 或部署路径。
+
 ## 档案 v2 与独立运行目录
 
 `Profiles-v2.json` 记录 `schemaVersion: 2`、按稳定 ID 索引的 `profiles` 和 `installations`。档案记录名称及模组版本、启停、来源和依赖。改名修改名称字段。每条安装记录绑定游戏目录。活动档案从该安装的 `doorstop_config.ini` 目标与对应运行目录清单读取。没有全局激活标记。安装的运行副本发布至应用数据下的 `Runtimes/<installationId>/<runtimeId>`。新目录使用 `i-<16 位十六进制>` 和 `r-<16 位十六进制>`。已发布目录保留原 ID。

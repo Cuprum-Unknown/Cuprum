@@ -33,10 +33,18 @@ impl Network {
     }
 
     pub fn with_user_agent(user_agent: &str) -> Result<Self, NetworkError> {
-        Self::with_redirect(user_agent, redirect_policy())
+        Self::with_redirect(user_agent, redirect_policy(), false)
     }
 
     pub(crate) fn same_host(host: &'static str) -> Result<Self, NetworkError> {
+        Self::https_host(host, false)
+    }
+
+    pub(crate) fn same_host_direct(host: &'static str) -> Result<Self, NetworkError> {
+        Self::https_host(host, true)
+    }
+
+    fn https_host(host: &'static str, direct: bool) -> Result<Self, NetworkError> {
         Self::with_redirect(
             concat!("Cuprum/", env!("CARGO_PKG_VERSION")),
             Policy::custom(move |attempt| {
@@ -52,10 +60,19 @@ impl Network {
                 }
                 attempt.follow()
             }),
+            direct,
         )
     }
 
     pub(crate) fn thunderstore() -> Result<Self, NetworkError> {
+        Self::thunderstore_client(false)
+    }
+
+    pub(crate) fn thunderstore_direct() -> Result<Self, NetworkError> {
+        Self::thunderstore_client(true)
+    }
+
+    fn thunderstore_client(direct: bool) -> Result<Self, NetworkError> {
         Self::with_redirect(
             concat!("Cuprum/", env!("CARGO_PKG_VERSION")),
             Policy::custom(|attempt| {
@@ -67,10 +84,19 @@ impl Network {
                 }
                 attempt.follow()
             }),
+            direct,
         )
     }
 
     pub(crate) fn cur_artifacts() -> Result<Self, NetworkError> {
+        Self::cur_artifacts_client(false)
+    }
+
+    pub(crate) fn cur_artifacts_direct() -> Result<Self, NetworkError> {
+        Self::cur_artifacts_client(true)
+    }
+
+    fn cur_artifacts_client(direct: bool) -> Result<Self, NetworkError> {
         Self::with_redirect(
             concat!("Cuprum/", env!("CARGO_PKG_VERSION")),
             Policy::custom(|attempt| {
@@ -86,17 +112,20 @@ impl Network {
                 }
                 attempt.follow()
             }),
+            direct,
         )
     }
 
-    fn with_redirect(user_agent: &str, policy: Policy) -> Result<Self, NetworkError> {
+    fn with_redirect(user_agent: &str, policy: Policy, direct: bool) -> Result<Self, NetworkError> {
         let build = |redirect| {
-            Client::builder()
+            let builder = Client::builder()
                 .user_agent(user_agent)
                 .connect_timeout(CONNECT_TIMEOUT)
                 .timeout(REQUEST_TIMEOUT)
                 .https_only(true)
-                .redirect(redirect)
+                .redirect(redirect);
+            let builder = if direct { builder.no_proxy() } else { builder };
+            builder
                 .build()
                 .map_err(|error| NetworkError::Request(Box::new(error)))
         };
@@ -322,38 +351,6 @@ pub enum NetworkError {
 }
 
 impl NetworkError {
-    pub(crate) fn is_connection_failure(&self) -> bool {
-        let source: &(dyn std::error::Error + 'static) = match self {
-            Self::Request(error) if error.is_timeout() => return true,
-            Self::Request(error) => error.as_ref(),
-            Self::Read { source, .. } => source,
-            _ => return false,
-        };
-        let mut cause = Some(source);
-        while let Some(error) = cause {
-            if error
-                .downcast_ref::<reqwest::Error>()
-                .is_some_and(reqwest::Error::is_timeout)
-                || error.to_string() == "dns error"
-                || error.downcast_ref::<io::Error>().is_some_and(|error| {
-                    matches!(
-                        error.kind(),
-                        io::ErrorKind::ConnectionRefused
-                            | io::ErrorKind::ConnectionReset
-                            | io::ErrorKind::ConnectionAborted
-                            | io::ErrorKind::HostUnreachable
-                            | io::ErrorKind::NetworkUnreachable
-                            | io::ErrorKind::TimedOut
-                    )
-                })
-            {
-                return true;
-            }
-            cause = error.source();
-        }
-        false
-    }
-
     pub(crate) fn without_url_parameters(self) -> Self {
         let endpoint = |url: String| url.split(['?', '#']).next().unwrap_or_default().to_owned();
         match self {

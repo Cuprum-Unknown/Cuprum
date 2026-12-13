@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::catalogs::{Catalogs, DependencyRequirement, normalize_key};
+use crate::catalogs::DependencyRequirement;
 use crate::sources::{SourceEntry, SourceManifest};
 use crate::version::HubVersion;
 
@@ -21,21 +21,6 @@ pub struct DependencyIssue {
     pub installed_version: Option<String>,
     pub kind: IssueKind,
     pub entry: Option<SourceEntry>,
-}
-
-pub(crate) fn requirements_for(
-    entry: &SourceEntry,
-    catalogs: &Catalogs,
-) -> Vec<DependencyRequirement> {
-    let mut result = entry.depends.clone();
-    result.extend(
-        catalogs
-            .dependencies
-            .requirements_for(&[entry.name.as_str()]),
-    );
-    let mut seen = BTreeSet::new();
-    result.retain(|requirement| seen.insert(requirement_key(requirement)));
-    result
 }
 
 pub(crate) fn check_requirements(
@@ -139,20 +124,6 @@ fn format_label(name: &str, minimum: Option<&str>) -> String {
         Some(minimum) => format!("{name} {minimum}+"),
         None => name.to_owned(),
     }
-}
-
-fn requirement_key(requirement: &DependencyRequirement) -> String {
-    format!(
-        "{}|{}|{}|{}",
-        normalize_key(&requirement.name),
-        requirement
-            .guid
-            .as_deref()
-            .map(normalize_key)
-            .unwrap_or_default(),
-        requirement.minimum_version.as_deref().unwrap_or(""),
-        requirement.optional
-    )
 }
 
 fn source_for(
@@ -365,32 +336,6 @@ mod tests {
         );
         let no_guid = installed("ScavLib", Some("1.0.0"), None);
         assert!(check_requirements(&[requirement], &[no_guid], None).is_empty());
-    }
-
-    #[test]
-    fn declared_and_catalog_requirements_are_merged() {
-        let dir = crate::test_support::temp_dir("dependencies-catalog");
-        let path = dir
-            .join("Data")
-            .join("Catalogs")
-            .join("DependencyCatalog.json");
-        std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
-        std::fs::write(
-            &path,
-            r#"{"dependencies":[{"name":"Target","requires":[{"name":"ScavLib","minimumVersion":"2.0.0"}]}]}"#,
-        )
-        .expect("write");
-        let catalogs = Catalogs::load(&dir);
-        let mut entry = manifest_entry("Target", None);
-        entry.depends = vec![
-            requirement("CoreLib", None),
-            requirement("ScavLib", Some("2.0.0")),
-        ];
-        let requirements = requirements_for(&entry, &catalogs);
-        assert_eq!(requirements.len(), 2);
-        assert!(requirements.iter().any(|item| item.name == "CoreLib"));
-        assert!(requirements.iter().any(|item| item.name == "ScavLib"));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

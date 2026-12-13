@@ -7,6 +7,7 @@ use reqwest::Url;
 mod catalog;
 mod dependency;
 pub mod images;
+pub(crate) mod metapack;
 mod reachable;
 pub use catalog::{CATALOG_URL, Catalog, Summary};
 pub use dependency::Dependency;

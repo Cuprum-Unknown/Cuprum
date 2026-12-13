@@ -14,4 +14,4 @@
 
 写盘通过 `core::atomic::replace`，在同目录创建唯一临时文件并刷盘后替换 `source-choice.json`。
 
-接线（2026-11-15）：Hub 暴露 `source_choice` / `pin_source` / `clear_source_pin`，写失败映射为 `HubError::Source`；Local Mods 第三行已有 Pin 按钮，按 auto → GitHub → Nexus → auto 循环，写失败在 notice 报错。
+兼容边界：桌面应用不再读取或改写旧来源偏好；文件格式及纯本地 API 保留。

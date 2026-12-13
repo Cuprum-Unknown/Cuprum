@@ -24,9 +24,9 @@
   UniversalMetadataHttpState.json  # ETag / Last-Modified
   HubConfigCache.{stable|prerelease}.json
   HubConfigHttpState.{stable|prerelease}.json
-  GithubSourcesCache.json        # GitHub 清单缓存 6h
-  Sources/manifest.json          # 可选的本地清单
-  source-choice.json            # 模组来源偏好
+  GithubSourcesCache.json        # 旧来源缓存，仅离线读取
+  Sources/manifest.json          # 旧来源清单，仅离线读取
+  source-choice.json            # 旧来源偏好；不再读取或写入
   Cache/Thunderstore/packages.json
   ImportedModlist.json
   Backups/<备份目录>/

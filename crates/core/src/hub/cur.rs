@@ -6,6 +6,7 @@ use crate::install::{self, PackageFile, StagedArchive};
 use crate::network::{DownloadProgress, Network};
 use crate::packages::{self, PackagePlan};
 use crate::profiles::{Profile, ProfileError};
+use crate::store::Store;
 use crate::transactions::{
     DependencyState, PackageAction, TransactionPlan, solver,
     universe::{CandidateUniverse, ExactRequirement, VerifiedProvider},
@@ -16,6 +17,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+mod cupkg;
 mod registry;
 pub use registry::CurRegistry;
 
@@ -202,6 +204,18 @@ impl Hub {
     }
 
     fn import_cur_zip(&self, release: &Release, zip: &Path, dir: &Path) -> Result<(), HubError> {
+        self.import_cur_zip_into(release, zip, dir, &self.store, || self.plugins_dir())
+            .map(|_| ())
+    }
+
+    fn import_cur_zip_into(
+        &self,
+        release: &Release,
+        zip: &Path,
+        dir: &Path,
+        store: &Store,
+        target_root: impl FnOnce() -> Result<std::path::PathBuf, HubError>,
+    ) -> Result<String, HubError> {
         install::verify_sha256(zip, &release.publication.sha256)
             .map_err(|error| HubError::Install(error.to_string()))?;
         let staged = self.stage_download(zip, &dir.join("archive"))?;
@@ -216,7 +230,7 @@ impl Hub {
         );
         let mod_id = package.store_id();
         let plan = PackagePlan {
-            target: deployment.target(&mod_id, &self.plugins_dir()?),
+            target: deployment.target(&mod_id, &target_root()?),
             target_existed: false,
             previous: None,
             managed_previous: None,
@@ -230,15 +244,14 @@ impl Hub {
             warnings: Vec::new(),
             dependencies: package.dependencies.clone(),
         };
-        packages::import_package(&plan, &self.store)?;
-        if !self
-            .store
+        let imported = packages::import_package(&plan, store)?;
+        if !store
             .read_entry(&plan.mod_id, &plan.version)
             .is_some_and(|entry| entry.source == plan.source)
         {
             return Err(ProfileError::PlanChanged.into());
         }
-        Ok(())
+        Ok(imported.mod_id)
     }
 }
 

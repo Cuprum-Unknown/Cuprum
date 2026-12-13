@@ -62,10 +62,8 @@ impl Ui {
                 }
             }
             Ok(Ok(RemoteAttempt::Blocked(issues))) => {
-                self.dependency_prompt.set(Some(DependencyPrompt {
-                    target: None,
-                    issues,
-                }));
+                self.dependency_prompt
+                    .set(Some(DependencyPrompt { issues }));
                 self.notice.set(t!("dependency.blocked"));
             }
             Ok(Err(error)) => {
@@ -94,7 +92,6 @@ fn local_pending(hub: &Hub, path: PathBuf) -> Result<RemoteAttempt, HubError> {
     Ok(RemoteAttempt::Ready(Box::new(PendingInstall {
         mod_name: mod_name.to_owned(),
         package,
-        notes: Vec::new(),
         game_running,
     })))
 }

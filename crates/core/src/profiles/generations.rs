@@ -142,7 +142,7 @@ impl GenerationStore {
         shared_resources: bool,
     ) -> Result<Generation, ProfileError> {
         let plugins = staging.join(PLUGINS);
-        let generation = self.stage_plugins(profile, store, id, &plugins, shared_resources)?;
+        let generation = self.stage_plugins(profile, |_| store, id, &plugins, shared_resources)?;
         verify_plugins(&plugins, &generation.units, &generation.profile)?;
         generation.write_manifest(&staging.join(MANIFEST))?;
         let ready = self.generation_path(id)?;
@@ -152,10 +152,22 @@ impl GenerationStore {
         Ok(generation)
     }
 
-    fn stage_plugins(
+    pub(crate) fn preview_plugins<'a>(
         &self,
         profile: &Profile,
-        store: &Store,
+        store_for: impl Fn(&crate::profiles::ProfileEntry) -> &'a Store,
+        plugins: &Path,
+    ) -> Result<(), ProfileError> {
+        let generation =
+            self.stage_plugins(profile, store_for, &new_id("generation"), plugins, false)?;
+        verify_plugins(plugins, &generation.units, profile)?;
+        Ok(())
+    }
+
+    fn stage_plugins<'a>(
+        &self,
+        profile: &Profile,
+        store_for: impl Fn(&crate::profiles::ProfileEntry) -> &'a Store,
         id: &str,
         plugins: &Path,
         shared_resources: bool,
@@ -168,6 +180,7 @@ impl GenerationStore {
             if !mods.insert(entry.mod_id.to_ascii_lowercase()) {
                 return Err(ProfileError::DuplicateMod(entry.mod_id.clone()));
             }
+            let store = store_for(entry);
             if let Some(source) = &entry.source
                 && !store
                     .read_entry(&entry.mod_id, &entry.version)

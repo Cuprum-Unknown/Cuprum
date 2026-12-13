@@ -1,35 +1,9 @@
 //! GitHub service settings and token handling.
 
-use super::rows::CheckState;
 use super::state::Ui;
 use nsh_core::prelude::*;
 
 impl Ui {
-    pub(crate) fn toggle_github_proxy_fallback(&self) {
-        let saved = {
-            let mut hub = self.hub();
-            let mut settings = hub.settings().clone();
-            settings.github_proxy_fallback = !settings.github_proxy_fallback;
-            hub.save_settings(&settings).map(|()| settings)
-        };
-        match saved {
-            Ok(settings) => {
-                self.settings.set(settings);
-                self.github_check_revision.update(|revision| *revision += 1);
-                self.checks.update(|checks| {
-                    checks.retain(|_, state| matches!(state, CheckState::Release(_)))
-                });
-                self.remote_versions.update(|checks| {
-                    checks.retain(|_, state| matches!(state, CheckState::Release(_)))
-                });
-                self.rebuild_local_rows();
-            }
-            Err(error) => self
-                .notice
-                .set(t!("notice.save_settings_failed", error = error)),
-        }
-    }
-
     pub fn save_github_token(&self) {
         let token = self.github_token_draft.get();
         if token.trim().is_empty() {

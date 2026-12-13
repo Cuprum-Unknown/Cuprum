@@ -43,7 +43,6 @@ pub enum TaskSection {
 pub enum TaskAction {
     Apply,
     Discard,
-    InstallDependencies,
     DismissDependencies,
     DismissJointPreview,
     ApplyStoreGc,
@@ -227,7 +226,7 @@ pub fn cards(ui: &Ui) -> Vec<TaskCard> {
         cards.push(card);
     }
     if let Some(prompt) = ui.dependency_prompt.get() {
-        cards.push(dependency_card(ui, &prompt));
+        cards.push(dependency_card(&prompt));
     }
     if let Some(pending) = ui.pending_install.get() {
         cards.push(install_card(ui, &pending));
@@ -261,7 +260,7 @@ fn file_summary(replaced: usize, created: usize) -> String {
     )
 }
 
-fn dependency_card(ui: &Ui, prompt: &DependencyPrompt) -> TaskCard {
+fn dependency_card(prompt: &DependencyPrompt) -> TaskCard {
     let mut lines = Vec::new();
     for issue in &prompt.issues {
         let line = match issue.kind {
@@ -291,10 +290,7 @@ fn dependency_card(ui: &Ui, prompt: &DependencyPrompt) -> TaskCard {
         };
         lines.push(line);
     }
-    if prompt.has_manual() {
-        lines.push((t!("dependency.manual"), TEXT_MUTED));
-    }
-    let busy = ui.remote_busy.get().is_some();
+    lines.push((t!("dependency.manual"), TEXT_MUTED));
     TaskCard {
         key: String::from("dependency"),
         kind: TaskKind::Dependency,
@@ -302,24 +298,13 @@ fn dependency_card(ui: &Ui, prompt: &DependencyPrompt) -> TaskCard {
         subtitle: t!("task.dependency_meta", count = prompt.issues.len()),
         lines,
         progress: None,
-        status: if busy {
-            t!("dependency.installing")
-        } else {
-            String::new()
-        },
-        buttons: vec![
-            TaskButton {
-                action: TaskAction::InstallDependencies,
-                label: t!("dependency.install"),
-                enabled: prompt.can_install() && !busy,
-            },
-            TaskButton {
-                action: TaskAction::DismissDependencies,
-                label: t!("common.cancel"),
-                enabled: !busy,
-            },
-        ],
-        busy,
+        status: String::new(),
+        buttons: vec![TaskButton {
+            action: TaskAction::DismissDependencies,
+            label: t!("common.cancel"),
+            enabled: true,
+        }],
+        busy: false,
         dependency_evidence: Vec::new(),
         copy_details: Some(format!(
             "{}\n{}",
@@ -370,12 +355,7 @@ fn install_card(ui: &Ui, pending: &PendingInstall) -> TaskCard {
         ),
         (files, TEXT_MUTED),
     ];
-    let mut notes = pending
-        .notes
-        .iter()
-        .map(|note| note.text())
-        .collect::<Vec<_>>();
-    notes.extend(plan.warnings);
+    let notes = plan.warnings;
     if !notes.is_empty() {
         lines.push((notes.join(" "), WARN));
     }

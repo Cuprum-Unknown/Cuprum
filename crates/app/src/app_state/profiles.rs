@@ -6,6 +6,7 @@ use nsh_core::prelude::*;
 use std::io;
 
 use super::Ui;
+use super::cupkg::CupkgUi;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ProfilesBusy {
@@ -28,6 +29,7 @@ pub struct ProfileRow {
 
 #[derive(Clone, Copy)]
 pub struct ProfilesUi {
+    pub(crate) cupkg: CupkgUi,
     pub rows: Signal<Vec<ProfileRow>>,
     pub name: Signal<String>,
     pub busy: Signal<ProfilesBusy>,
@@ -45,6 +47,7 @@ pub struct ProfilesUi {
 impl ProfilesUi {
     pub fn new() -> Self {
         Self {
+            cupkg: CupkgUi::new(),
             rows: signal(Vec::new()),
             name: signal(String::new()),
             busy: signal(ProfilesBusy::None),

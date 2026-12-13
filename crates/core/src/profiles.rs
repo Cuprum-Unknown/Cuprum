@@ -12,6 +12,8 @@ use crate::links::{LinkError, LinkIndex, LinkKind};
 use crate::logs::Logs;
 
 pub mod catalog;
+pub(crate) mod cupkg;
+pub(crate) mod cupkg_archive;
 mod deployment;
 pub mod generations;
 #[doc(hidden)]

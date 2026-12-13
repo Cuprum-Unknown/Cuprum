@@ -272,7 +272,6 @@ impl Ui {
         match result {
             Ok(settings) => {
                 self.settings.set(settings);
-                self.refresh_remote_view();
             }
             Err(error) => self
                 .notice
