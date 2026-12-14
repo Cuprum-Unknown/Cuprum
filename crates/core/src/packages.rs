@@ -1,5 +1,4 @@
-//! Installs a staged package into the store, then makes the active profile match it.
-//! Only this module moves unmanaged game files; each move goes through Backups first.
+//! Plans staged package payloads and verifies their import into the Store.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -7,14 +6,11 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use crate::install::{FileAction, Layout, PackageFile, PlannedFile, UpgradePlan};
-use crate::links::{LinkError, LinkIndex};
-use crate::profiles::{
-    ApplyOp, ApplyReport, Profile, ProfileEntry, ProfileError, ProfileStore, apply_plan,
-    check_deployment_targets, deployment_target, plan_apply,
-};
+use crate::links::LinkError;
+use crate::profiles::{ApplyReport, ProfileEntry, ProfileError};
 use crate::store::{Store, StoreEntry, StoreError, StoredMod, hash_file, verify_payload};
 
-mod backup;
+pub use crate::legacy_package_deployment::{PackageContext, apply};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackagePlan {
@@ -92,15 +88,6 @@ pub struct PackageReport {
     pub backup: Option<PathBuf>,
     pub profile: String,
     pub applied: ApplyReport,
-}
-
-pub struct PackageContext<'a> {
-    pub store: &'a Store,
-    pub links: &'a mut LinkIndex,
-    pub profiles: &'a ProfileStore,
-    pub game_root: &'a Path,
-    pub plugins_root: &'a Path,
-    pub backup_root: &'a Path,
 }
 
 #[derive(Debug)]
@@ -196,173 +183,6 @@ impl std::fmt::Display for PackageError {
 
 impl std::error::Error for PackageError {}
 
-pub fn apply(
-    plan: &PackagePlan,
-    context: PackageContext<'_>,
-) -> Result<PackageReport, PackageError> {
-    let profile = active_or_default(context.profiles, context.links)?;
-    apply_to_profile(plan, context, profile, Some(&plan.source))
-}
-
-pub(crate) fn apply_to_profile(
-    plan: &PackagePlan,
-    context: PackageContext<'_>,
-    mut profile: Profile,
-    profile_source: Option<&str>,
-) -> Result<PackageReport, PackageError> {
-    let stored = import_package(plan, context.store)?;
-    profile.active = true;
-    let previous_entry = profile
-        .entries
-        .iter()
-        .find(|entry| entry.mod_id == plan.mod_id || plan.replacement.as_ref() == Some(*entry))
-        .cloned();
-    let thunderstore_update = plan.source.starts_with(crate::thunderstore::SOURCE_PREFIX)
-        && plan.managed_previous.is_some();
-    profile
-        .entries
-        .retain(|entry| entry.mod_id != plan.mod_id && plan.replacement.as_ref() != Some(entry));
-    profile.entries.push(ProfileEntry {
-        mod_id: plan.mod_id.clone(),
-        version: plan.version.clone(),
-        enabled: !thunderstore_update || previous_entry.as_ref().is_none_or(|entry| entry.enabled),
-        automatic: thunderstore_update
-            && previous_entry.as_ref().is_some_and(|entry| entry.automatic),
-        source: profile_source.map(str::to_owned),
-        dependencies: plan.dependencies.clone(),
-        link: None,
-        ..ProfileEntry::default()
-    });
-    let mut ops = plan_apply(
-        &profile,
-        context.links,
-        context.store,
-        context.game_root,
-        context.plugins_root,
-    )?;
-    check_scope(plan, &context, &ops)?;
-    let deploying = ops.iter().any(|op| matches!(op, ApplyOp::Deploy { .. }));
-    let previous = plan.previous.as_deref().filter(|_| deploying);
-    check_deployment_targets(context.links, &ops, previous)?;
-    context
-        .links
-        .save_if_changed()
-        .map_err(|source| PackageError::Io {
-            path: context.links.path().to_path_buf(),
-            source,
-        })?;
-    let backup = previous
-        .map(|path| backup::save(path, context.backup_root))
-        .transpose()?
-        .flatten();
-    ops.sort_by_key(|op| matches!(op, ApplyOp::Remove { .. }));
-    let applied =
-        apply_plan(context.links, context.store, context.game_root, &ops).map_err(|error| {
-            if let (Some(previous), Some(backup)) = (previous, &backup) {
-                let deployed = context.links.get(&plan.target).is_some_and(|entry| {
-                    entry.mod_id == plan.mod_id && entry.version == plan.version
-                });
-                let recovery = (!deployed).then(|| backup::restore(previous, backup));
-                after_backup(error.into(), backup, recovery)
-            } else {
-                error.into()
-            }
-        })?;
-    context
-        .profiles
-        .save_deployed(&profile)
-        .map_err(|error| match &backup {
-            Some(backup) => after_backup(error.into(), backup, None),
-            None => error.into(),
-        })?;
-    let profile_name = profile.name.clone();
-    Ok(PackageReport {
-        stored,
-        files: plan.files.len(),
-        backup,
-        profile: profile_name,
-        applied,
-    })
-}
-
-fn check_scope(
-    plan: &PackagePlan,
-    context: &PackageContext<'_>,
-    ops: &[ApplyOp],
-) -> Result<(), PackageError> {
-    let manifest = context
-        .store
-        .read_entry(&plan.mod_id, &plan.version)
-        .ok_or_else(|| PackageError::MissingPayload(plan.target.clone()))?;
-    if deployment_target(&manifest.files, &plan.mod_id, context.plugins_root) != plan.target
-        || context.links.get(&plan.target).is_some_and(|entry| {
-            entry.mod_id != plan.mod_id
-                && !plan
-                    .replacement
-                    .as_ref()
-                    .is_some_and(|old| old.mod_id == entry.mod_id && old.version == entry.version)
-        })
-    {
-        return Err(ProfileError::PlanChanged.into());
-    }
-    for op in ops {
-        let allowed = match op {
-            ApplyOp::Deploy {
-                target,
-                mod_id,
-                version,
-            } => target == &plan.target && mod_id == &plan.mod_id && version == &plan.version,
-            ApplyOp::Remove { target } => {
-                plan.managed_previous
-                    .as_ref()
-                    .is_some_and(|previous| crate::paths::same_target(previous, target))
-                    && context
-                        .links
-                        .get(target)
-                        .is_some_and(|entry| entry.mod_id == plan.mod_id)
-            }
-        };
-        if !allowed {
-            return Err(ProfileError::AdditionalTarget(op.target().to_path_buf()).into());
-        }
-    }
-    if let Some(previous) = &plan.previous {
-        if previous.parent() != Some(context.plugins_root) || context.links.get(previous).is_some()
-        {
-            return Err(ProfileError::PlanChanged.into());
-        }
-        context.links.check_target(context.game_root, previous)?;
-    }
-    if let Some(previous) = &plan.managed_previous {
-        context.links.check_target(context.game_root, previous)?;
-        if context.links.get(previous).is_none() {
-            match previous.symlink_metadata() {
-                Ok(_) => return Err(ProfileError::PlanChanged.into()),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(source) => {
-                    return Err(PackageError::Io {
-                        path: previous.clone(),
-                        source,
-                    });
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-fn after_backup(
-    error: PackageError,
-    backup: &Path,
-    recovery: Option<Result<(), PackageError>>,
-) -> PackageError {
-    PackageError::AfterBackup {
-        backup: backup.to_path_buf(),
-        source: Box::new(error),
-        recovery: recovery.map(|result| result.map_err(Box::new)),
-    }
-}
-
 pub(crate) fn import_package(plan: &PackagePlan, store: &Store) -> Result<StoredMod, PackageError> {
     let temporary = plan.staging.join("package-payload");
     if temporary.symlink_metadata().is_ok() {
@@ -454,40 +274,12 @@ fn copy_payload(plan: &PackagePlan, root: &Path) -> Result<(), PackageError> {
     Ok(())
 }
 
-pub(crate) fn active_or_default(
-    profiles: &ProfileStore,
-    links: &LinkIndex,
-) -> Result<Profile, PackageError> {
-    if let Some(name) = profiles.active() {
-        return profiles
-            .load(&name)
-            .ok_or(PackageError::ProfileMissing(name));
-    }
-    if let Some(profile) = profiles.load(DEFAULT_PROFILE) {
-        return Ok(profile);
-    }
-    let mut profile = Profile::new(DEFAULT_PROFILE);
-    for (_, entry) in links.entries() {
-        profile.entries.push(ProfileEntry {
-            mod_id: entry.mod_id.clone(),
-            version: entry.version.clone(),
-            enabled: true,
-            source: None,
-            link: Some(entry.kind),
-            ..ProfileEntry::default()
-        });
-    }
-    Ok(profile)
-}
-
 fn is_plain_relative(path: &Path) -> bool {
     !path.as_os_str().is_empty()
         && path
             .components()
             .all(|component| matches!(component, Component::Normal(_)))
 }
-
-const DEFAULT_PROFILE: &str = "Default";
 
 #[cfg(test)]
 mod tests;

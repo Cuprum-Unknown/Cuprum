@@ -19,7 +19,6 @@ mod dependencies;
 mod joint_apply;
 mod local_dependency;
 mod migration;
-mod publish;
 mod solve;
 mod update;
 pub use dependencies::{DependencyPlan, DependencyState, PlannedDependency};
@@ -36,10 +35,6 @@ struct Manifest {
 }
 
 impl Hub {
-    pub(super) fn thunderstore_apply_lock(&self) -> Result<fs::File, HubError> {
-        publish::lock(&self.app_data).map_err(HubError::Io)
-    }
-
     pub fn thunderstore_catalogue(&self) -> Catalogue {
         Catalogue::new(&self.app_data)
     }

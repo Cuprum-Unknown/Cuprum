@@ -110,6 +110,14 @@ fn check_manifest(size: u64) -> io::Result<()> {
     Ok(())
 }
 
+pub(crate) fn validate_files(files: &[(String, Vec<u8>)]) -> io::Result<()> {
+    let mut budget = Budget::default();
+    for (name, bytes) in files {
+        budget.add(0, name, bytes.len() as u64)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn write(path: &Path, manifest: &[u8], payloads: &Payloads) -> io::Result<()> {
     check_manifest(manifest.len() as u64)?;
     let mut budget = Budget::default();
@@ -192,13 +200,14 @@ fn check_container_size(len: u64) -> io::Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Copy)]
 enum ZipFormat {
     Legacy,
     Solid,
 }
 
 fn open_zip(mut file: File, len: u64, format: ZipFormat) -> io::Result<(Vec<u8>, Payloads)> {
-    let count = check_directory(&mut file, len)?;
+    let count = check_directory(&mut file, len, format)?;
     let mut zip = ZipArchive::new(BufReader::new(file))?;
     if zip.len() != count || zip.offset() != 0 || zip.has_duplicate_names() {
         return Err(invalid("inconsistent directory or duplicate ZIP entries"));
@@ -207,7 +216,7 @@ fn open_zip(mut file: File, len: u64, format: ZipFormat) -> io::Result<(Vec<u8>,
     read_zip(zip, format)
 }
 
-fn check_directory(file: &mut File, len: u64) -> io::Result<usize> {
+fn check_directory(file: &mut File, len: u64, format: ZipFormat) -> io::Result<usize> {
     // APPNOTE 4.3.16: bound the central directory before ZipArchive allocates
     // its index. Our ZIP32 writer needs neither a ZIP64 locator nor a comment.
     let mut tail = [0; 42];
@@ -217,11 +226,15 @@ fn check_directory(file: &mut File, len: u64) -> io::Result<usize> {
     let count = u16::from_le_bytes([end[10], end[11]]) as usize;
     let size = u32::from_le_bytes([end[12], end[13], end[14], end[15]]) as u64;
     let start = u32::from_le_bytes([end[16], end[17], end[18], end[19]]) as u64;
+    let min_entries = match format {
+        ZipFormat::Legacy => 2,
+        ZipFormat::Solid => 1,
+    };
     if &tail[..4] == b"PK\x06\x07"
         || &end[..8] != b"PK\x05\x06\0\0\0\0"
         || end[8..10] != end[10..12]
         || end[20..] != [0, 0]
-        || !(2..=MAX_FILES + 1).contains(&count)
+        || !(min_entries..=MAX_FILES + 1).contains(&count)
         || size > MAX_DIRECTORY
         || start + size + 22 != len
     {
@@ -316,6 +329,9 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(fs::read(&path).unwrap(), encoded);
         assert_eq!(read(&path).unwrap(), (json.to_vec(), Payloads::new()));
+        let legacy = dir.join("legacy.cupkg");
+        fixture(&legacy, &[MANIFEST]);
+        assert!(read(&legacy).is_err());
         fs::remove_dir_all(dir).unwrap();
     }
 

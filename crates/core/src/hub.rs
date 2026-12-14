@@ -226,7 +226,7 @@ impl Hub {
             && let Some(game) = self.game_folder()
             && GenerationStore::managed_installation(&game).map_err(io::Error::other)?
         {
-            let _lock = self.thunderstore_apply_lock().map_err(io::Error::other)?;
+            let _lock = self.deployment_lock().map_err(io::Error::other)?;
             self.remember_deployment_root(&game)
                 .map_err(io::Error::other)?;
         }
@@ -302,7 +302,7 @@ impl Hub {
     }
 
     pub fn launch_game(&self) -> Result<String, HubError> {
-        let _lock = self.thunderstore_apply_lock()?;
+        let _lock = self.deployment_lock()?;
         self.check_pending_install()?;
         let game = self.game_folder().ok_or(HubError::NoGameFolder)?;
         if !crate::profiles::catalog::ProfileCatalog::new(&self.app_data)

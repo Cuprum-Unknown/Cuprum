@@ -9,7 +9,8 @@
 | 游戏目录、设置、路径和启动 | [Hub](../../../crates/core/src/hub.rs) |
 | 本地模组、托管归属、启停与删除 | [本地模组](../../../crates/core/src/hub/local_mods.rs) |
 | 包计划、依赖检查和确认部署 | [包计划](../../../crates/core/src/hub/package_plan.rs) · [部署约束](../profiles/overview.md#部署与提交) |
-| 档案应用和迁移 | [档案应用](../../../crates/core/src/hub/profile_deployment.rs) · [迁移](../../../crates/core/src/hub/migration.rs) |
+| 档案应用和迁移 | [档案应用](../../../crates/core/src/hub/profile_deployment.rs) · [旧档案迁移](../../../crates/core/src/hub/deployment_transaction/legacy.rs) |
+| 共享部署锁与发布 | [部署协调](../../../crates/core/src/hub/deployment_transaction.rs) · [v2 发布与激活](../../../crates/core/src/hub/deployment_transaction/runtime.rs) |
 | BepInEx 安装和修复 | [BepInEx](../../../crates/core/src/hub/bepinex.rs) |
 | 目录刷新与来源偏好 | [目录](../../../crates/core/src/hub/catalogues.rs) |
 | CUR 目录、分包读取、确认复核 | [注册表服务](../../../crates/core/src/hub/cur/registry.rs) · [事务](../../../crates/core/src/hub/cur.rs) |
@@ -18,6 +19,8 @@
 | 房间与游戏桥状态 | [联机](../../../crates/core/src/hub/multiplayer.rs) · [桥宿主](../../../crates/core/src/hub/bridge_host.rs) |
 
 ## 调用边界
+
+cupkg 的[载荷暂存与入库](../../../crates/core/src/hub/cupkg/payload.rs)共用于本地模组与 JSON 翻译。只有通过 v1 模组清单复核的条目可进入档案创建和激活流程。翻译的内部入库流程不调用部署。
 
 档案写入、部署与联机各有确认或状态入口。UI 通过后台任务执行网络与部署，现有档案页也会调用 `ProfileStore`，Thunderstore 刷新由 core 的目录服务提供。保持这些调用点与模块约束一致。 [档案](../profiles/overview.md) · [Thunderstore](../thunderstore/overview.md)
 

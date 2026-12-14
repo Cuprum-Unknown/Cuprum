@@ -607,7 +607,11 @@ fn cached_package_can_be_provided_by_an_identical_loose_payload() {
     profile.entries.clear();
     fixture.hub.profiles.save(&profile).unwrap();
     fs::write(&initial.target, DLL).unwrap();
-    let profile = packages::active_or_default(&fixture.hub.profiles, &fixture.hub.links).unwrap();
+    let profile = crate::legacy_package_deployment::active_or_default(
+        &fixture.hub.profiles,
+        &fixture.hub.links,
+    )
+    .unwrap();
     assert!(matches!(
         fixture.hub.local_thunderstore_dependency(
             "Test-Sample",
@@ -767,7 +771,11 @@ fn custom_identity_provides_requires_explicit_release_mapping() {
         local_cucorelib("1.1"),
     )
     .unwrap();
-    let profile = packages::active_or_default(&fixture.hub.profiles, &fixture.hub.links).unwrap();
+    let profile = crate::legacy_package_deployment::active_or_default(
+        &fixture.hub.profiles,
+        &fixture.hub.links,
+    )
+    .unwrap();
     assert!(matches!(
         fixture.hub.local_thunderstore_dependency(
             "Test-Library",

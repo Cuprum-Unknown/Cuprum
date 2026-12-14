@@ -121,6 +121,46 @@ fn local_reference_needs_verified_content_not_sender_id() {
 }
 
 #[test]
+fn import_rolls_back_only_the_new_profile_when_switching_is_blocked() {
+    let p = Pair::new("local");
+    p.export(&[0]);
+    let plan = p.receiver.plan_cupkg_import(&p.package, "").unwrap();
+    assert!(plan.blockers.is_empty(), "{:?}", plan.blockers);
+    let plugins = p.receiver.plugins_dir().unwrap();
+    let marker = plugins.ancestors().nth(3).unwrap().join("unselected");
+    fs::create_dir(&marker).unwrap();
+    assert!(matches!(
+        p.receiver.apply_cupkg(&plan),
+        Err(super::HubError::Profile(ProfileError::Io { path, .. })) if path == marker
+    ));
+    p.unchanged();
+    assert_eq!(p.receiver.plugins_dir().unwrap(), plugins);
+    fs::remove_dir(&marker).unwrap();
+    let retry = p.receiver.plan_cupkg_import(&p.package, "").unwrap();
+    p.receiver.apply_cupkg(&retry).unwrap();
+    assert!(p.receiver.desktop_profile("Example").unwrap().active);
+}
+
+#[test]
+fn import_respects_the_existing_deployment_lock_before_writing() {
+    let p = Pair::new("local");
+    p.export(&[0]);
+    let plan = p.receiver.plan_cupkg_import(&p.package, "").unwrap();
+    assert!(plan.blockers.is_empty(), "{:?}", plan.blockers);
+    let lock = fs::File::create(p.receiver.app_data.join("Thunderstore.lock")).unwrap();
+    lock.try_lock().unwrap();
+    assert!(matches!(
+        p.receiver.apply_cupkg(&plan),
+        Err(super::HubError::Io(_))
+    ));
+    p.unchanged();
+    assert!(p.receiver.store.list().unwrap().is_empty());
+    drop(lock);
+    p.receiver.apply_cupkg(&plan).unwrap();
+    assert!(p.receiver.desktop_profile("Example").unwrap().active);
+}
+
+#[test]
 fn authorized_local_zip_is_private_until_confirmation() {
     let p = Pair::new("local");
     p.export(&[0]);
@@ -299,4 +339,119 @@ fn metapack_rechecks_revocation_and_the_original_manifest() {
     let fresh = p.receiver.plan_cupkg_meta(&index, key, "").unwrap();
     p.receiver.apply_cupkg(&fresh).unwrap();
     assert_eq!(p.receiver.store.list().unwrap().len(), 1);
+}
+
+#[test]
+fn local_json_is_verified_and_reusable_without_profile_or_game_changes() {
+    use super::cupkg::payload::{publish_payload, stage_local};
+    use crate::profiles::cupkg::PackageKind;
+    let p = Pair::new("local");
+    let scratch = p.root.join("stage");
+    fs::create_dir(&scratch).unwrap();
+    let temporary = crate::store::Store::new(scratch.join("store"));
+    let before = p.receiver.plugins_dir().unwrap();
+    let bytes = "{\n  \"greeting\": \"你好\"\n}\n".as_bytes();
+    let (id, lock) = stage_local(
+        &scratch,
+        &temporary,
+        "1.0",
+        vec![],
+        vec![("zh-CN.json".into(), bytes.to_vec())],
+    )
+    .unwrap();
+    assert!(matches!(&lock.kind, PackageKind::Localization { file } if file == "zh-CN.json"));
+    assert!(lock.resolve(id.clone()).is_err());
+    assert!(serde_json::to_vec(&lock).is_err());
+    assert!(p.receiver.store.list().unwrap().is_empty());
+    for _ in 0..2 {
+        publish_payload(&p.receiver.store, Some(&temporary), &id, &lock).unwrap();
+    }
+    assert_eq!(p.receiver.store.list().unwrap().len(), 1);
+    let root = p.receiver.store.resolve(&id, "1.0").unwrap();
+    assert_eq!(fs::read(root.join("zh-CN.json")).unwrap(), bytes);
+    assert_eq!(p.receiver.plugins_dir().unwrap(), before);
+    assert!(!before.join("zh-CN.json").exists());
+    p.unchanged();
+}
+
+#[test]
+fn invalid_local_payloads_never_enter_the_temporary_store() {
+    use super::cupkg::payload::stage_local;
+    let p = Pair::new("local");
+    let temporary = crate::store::Store::new(p.root.join("stage"));
+    for (name, bytes) in [
+        ("../outside.json", "{}"),
+        ("nested/fr.json", "{}"),
+        ("NUL.json", "{}"),
+        ("de.txt", "{}"),
+        ("bad.json", "{"),
+        ("bad.json", "{}{}"),
+        ("bad.json", r#"{"key":"\q"}"#),
+        ("empty.json", ""),
+    ] {
+        let files = vec![(name.into(), bytes.as_bytes().to_vec())];
+        assert!(
+            stage_local(&p.root, &temporary, "1", vec![], files).is_err(),
+            "{name} {bytes}"
+        );
+    }
+    let json = || ("en.json".to_owned(), b"{}".to_vec());
+    for files in [
+        vec![],
+        vec![json(), json()],
+        vec![json(), ("other.json".into(), b"{}".to_vec())],
+        vec![("bad.json".into(), vec![b'"', 0xff, b'"'])],
+    ] {
+        assert!(stage_local(&p.root, &temporary, "1", vec![], files).is_err());
+    }
+    assert!(stage_local(&p.root, &temporary, "1", vec!["extra".into()], vec![json()]).is_err());
+    assert!(stage_local(&p.root, &temporary, "..", vec![], vec![json()]).is_err());
+    assert!(temporary.list().unwrap().is_empty());
+    p.unchanged();
+}
+
+#[test]
+fn local_json_rejects_staging_drift_and_conflicting_store_contents() {
+    use super::cupkg::payload::{publish_payload, stage_local};
+    let p = Pair::new("local");
+    let temporary = crate::store::Store::new(p.root.join("stage"));
+    let files = vec![("fr.json".into(), b"{}".to_vec())];
+    let (id, lock) = stage_local(&p.root, &temporary, "1", vec![], files).unwrap();
+    let file = temporary.resolve(&id, "1").unwrap().join("fr.json");
+    fs::write(&file, b"[]").unwrap();
+    assert!(publish_payload(&p.receiver.store, Some(&temporary), &id, &lock).is_err());
+    assert!(p.receiver.store.list().unwrap().is_empty());
+    p.receiver
+        .store
+        .import_file(&file, &id, "1", "local")
+        .unwrap();
+    fs::write(&file, b"{}").unwrap();
+    assert!(publish_payload(&p.receiver.store, Some(&temporary), &id, &lock).is_err());
+    let existing = p.receiver.store.resolve(&id, "1").unwrap();
+    assert_eq!(fs::read(existing.join("fr.json")).unwrap(), b"[]");
+    p.unchanged();
+}
+
+#[test]
+fn v1_keeps_plugin_wire_format_and_rejects_unrecognized_kinds() {
+    use crate::profiles::cupkg::{Locked, Manifest, PackageKind};
+    let p = Pair::new("local");
+    p.export(&[]);
+    let (raw, _) = cupkg_archive::read(&p.package).unwrap();
+    let manifest: Manifest = serde_json::from_slice(&raw).unwrap();
+    let mut value: Value = serde_json::from_slice(&raw).unwrap();
+    let item = &mut value["entries"][0];
+    assert!(item.get("kind").is_none());
+    assert_eq!(item["plugin"], "example.dll");
+    assert_eq!(serde_json::to_vec_pretty(&manifest).unwrap(), raw);
+    for kind in ["localization", "skin", "unknown"] {
+        item["kind"] = kind.into();
+        assert!(serde_json::from_value::<Locked>(item.clone()).is_err());
+    }
+    let files = vec![
+        ("Config.json".into(), b"{}".to_vec()),
+        ("sub/a.DLL".into(), b"dll".to_vec()),
+    ];
+    let package = Locked::local("1", vec!["sub".into()], &files).unwrap();
+    assert!(matches!(package.kind, PackageKind::Mod { plugin } if plugin == "a.DLL"));
 }

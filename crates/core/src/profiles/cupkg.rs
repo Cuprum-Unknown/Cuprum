@@ -10,9 +10,35 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
+mod payload;
+pub(crate) use payload::PackageKind;
+use payload::first_plugin;
+
 const GAME: &str = "CasualtiesUnknown";
 const VERSION: u32 = 1;
 const MAX_ENTRIES: usize = 1024;
+
+pub(crate) fn validate_reference_manifest(bytes: &[u8]) -> Result<(), String> {
+    #[derive(Deserialize)]
+    struct ReferenceManifest {
+        format: u32,
+        entries: Vec<Entry>,
+    }
+    #[derive(Deserialize)]
+    struct Entry {
+        embedded: bool,
+    }
+    // Serde also accepts positional arrays for structs; a manifest must be an object.
+    if !bytes.trim_ascii_start().starts_with(b"{") {
+        return Err("expected a JSON object".to_owned());
+    }
+    let manifest: ReferenceManifest =
+        serde_json::from_slice(bytes).map_err(|e| format!("invalid JSON: {e}"))?;
+    if manifest.format != VERSION || manifest.entries.iter().any(|entry| entry.embedded) {
+        return Err("expected a plain .cupkg v1 without embeds".to_owned());
+    }
+    Ok(())
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -37,7 +63,8 @@ pub(crate) struct Locked {
     pub embedded: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub directories: Vec<String>,
-    pub plugin: String,
+    #[serde(rename = "plugin", with = "payload::v1")]
+    pub kind: PackageKind,
 }
 
 pub(crate) fn digest(bytes: &[u8]) -> String {
@@ -45,9 +72,16 @@ pub(crate) fn digest(bytes: &[u8]) -> String {
 }
 
 pub(crate) fn payload_digest(entry: &StoreEntry) -> Result<String, String> {
-    let mut files: Vec<&StoreFile> = entry.files.iter().collect();
+    inventory_digest(
+        &entry.files,
+        entry.directories.as_deref().unwrap_or_default(),
+    )
+}
+
+fn inventory_digest(files: &[StoreFile], directories: &[String]) -> Result<String, String> {
+    let mut files: Vec<&StoreFile> = files.iter().collect();
     files.sort_by_key(|file| &file.path);
-    let mut dirs = entry.directories.clone().unwrap_or_default();
+    let mut dirs = directories.to_vec();
     dirs.sort();
     serde_json::to_vec(&(files, dirs))
         .map(|bytes| digest(&bytes))
@@ -74,6 +108,9 @@ impl Manifest {
         }
         let mut identities = BTreeSet::new();
         for (i, entry) in self.entries.iter().enumerate() {
+            if !matches!(entry.kind, PackageKind::Mod { .. }) {
+                return Err("v1 requires a plugin DLL".into());
+            }
             entry
                 .validate()
                 .map_err(|why| format!("#{}: {why}", i + 1))?;
@@ -83,7 +120,7 @@ impl Manifest {
                 &entry.source
             };
             if !identities.insert(identity.to_ascii_lowercase()) {
-                return Err(format!("Duplicate package: {}", entry.plugin));
+                return Err(format!("Duplicate package: {}", entry.kind.name()));
             }
         }
         Ok(())
@@ -92,17 +129,6 @@ impl Manifest {
 
 pub(crate) fn valid_name(name: &str) -> bool {
     !name.trim().is_empty() && name.len() <= 256 && !name.chars().any(char::is_control)
-}
-
-fn plugin(entry: &StoreEntry) -> Option<&str> {
-    entry
-        .files
-        .iter()
-        .map(|f| f.path.as_str())
-        .filter(|s| s.to_ascii_lowercase().ends_with(".dll"))
-        .min()?
-        .rsplit('/')
-        .next()
 }
 
 impl Locked {
@@ -129,7 +155,11 @@ impl Locked {
             } else {
                 vec![]
             },
-            plugin: plugin(stored).ok_or("Missing plugin DLL")?.into(),
+            kind: PackageKind::Mod {
+                plugin: first_plugin(stored.files.iter().map(|f| f.path.as_str()))
+                    .ok_or("Missing plugin DLL")?
+                    .into(),
+            },
         };
         lock.validate()?;
         Ok(lock)
@@ -137,12 +167,15 @@ impl Locked {
 
     pub fn matches(&self, entry: &StoreEntry) -> bool {
         self.source == entry.source
-            && plugin(entry) == Some(self.plugin.as_str())
+            && self.kind.matches(entry)
             && payload_digest(entry).is_ok_and(|d| d == self.sha256)
     }
 
-    pub fn resolve(&self, mod_id: String) -> ProfileEntry {
-        ProfileEntry {
+    pub fn resolve(&self, mod_id: String) -> Result<ProfileEntry, String> {
+        if !matches!(self.kind, PackageKind::Mod { .. }) {
+            return Err("Only plugin packages can enter a mod profile".into());
+        }
+        Ok(ProfileEntry {
             mod_id,
             version: self.version.clone(),
             enabled: self.enabled,
@@ -151,7 +184,7 @@ impl Locked {
             source: Some(self.source.clone()),
             cur: self.cur.clone(),
             ..Default::default()
-        }
+        })
     }
 
     fn validate(&self) -> Result<(), String> {
@@ -163,12 +196,10 @@ impl Locked {
                 .sha256
                 .bytes()
                 .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-            || self.plugin.contains('/')
-            || cupkg_archive::validate_path(&self.plugin).is_err()
-            || !self.plugin.to_ascii_lowercase().ends_with(".dll")
         {
-            return Err("Invalid version, plugin name or SHA-256".into());
+            return Err("Invalid version or SHA-256".into());
         }
+        self.kind.validate()?;
         if self.embedded && self.source != "local"
             || !self.embedded && !self.directories.is_empty()
             || self.directories.len() > 4096
@@ -188,6 +219,13 @@ impl Locked {
 
     fn valid_origin(&self) -> bool {
         let source = self.source.as_str();
+        if matches!(self.kind, PackageKind::Localization { .. }) {
+            return source == "local"
+                && self.directories.is_empty()
+                && self.dependencies.is_empty()
+                && self.cur.is_none()
+                && !self.automatic;
+        }
         if cur::valid_id(source) {
             return cur::valid_version(&self.version)
                 && self

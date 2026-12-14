@@ -18,7 +18,7 @@ ZIP 遵守常规下载上限，先验证发布记录的 SHA-256，再用常规�
 
 ## 可选元包：本地快照
 
-[metapack](../../../crates/core/src/cur/metapack.rs) 只读用户已下载到本地的独立 JSON 索引和同目录的[纯 JSON 清单](../profiles/cupkg.md)。不改普通插件索引；索引和清单自身不联网读取，确认后可按整合包规则补齐缺项。CUR 元包只发布索引和纯 JSON 清单，不分发二进制，也不接收固实容器；元包本身不入 Store、不部署。平台专属打开与文件身份检查分别位于 `metapack_unix.rs` 和 `metapack_windows.rs`。示例索引（发布时将示意摘要换成对应文件原始字节的 SHA-256）：
+[metapack](../../../crates/core/src/cur/metapack.rs) 只读用户已下载到本地的独立 JSON 索引和同目录的[纯 JSON 清单](../profiles/cupkg.md)。CUR 校验版本、撤销、文件范围与原始字节摘要，纯 JSON 和无内嵌规则由整合包模块校验。不改普通插件索引；索引和清单自身不联网读取，确认后可按整合包规则补齐缺项。CUR 元包只发布索引和纯 JSON 清单，不分发二进制，也不接收固实容器；元包本身不入 Store、不部署。平台专属打开与文件身份检查分别位于 `metapack_unix.rs` 和 `metapack_windows.rs`。示例索引（发布时将示意摘要换成对应文件原始字节的 SHA-256）：
 
 ```json
 {

@@ -13,14 +13,16 @@ use crate::{
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    io::{self, Read},
+    io::Read,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
 
 #[path = "cupkg_downloads.rs"]
 mod downloads;
+pub(super) mod payload;
 use downloads::download_hosts;
+use payload::{publish_payload, stage_embedded};
 
 type Payloads = archive::Payloads;
 type Inventory = BTreeMap<(String, String, String), Vec<String>>;
@@ -84,7 +86,7 @@ impl CupkgPlan {
             enabled: entry.enabled,
             automatic: entry.automatic,
             embedded: entry.embedded,
-            label: format!("{} · {}", entry.plugin, &entry.sha256[..12]),
+            label: format!("{} · {}", entry.kind.name(), &entry.sha256[..12]),
         });
     }
 
@@ -153,7 +155,7 @@ impl Hub {
     ) -> Result<()> {
         check_cancel(cancel)?;
         let _lock = if plan.downloads.is_empty() {
-            Some(self.thunderstore_apply_lock()?)
+            Some(self.deployment_lock()?)
         } else {
             None
         };
@@ -326,20 +328,12 @@ impl Hub {
             let mut ids = BTreeSet::new();
             for (i, lock) in manifest.entries.iter().enumerate() {
                 plan.item(lock);
-                let files = payloads.remove(&i);
-                if lock.embedded != files.is_some() {
-                    return Err(HubError::Plan("Mismatched embedded file set".into()));
-                }
-                let staged = if let Some(files) = files {
-                    Some(stage_local(&scratch, &temporary, lock, files)?)
-                } else {
-                    None
-                };
-                match (resolve(&self.store, &inventory, lock), staged) {
-                    (Ok(Some(id)), _) => plan.target.entries.push(lock.resolve(id)),
+                let staged = stage_embedded(&scratch, &temporary, lock, payloads.remove(&i))?;
+                let id = match (resolve(&self.store, &inventory, lock), staged) {
+                    (Ok(Some(id)), _) => id,
                     (Ok(None), Some(id)) => {
                         plan.pending.insert(id.clone());
-                        plan.target.entries.push(lock.resolve(id));
+                        id
                     }
                     (Ok(None), None) if let Some(hosts) = download_hosts(&lock.source) => {
                         plan.add_download(i, hosts);
@@ -348,7 +342,7 @@ impl Hub {
                     (other, _) => {
                         plan.blockers.push(format!(
                             "{} @ {} ({}): {}",
-                            lock.plugin,
+                            lock.kind.name(),
                             lock.version,
                             lock.source,
                             other
@@ -357,13 +351,13 @@ impl Hub {
                         ));
                         continue;
                     }
+                };
+                if !ids.insert(id.to_lowercase()) {
+                    plan.blockers.push(format!("Duplicate mod: {id}"));
                 }
-                if let Some(entry) = plan.target.entries.last()
-                    && !ids.insert(entry.mod_id.to_lowercase())
-                {
-                    plan.blockers
-                        .push(format!("Duplicate mod: {}", entry.mod_id));
-                }
+                plan.target
+                    .entries
+                    .push(lock.resolve(id).map_err(HubError::Plan)?);
             }
             if !payloads.is_empty() {
                 return Err(HubError::Plan("Undeclared embedded payload".into()));
@@ -421,19 +415,12 @@ impl Hub {
     ) -> Result<()> {
         for (entry, locked) in plan.target.entries.iter().zip(&manifest.entries) {
             check_cancel(cancel)?;
-            if plan.pending.contains(&entry.mod_id) {
-                let src = temporary
-                    .resolve(&entry.mod_id, &entry.version)
-                    .ok_or(ProfileError::PlanChanged)?;
-                self.store
-                    .import_dir(&src, &entry.mod_id, &entry.version, &locked.source)
-                    .map_err(|e| HubError::Install(e.to_string()))?;
-            }
-            let (_, stored) =
-                verified(&self.store, &entry.mod_id, &entry.version).map_err(HubError::Plan)?;
-            if !locked.matches(&stored) {
-                return Err(ProfileError::PlanChanged.into());
-            }
+            publish_payload(
+                &self.store,
+                plan.pending.contains(&entry.mod_id).then_some(temporary),
+                &entry.mod_id,
+                locked,
+            )?;
         }
         check_cancel(cancel)?;
         let catalog = self.profile_catalog();
@@ -529,39 +516,4 @@ fn collect_payload(
             Ok((file.path.clone(), bytes))
         })
         .collect()
-}
-
-fn stage_local(
-    scratch: &Path,
-    store: &Store,
-    locked: &Locked,
-    files: Vec<(String, Vec<u8>)>,
-) -> Result<String> {
-    let id = format!("local.{}", &locked.sha256[..32]);
-    let root = scratch.join(&id);
-    fs::create_dir(&root).map_err(HubError::Io)?;
-    for dir in &locked.directories {
-        fs::create_dir_all(root.join(dir)).map_err(HubError::Io)?;
-    }
-    for (name, bytes) in files {
-        archive::validate_path(&name).map_err(HubError::Io)?;
-        let path = root.join(name);
-        let parent = path.parent().ok_or(ProfileError::PlanChanged)?;
-        fs::create_dir_all(parent).map_err(HubError::Io)?;
-        let mut file = fs::File::create_new(&path).map_err(HubError::Io)?;
-        io::Write::write_all(&mut file, &bytes).map_err(HubError::Io)?;
-    }
-    store
-        .import_dir(&root, &id, &locked.version, "local")
-        .map_err(|e| HubError::Plan(e.to_string()))?;
-    let entry = store
-        .read_entry(&id, &locked.version)
-        .ok_or(ProfileError::PlanChanged)?;
-    if !locked.matches(&entry) {
-        return Err(HubError::Plan(format!(
-            "{}: embedded SHA-256 mismatch",
-            locked.plugin
-        )));
-    }
-    Ok(id)
 }

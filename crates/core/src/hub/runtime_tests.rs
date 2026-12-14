@@ -85,6 +85,59 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn marker_failure_after_doorstop_commit_keeps_the_new_runtime_and_retries() {
+    let f = Fixture::new("runtime-commit");
+    let before = f.profile();
+    let first = f.runtime();
+    f.hub
+        .publish_v2_checked(Some(&before), &before, false, |plugins| {
+            let marker = plugins.ancestors().nth(3).unwrap().join("unselected");
+            fs::remove_file(&marker).unwrap();
+            fs::create_dir(marker).unwrap();
+            Ok(())
+        })
+        .unwrap();
+    let committed = f.runtime();
+    assert_ne!(committed, first);
+    assert!(
+        f.hub
+            .logs()
+            .entries()
+            .iter()
+            .any(|entry| { entry.contains("Runtime selected") && entry.contains("unselected") })
+    );
+
+    let catalog = profiles::catalog::ProfileCatalog::new(f.root.join("app"));
+    let install = f.hub.v2_installation().unwrap().unwrap();
+    let (id, current) = catalog.active_snapshot(&install, true).unwrap().unwrap();
+    assert_eq!(catalog.runtime_root(&install, &id), committed);
+    let in_history = || {
+        catalog
+            .all_runtimes(&install)
+            .unwrap()
+            .iter()
+            .any(|(runtime, _)| runtime == &id)
+    };
+    assert!(in_history());
+    assert!(
+        f.hub
+            .publish_v2(Some(&current), &current, || Ok(()))
+            .is_err()
+    );
+    assert_eq!(f.runtime(), committed);
+
+    let marker = committed.join("unselected");
+    fs::remove_dir(&marker).unwrap();
+    fs::write(&marker, b"").unwrap();
+    f.hub
+        .publish_v2(Some(&current), &current, || Ok(()))
+        .unwrap();
+    assert_ne!(f.runtime(), committed);
+    assert!(!marker.exists());
+    assert!(in_history());
+}
+
+#[test]
 fn toggles_reuse_files_and_carry_data_through_update_uninstall_and_rollback() {
     let mut f = Fixture::new("runtime-data");
     let first = f.plugins();

@@ -4,7 +4,7 @@ use crate::profiles::{Profile, ProfileError, generations::toggle};
 
 impl Hub {
     pub(super) fn toggle_entries(&self, before: &Profile, after: &Profile) -> Result<(), HubError> {
-        let _lock = self.thunderstore_apply_lock()?;
+        let _lock = self.deployment_lock()?;
         self.check_pending_install()?;
         let game = self.game_folder().ok_or(HubError::NoGameFolder)?;
         let _doorstop = toggle::doorstop_lock(&game)?;

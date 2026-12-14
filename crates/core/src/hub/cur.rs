@@ -171,7 +171,7 @@ impl Hub {
         mut import: impl FnMut(&Release) -> Result<(), HubError>,
     ) -> Result<(), HubError> {
         check_cancel(cancel)?;
-        let _lock = self.thunderstore_apply_lock()?;
+        let _lock = self.deployment_lock()?;
         self.ensure_game_closed()?;
         let (id, version) = confirmed
             .request

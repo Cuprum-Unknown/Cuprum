@@ -408,14 +408,13 @@ fn visible_version(row: &LocalModRow) -> Option<String> {
     use cuprum_core::version::HubVersion;
 
     let installed = row.item.installed_version.as_ref()?;
-    if row.can_update() {
-        if let Some(candidate) = row.item.expected_version.as_ref()
-            && let Some(current) = HubVersion::parse_external(installed)
-            && let Some(next) = HubVersion::parse_external(candidate)
-            && current < next
-        {
-            return Some(format!("{installed} → {candidate}"));
-        }
+    if row.can_update()
+        && let Some(candidate) = row.item.expected_version.as_ref()
+        && let Some(current) = HubVersion::parse_external(installed)
+        && let Some(next) = HubVersion::parse_external(candidate)
+        && current < next
+    {
+        return Some(format!("{installed} → {candidate}"));
     }
     Some(installed.clone())
 }

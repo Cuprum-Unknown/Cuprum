@@ -59,6 +59,12 @@ pub struct DoorstopLaunch {
     pub preloader: PathBuf,
 }
 
+#[must_use]
+pub(crate) struct SelectionCommit {
+    launch: DoorstopLaunch,
+    pub(crate) cleanup_error: Option<ProfileError>,
+}
+
 impl DoorstopLaunch {
     fn target(&self) -> Result<String, ProfileError> {
         let target = self
@@ -532,21 +538,14 @@ impl ProfileCatalog {
         installation_id: &str,
         selection: RuntimeSelection,
     ) -> Result<DoorstopLaunch, ProfileError> {
-        let state = self.load()?;
-        if !state.profiles.contains_key(&selection.profile_id) {
-            return Err(unknown("profile", &selection.profile_id));
-        }
-        let install = state.installation(installation_id)?;
-        let launch = self.resolve(installation_id, &install.game_root, &selection)?;
-        doorstop::select_checked(&install.game_root, &launch.target()?, None, || {
-            let root = self.runtime_root(installation_id, &selection.runtime_id);
-            if super::generations::toggle::pending(&self.app_data) || history::compacted(&root)? {
-                return Err(ProfileError::PlanChanged);
-            }
-            self.verify_runtime(installation_id, &selection.runtime_id)
-        })?;
-        history::mark_selected(&launch)?;
-        Ok(launch)
+        let previous = self.selected_launch(installation_id)?;
+        let commit = self.select_if_current_checked(
+            installation_id,
+            previous.as_ref(),
+            selection.clone(),
+            || self.verify_runtime(installation_id, &selection.runtime_id),
+        )?;
+        Ok(commit.launch)
     }
 
     pub(crate) fn select_if_current(
@@ -554,7 +553,7 @@ impl ProfileCatalog {
         installation_id: &str,
         expected: Option<&DoorstopLaunch>,
         selection: RuntimeSelection,
-    ) -> Result<(), ProfileError> {
+    ) -> Result<SelectionCommit, ProfileError> {
         self.select_if_current_checked(installation_id, expected, selection, || Ok(()))
     }
 
@@ -564,21 +563,18 @@ impl ProfileCatalog {
         expected: Option<&DoorstopLaunch>,
         selection: RuntimeSelection,
         check: impl FnOnce() -> Result<(), ProfileError>,
-    ) -> Result<(), ProfileError> {
+    ) -> Result<SelectionCommit, ProfileError> {
         let state = self.load()?;
         let install = state.installation(installation_id)?;
         if !state.profiles.contains_key(&selection.profile_id) {
             return Err(unknown("profile", &selection.profile_id));
         }
         let launch = self.resolve(installation_id, &install.game_root, &selection)?;
-        if let Some(old) = expected {
-            history::mark_selected(old)?;
-        }
-        let expected = expected.map(DoorstopLaunch::target).transpose()?;
+        let previous_target = expected.map(DoorstopLaunch::target).transpose()?;
         doorstop::select_checked(
             &install.game_root,
             &launch.target()?,
-            expected.as_deref(),
+            previous_target.as_deref(),
             || {
                 if super::generations::toggle::pending(&self.app_data)
                     || history::compacted(
@@ -587,10 +583,19 @@ impl ProfileCatalog {
                 {
                     return Err(ProfileError::PlanChanged);
                 }
-                check()
+                check()?;
+                // A pending runtime would disappear from history once Doorstop points elsewhere.
+                if let Some(old) = expected {
+                    history::mark_selected(old)?;
+                }
+                Ok(())
             },
         )?;
-        history::mark_selected(&launch)
+        // Doorstop has committed. Returning Err here would trigger pre-commit rollback.
+        Ok(SelectionCommit {
+            cleanup_error: history::mark_selected(&launch).err(),
+            launch,
+        })
     }
 
     pub fn selected_launch(

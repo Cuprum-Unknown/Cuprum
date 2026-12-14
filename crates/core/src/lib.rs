@@ -1,6 +1,7 @@
 //! Cuprum domain logic. No UI, no window state, no nsh dependency.
 
 mod atomic;
+mod legacy_package_deployment;
 
 pub mod adopt;
 pub mod bridge;

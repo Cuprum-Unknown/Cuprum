@@ -52,7 +52,7 @@ impl Hub {
         item: &InstalledMod,
         confirmation: Option<&DeleteDrift>,
     ) -> Result<usize, HubError> {
-        let _lock = self.thunderstore_apply_lock()?;
+        let _lock = self.deployment_lock()?;
         self.require_generation_deployment()?;
         if self.game_running()? {
             return Err(HubError::GameRunning);
@@ -141,7 +141,7 @@ impl Hub {
         // Keep the selected snapshot authoritative if recording the prior entries fails.
         catalog.set_entries(profile_id, ProfileCatalog::entries_from(&before.profile))?;
         let runtime_id = staged.publish()?;
-        catalog.select_if_current_checked(
+        let commit = catalog.select_if_current_checked(
             installation,
             Some(&before.launch),
             RuntimeSelection {
@@ -150,6 +150,7 @@ impl Hub {
             },
             recheck,
         )?;
+        self.report_selection(commit);
         Ok(())
     }
 }

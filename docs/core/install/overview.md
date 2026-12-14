@@ -2,7 +2,7 @@
 
 ## 职责
 
-负责解包到 staging、归档布局与归属规则、BepInEx 本体的检测与安装计划。普通模组由 `packages` 入 Store 并按档案部署。`install/layout.rs` 持有普通包载荷和 `UpgradePlan` 共用的归档布局规则，`install/plan.rs` 处理目标和归属冲突。
+负责解包到 staging、归档布局与归属规则、BepInEx 本体的检测与安装计划。普通模组由 `packages` 入 Store，由 Hub 的部署协调器按档案发布与激活。`install/layout.rs` 持有普通包载荷和 `UpgradePlan` 共用的归档布局规则，`install/plan.rs` 处理目标和归属冲突。
 
 BepInEx 本体使用专用的 `plan_install` 生成计划，经 `Hub::apply_install` 执行。Bridge 用 `plan_payload` 生成计划并调用 `apply_upgrade`。
 

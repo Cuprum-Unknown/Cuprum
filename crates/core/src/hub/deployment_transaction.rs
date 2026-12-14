@@ -9,7 +9,24 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::{fs, path::PathBuf};
 
+mod runtime;
+
 impl Hub {
+    pub(super) fn deployment_lock(&self) -> Result<fs::File, HubError> {
+        // Keep the original filename so all processes contend for the same lock.
+        let file = fs::File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.app_data.join("Thunderstore.lock"))
+            .map_err(HubError::Io)?;
+        file.try_lock()
+            .map_err(std::io::Error::from)
+            .map_err(HubError::Io)?;
+        Ok(file)
+    }
+
     pub(in crate::hub) fn commit_generation(
         &self,
         deployment: &GenerationStore,
@@ -79,7 +96,7 @@ impl Hub {
         if !self.joint_recovery_pending() {
             return Ok(());
         }
-        let _lock = self.thunderstore_apply_lock()?;
+        let _lock = self.deployment_lock()?;
         if profiles::generations::toggle::pending(&self.app_data) {
             self.recover_toggle()?;
             if !self.joint_recovery_pending() {

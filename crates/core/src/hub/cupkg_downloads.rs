@@ -67,7 +67,7 @@ impl Hub {
                     )));
                 }
                 ready.pending.insert(id.clone());
-                locked.resolve(id)
+                locked.resolve(id).map_err(HubError::Plan)?
             } else {
                 resolved.next().ok_or(ProfileError::PlanChanged)?.clone()
             };
@@ -78,7 +78,7 @@ impl Hub {
         }
         check_cancel(cancel)?;
         self.preflight_cupkg(&ready, scratch, temporary)?;
-        let _lock = self.thunderstore_apply_lock()?;
+        let _lock = self.deployment_lock()?;
         self.cupkg_plan(&plan.path, plan.request.clone(), None)?
             .check(plan)?;
         self.publish_cupkg(&ready, manifest, temporary, cancel)

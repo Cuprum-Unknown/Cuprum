@@ -44,7 +44,7 @@ impl Hub {
         cancel: Option<&std::sync::atomic::AtomicBool>,
     ) -> Result<(), HubError> {
         check_cancel(cancel)?;
-        let _lock = self.thunderstore_apply_lock()?;
+        let _lock = self.deployment_lock()?;
         self.require_generation_deployment()?;
         if self.game_running()? {
             return Err(HubError::GameRunning);

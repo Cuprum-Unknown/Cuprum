@@ -57,19 +57,8 @@ pub(crate) fn read(index: &Path, key: &str) -> io::Result<Vec<u8>> {
         return Err(invalid(&path, "metapack SHA-256 mismatch"));
     }
 
-    #[derive(Deserialize)]
-    struct Manifest {
-        format: u32,
-        entries: Vec<Entry>,
-    }
-    #[derive(Deserialize)]
-    struct Entry {
-        embedded: bool,
-    }
-    let manifest: Manifest = parse_object(&path, &bytes)?;
-    if manifest.format != 1 || manifest.entries.iter().any(|entry| entry.embedded) {
-        return Err(invalid(&path, "expected a plain .cupkg v1 without embeds"));
-    }
+    crate::profiles::cupkg::validate_reference_manifest(&bytes)
+        .map_err(|reason| invalid(&path, &reason))?;
     Ok(bytes)
 }
 

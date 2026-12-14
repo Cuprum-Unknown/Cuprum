@@ -211,7 +211,7 @@ impl Hub {
     }
 
     pub fn apply_store_gc(&self, confirmed: &StoreGcPlan) -> Result<usize, HubError> {
-        let _lock = self.thunderstore_apply_lock()?;
+        let _lock = self.deployment_lock()?;
         let _guards = self
             .profile_catalog()
             .load()?

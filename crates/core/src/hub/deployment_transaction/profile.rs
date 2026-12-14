@@ -11,7 +11,7 @@ impl Hub {
         expected_before: &Profile,
         after: &Profile,
     ) -> Result<(), HubError> {
-        let _lock = self.thunderstore_apply_lock()?;
+        let _lock = self.deployment_lock()?;
         self.apply_generation_profile_change_locked(expected_before, after)
     }
 
@@ -30,7 +30,7 @@ impl Hub {
         &self,
         plan: &PackagePlan,
     ) -> Result<packages::PackageReport, HubError> {
-        let _lock = self.thunderstore_apply_lock()?;
+        let _lock = self.deployment_lock()?;
         if self.game_running()? {
             return Err(HubError::GameRunning);
         }
@@ -191,7 +191,7 @@ impl Hub {
         name: &str,
         confirmed: &[profiles::ApplyOp],
     ) -> Result<profiles::ApplyReport, HubError> {
-        let _lock = self.thunderstore_apply_lock()?;
+        let _lock = self.deployment_lock()?;
         if self.game_running()? {
             return Err(HubError::GameRunning);
         }
@@ -387,7 +387,7 @@ impl Hub {
         generation: &str,
         confirmed: &Profile,
     ) -> Result<(), HubError> {
-        let _lock = self.thunderstore_apply_lock()?;
+        let _lock = self.deployment_lock()?;
         let installation = self.v2_installation()?.ok_or_else(changed)?;
         let (_, active) = self.active_runtime(true)?.ok_or_else(changed)?;
         let catalog = self.profile_catalog();

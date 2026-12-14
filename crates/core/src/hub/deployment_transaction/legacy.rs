@@ -116,7 +116,7 @@ impl Hub {
     }
 
     pub fn apply_profile_setup(&self, confirmed: &ProfileSetupPlan) -> Result<(), HubError> {
-        let _lock = self.thunderstore_apply_lock()?;
+        let _lock = self.deployment_lock()?;
         if self.game_running()? {
             return Err(HubError::GameRunning);
         }
@@ -181,7 +181,8 @@ impl Hub {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
             Err(error) => return Err(HubError::Io(error)),
         };
-        let before = packages::active_or_default(&self.profiles, &self.links)?;
+        let before =
+            crate::legacy_package_deployment::active_or_default(&self.profiles, &self.links)?;
         let inventory = if missing_plugins {
             BTreeMap::new()
         } else {
@@ -302,7 +303,7 @@ impl Hub {
     }
 
     pub fn apply_legacy_migration(&self, confirmed: &LegacyMigrationPlan) -> Result<(), HubError> {
-        let _lock = self.thunderstore_apply_lock()?;
+        let _lock = self.deployment_lock()?;
         if self.game_running()? {
             return Err(HubError::GameRunning);
         }
