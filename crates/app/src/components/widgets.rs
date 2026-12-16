@@ -164,17 +164,21 @@ pub fn text_input(zoom: &Signal<u8>) -> Input {
         .text_size(scaled(zoom, 12.0))
         .h(scaled(zoom, 24.0))
         .px(scaled(zoom, 6.0))
-        .bg(theme_color(SURFACE_RAISED))
+        .bg(theme_color_with(control_surface))
         .border(scaled(zoom, 1.0))
-        .border_color(theme_color(BORDER))
+        .border_color(theme_color_with(control_edge))
         .text_color(theme_color(TEXT))
+}
+
+fn control_surface() -> ColorRole {
+    if is_patina() { SURFACE } else { SURFACE_RAISED }
 }
 
 fn button_frame(z: &Signal<u8>, label: Text) -> Text {
     label
         .px(scaled(z, 10.0))
         .py(scaled(z, 4.0))
-        .bg(theme_color(SURFACE_RAISED))
+        .bg(theme_color_with(control_surface))
         .border(scaled(z, 1.0))
         .flex_shrink_0()
 }
@@ -185,14 +189,14 @@ pub fn action_menu(z: &Signal<u8>, label: impl IntoReactive<SharedString>) -> Me
         .align(Align::End)
         .offset(scaled(&z, 4.0))
         .popup_style(move |s| {
-            s.bg(theme_color(SURFACE_RAISED))
+            s.bg(theme_color_with(control_surface))
                 .border(scaled(&z, 1.0))
                 .border_color(theme_color(BORDER))
         })
         .trigger(
             button(&z, label, false, || {})
                 .text_color(theme_color(TEXT))
-                .border_color(theme_color(BORDER)),
+                .border_color(theme_color_with(control_edge)),
         )
 }
 
@@ -211,8 +215,47 @@ pub fn choice_button(
     selected: impl Fn() -> bool + Clone + 'static,
     on_press: impl Fn() + 'static,
 ) -> Text {
+    styled_choice(ChoiceStyle::Plain, z, label, selected, on_press)
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum ChoiceStyle {
+    Plain,
+    Setting,
+    Category,
+}
+
+impl ChoiceStyle {
+    fn colors(self, selected: bool) -> (ColorRole, ColorRole) {
+        let fill = match (self, is_patina(), selected) {
+            (Self::Category, _, true) | (_, true, true) => ACCENT_SURFACE,
+            (Self::Category, _, false) => SURFACE,
+            (Self::Setting, true, false) => SURFACE_RAISED,
+            _ => control_surface(),
+        };
+        let edge = if is_patina() && !matches!(self, Self::Category) {
+            fill
+        } else if selected && !is_patina() {
+            ACCENT
+        } else {
+            BORDER_DIM
+        };
+        (fill, edge)
+    }
+}
+
+pub fn styled_choice(
+    style: ChoiceStyle,
+    z: &Signal<u8>,
+    label: impl IntoReactive<SharedString>,
+    selected: impl Fn() -> bool + Clone + 'static,
+    on_press: impl Fn() + 'static,
+) -> Text {
     let color = selected.clone();
     let border = selected.clone();
+    let fill = selected.clone();
+    let underline = selected.clone();
+    let hover = selected.clone();
     let label = pix_c(
         label,
         12.0,
@@ -220,10 +263,26 @@ pub fn choice_button(
         z,
     );
     states(button_frame(z, label))
-        .border_color(theme_color_with(
-            move || if border() { ACCENT } else { BORDER_DIM },
-        ))
-        .hover(|s| s.bg(theme_color(ACCENT_SURFACE)))
+        .bg(theme_color_with(move || style.colors(fill()).0))
+        .border_color(theme_color_with(move || style.colors(border()).1))
+        .border_b_color(theme_color_with(move || {
+            if underline() {
+                ACCENT
+            } else {
+                style.colors(false).1
+            }
+        }))
+        .hover(move |s| {
+            s.bg(theme_color_with(move || {
+                if !is_patina() {
+                    ACCENT_SURFACE
+                } else if hover() {
+                    ACCENT_PRESS
+                } else {
+                    BG
+                }
+            }))
+        })
         .focus_visible(focus_ring(z))
         .active(|s| s.translate_y(px(PRESS_SHIFT)))
         .cursor(Cursor::Pointer)
@@ -246,11 +305,9 @@ pub fn button(
             &z,
             pix(label, 12.0, if enabled { TEXT } else { TEXT_DIM }, &z),
         )
-        .border_color(if enabled {
-            theme_color(BORDER)
-        } else {
-            theme_color(BORDER_DIM)
-        }),
+        .border_color(theme_color_with(move || {
+            if enabled { control_edge() } else { BORDER_DIM }
+        })),
     );
     if enabled {
         button = button
@@ -268,6 +325,37 @@ pub fn button(
             .on_press(on_press);
     }
     button
+}
+
+pub fn primary_button(
+    zoom: &Signal<u8>,
+    label: impl IntoReactive<SharedString>,
+    enabled: bool,
+    on_press: impl Fn() + 'static,
+) -> Text {
+    let control = button(zoom, label, enabled, on_press);
+    if !enabled {
+        return control;
+    }
+    control
+        .bg(theme_color_with(|| {
+            if is_patina() { WARN } else { SURFACE_RAISED }
+        }))
+        .border_color(theme_color_with(|| if is_patina() { WARN } else { BORDER }))
+        .text_color(theme_color_with(
+            || if is_patina() { SURFACE } else { TEXT },
+        ))
+        .hover(|s| {
+            s.bg(theme_color_with(|| {
+                if is_patina() { TEXT } else { ACCENT_SURFACE }
+            }))
+            .border_color(theme_color_with(|| if is_patina() { TEXT } else { ACCENT }))
+        })
+        .focus_visible(|s| {
+            s.ring_color(theme_color_with(
+                || if is_patina() { SURFACE } else { ACCENT },
+            ))
+        })
 }
 
 pub fn danger_button(
@@ -328,4 +416,24 @@ pub fn spinner(zoom: &Signal<u8>) -> View {
         );
     }
     dots
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn patina_distinguishes_settings_from_plain_tabs() {
+        let runtime = nsh_core::element::reactive::Runtime::default();
+        let _entered = runtime.enter();
+        apply_theme(Theme::Patina.palette(None));
+        assert!(ChoiceStyle::Setting.colors(false) == (SURFACE_RAISED, SURFACE_RAISED));
+        assert!(ChoiceStyle::Category.colors(false) == (SURFACE, BORDER_DIM));
+        assert!(ChoiceStyle::Plain.colors(false) == (SURFACE, SURFACE));
+        assert!(ChoiceStyle::Setting.colors(true).0 == ACCENT_SURFACE);
+
+        apply_theme(Theme::Copper.palette(None));
+        assert!(ChoiceStyle::Setting.colors(false) == ChoiceStyle::Plain.colors(false));
+        assert!(ChoiceStyle::Category.colors(true) == (ACCENT_SURFACE, ACCENT));
+    }
 }

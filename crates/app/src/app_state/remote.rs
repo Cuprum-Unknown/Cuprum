@@ -17,6 +17,7 @@ pub enum RemoteFilter {
     All,
     Installed,
     Missing,
+    Updates,
 }
 
 impl RemoteFilter {
@@ -25,6 +26,7 @@ impl RemoteFilter {
             Self::All => true,
             Self::Installed => row.is_installed(),
             Self::Missing => !row.is_installed(),
+            Self::Updates => row.has_update(),
         }
     }
 }
@@ -53,6 +55,22 @@ impl RemoteRow {
                 .thunderstore
                 .as_ref()
                 .is_some_and(|entry| entry.has_nsfw_content)
+    }
+
+    pub fn has_update(&self) -> bool {
+        self.thunderstore
+            .as_ref()
+            .and_then(|package| package.versions.first())
+            .is_some_and(|version| self.is_upgrade(&version.version_number))
+    }
+
+    pub fn is_upgrade(&self, target: &str) -> bool {
+        use cuprum_core::version::HubVersion;
+        self.thunderstore_version
+            .as_deref()
+            .and_then(HubVersion::parse)
+            .zip(HubVersion::parse(target))
+            .is_some_and(|(installed, available)| available > installed)
     }
 
     pub fn is_installed(&self) -> bool {

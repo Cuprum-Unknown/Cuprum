@@ -24,19 +24,16 @@ pub(super) fn catalogue_card(
     } else {
         tile_summary(&z, row, ui)
     };
-    let anchor = element_ref();
+
     let selected = move || {
         browse
             .detail
             .id
             .with(|id| row.with(|item| id.as_ref() == Some(&item.id)))
     };
-    let trigger = summary
-        .element_ref(&anchor)
-        .focusable(true)
-        .on_layout(move |_: &Bounds<Points>| {
-            row.with(|item| browse.detail.restore_row(&item.id, anchor))
-        })
+    let trigger = browse
+        .detail
+        .row(summary, row.with(|item| item.id.clone()))
         .role(AccessibilityRole::Button)
         .label(move || row.get().name)
         .accessibility_state(move || AccessibilityState {
@@ -46,24 +43,24 @@ pub(super) fn catalogue_card(
         })
         .cursor(Cursor::Pointer)
         .hover(|s| s.bg(theme_color(SURFACE_RAISED)))
-        .focus_visible(focus_ring(&z))
-        .on_press(move || browse.detail.open(row.get().id, anchor));
+        .focus_visible(focus_ring(&z));
     view()
         .flex_col()
         .min_w(px(0.0))
-        .bg(theme_color(SURFACE))
+        .bg(theme_color_with(move || {
+            if selected() { ACCENT_SURFACE } else { SURFACE }
+        }))
         .border(scaled(&z, 1.0))
         .border_color(theme_color_with(move || {
             if selected() { ACCENT } else { BORDER_DIM }
         }))
-        .child(card_menu(ui, browse, row, anchor).trigger(trigger))
+        .child(card_menu(ui, browse, row).trigger(trigger))
 }
 
 fn card_menu(
     ui: &Ui,
     browse: Browse,
     row: ReadSignal<NexusModRow>,
-    anchor: ElementRef,
 ) -> nsh_base::ContextMenuElement {
     let z = ui.zoom;
     let key = ui.nexus_key_saved;
@@ -79,7 +76,7 @@ fn card_menu(
                 .border_color(theme_color(BORDER_DIM))
         })
         .child(context_action(&z, "common.details", move || {
-            browse.detail.open(row.get().id, anchor)
+            browse.detail.open(row.with(|item| item.id.clone()))
         }))
         .child(
             menu_item()
@@ -175,7 +172,27 @@ fn tile_summary(z: &Signal<u8>, row: ReadSignal<NexusModRow>, ui: &Ui) -> View {
                     )
                     .truncate(),
                 )
-                .child(badges(z, move || row.get())),
+                .child(
+                    pix(
+                        move || {
+                            row.with(|item| {
+                                item.description
+                                    .trim()
+                                    .lines()
+                                    .next()
+                                    .unwrap_or_default()
+                                    .to_owned()
+                            })
+                        },
+                        11.0,
+                        TEXT_MUTED,
+                        z,
+                    )
+                    .number_of_lines(2u32)
+                    .text_overflow(nsh_core::EllipsizeMode::Tail)
+                    .h(scaled(z, 30.0)),
+                )
+                .child(badges(z, row)),
         )
 }
 
@@ -232,7 +249,7 @@ fn list_summary(z: &Signal<u8>, row: ReadSignal<NexusModRow>, ui: &Ui) -> View {
                     .truncate(),
                 ),
         )
-        .child(badges(z, move || row.get()))
+        .child(badges(z, row).max_w(percentage(0.4)))
 }
 
 enum CoverSize {
@@ -250,7 +267,7 @@ fn cover(
     let (height, fit) = match size {
         CoverSize::Tile => (101.0, ResizeMode::Cover),
         CoverSize::Thumb => (43.0, ResizeMode::Cover),
-        CoverSize::Detail => (60.0, ResizeMode::Contain),
+        CoverSize::Detail => (156.0, ResizeMode::Contain),
     };
     catalogue_cover(z, source, ui, view().h(scaled(z, height)), fit)
 }
@@ -263,29 +280,13 @@ pub(super) fn catalogue_cover(
     fit: ResizeMode,
 ) -> View {
     let z = *z;
-    let ui = ui.clone();
-    let path = computed(move || source().and_then(|source| ui.catalogue_cover_path(&source)));
-    let failed = signal(None::<String>);
+    let artwork = Artwork::new(ui, source);
     slot.w_full()
         .flex_shrink_0()
         .overflow_hidden()
         .bg(theme_color(SURFACE_RAISED))
         .child(
-            when(
-                move || {
-                    path.get()
-                        .is_some_and(|uri| failed.get().as_ref() != Some(&uri))
-                },
-                move || {
-                    image(move || ImageSrc::from(path.get().unwrap_or_default()))
-                        .absolute()
-                        .w_full()
-                        .h_full()
-                        .object_fit(fit)
-                        .on_error(move |_: &str| failed.set(path.get()))
-                },
-            )
-            .otherwise(move || {
+            when(move || artwork.available(), move || artwork.image(fit)).otherwise(move || {
                 view()
                     .absolute()
                     .w_full()
@@ -297,26 +298,68 @@ pub(super) fn catalogue_cover(
         )
 }
 
-fn badges(z: &Signal<u8>, row: impl Fn() -> NexusModRow + Copy + 'static) -> View {
+#[derive(Clone, Copy)]
+struct Artwork {
+    path: Memo<Option<String>>,
+    failed: Signal<Option<String>>,
+}
+
+impl Artwork {
+    fn new(ui: &Ui, source: impl Fn() -> Option<String> + 'static) -> Self {
+        let ui = ui.clone();
+        Self {
+            path: computed(move || source().and_then(|source| ui.catalogue_cover_path(&source))),
+            failed: signal(None),
+        }
+    }
+
+    fn available(self) -> bool {
+        self.path
+            .with(|path| path.is_some() && self.failed.with(|failed| failed != path))
+    }
+
+    fn image(self, fit: ResizeMode) -> impl IntoElement {
+        image(move || ImageSrc::from(self.path.get().unwrap_or_default()))
+            .absolute()
+            .w_full()
+            .h_full()
+            .object_fit(fit)
+            .on_error(move |_: &str| self.failed.set(self.path.get()))
+    }
+}
+
+fn badges(z: &Signal<u8>, row: ReadSignal<NexusModRow>) -> View {
     let z = *z;
     view()
         .flex_row()
-        .flex_wrap()
+        .min_w(px(0.0))
         .gap(scaled(&z, 5.0))
+        .child(
+            pix_c(
+                move || {
+                    row.with(|item| {
+                        if let (Some(ModStatus::OutOfDate), Some(installed)) =
+                            (item.status, &item.installed_version)
+                        {
+                            t!(
+                                "browser.upgrade",
+                                installed = installed,
+                                version = &item.version
+                            )
+                        } else {
+                            format!("{} · {}", item.version, t!(item.state_key()))
+                        }
+                    })
+                },
+                10.0,
+                theme_color_with(move || state_color(row.with(|item| item.status), TEXT_MUTED)),
+                &z,
+            )
+            .truncate(),
+        )
         .child(when(
-            move || row().status.is_some(),
-            move || {
-                pix_c(
-                    move || t!(row().state_key()),
-                    10.0,
-                    theme_color_with(move || state_color(row().status, TEXT_MUTED)),
-                    &z,
-                )
-            },
-        ))
-        .child(when(
-            move || row().adult,
-            move || pix("18+", 10.0, REQUEST, &z),
+            move || row.with(|item| item.adult),
+            move || pix(move || t!("nexus.adult_badge"), 10.0, REQUEST, &z),
         ))
 }
 

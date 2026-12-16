@@ -2,17 +2,17 @@
 
 use crate::components::{button, focus_ring, rise_in, scaled};
 use crate::palette::*;
+use crate::shell::keyboard::{FocusList, captures};
 use nsh_core::prelude::*;
 
 #[derive(Clone, Copy)]
 pub(super) struct DetailSelection {
     pub id: Signal<Option<String>>,
     visible: Signal<bool>,
-    return_to: Signal<Option<String>>,
-    trigger: Signal<Option<ElementRef>>,
-    list_fallback: ElementRef,
-    return_to_list: Signal<bool>,
-    focus_detail: Signal<bool>,
+    pub focus: FocusList,
+    pub columns: Signal<u16>,
+    back_button: ElementRef,
+    returning: Signal<bool>,
 }
 
 impl DetailSelection {
@@ -20,21 +20,18 @@ impl DetailSelection {
         Self {
             id: signal(None),
             visible: signal(false),
-            return_to: signal(None),
-            trigger: signal(None),
-            list_fallback: element_ref(),
-            return_to_list: signal(false),
-            focus_detail: signal(false),
+            focus: FocusList::new(),
+            columns: signal(1),
+            back_button: element_ref(),
+            returning: signal(false),
         }
     }
 
-    pub fn open(self, id: String, trigger: ElementRef) {
-        self.return_to.set(None);
-        self.return_to_list.set(false);
-        self.trigger.set(Some(trigger));
-        self.focus_detail.set(true);
+    pub fn open(self, id: String) {
+        self.returning.set(false);
         self.id.set(Some(id));
         self.visible.set(true);
+        self.back_button.focus();
     }
 
     pub fn current(self) -> Option<String> {
@@ -43,36 +40,63 @@ impl DetailSelection {
 
     pub fn clear(self) {
         self.visible.set(false);
-        self.return_to.set(None);
-        self.return_to_list.set(false);
-        self.trigger.set(None);
-        self.focus_detail.set(false);
         self.id.set(None);
+        self.returning.set(false);
     }
 
-    pub(super) fn back(self, wide: bool, in_results: bool) {
-        self.return_to.set(if !wide && in_results {
-            self.id.get_untracked()
-        } else {
-            None
-        });
-        self.return_to_list.set(!wide && !in_results);
+    pub(super) fn back(self) {
         self.visible.set(false);
-        self.focus_detail.set(false);
-        if wide {
-            let trigger = self.trigger.get_untracked().filter(|_| in_results);
-            trigger.unwrap_or(self.list_fallback).focus();
+        self.returning.set(true);
+    }
+
+    fn restore_focus(self) {
+        if self.returning.get() {
+            after_answer(move || {
+                if !self.returning.get_untracked() {
+                    return;
+                }
+                self.returning.set(false);
+                if let Some(id) = self.id.get_untracked().filter(|id| self.focus.contains(id)) {
+                    self.focus.focus(&id);
+                } else {
+                    self.focus.fallback.focus();
+                }
+            });
         }
     }
 
-    pub fn restore_row(self, id: &str, trigger: ElementRef) {
-        if self.id.get_untracked().as_deref() == Some(id) {
-            self.trigger.set(Some(trigger));
-        }
-        if self.return_to.get_untracked().as_deref() == Some(id) {
-            self.return_to.set(None);
-            trigger.focus();
-        }
+    pub fn row(self, row: View, id: String) -> View {
+        let anchor = self.focus.register(&id);
+        let target = id.clone();
+        let activate = id.clone();
+        row.element_ref(&anchor)
+            .focusable(true)
+            .on_layout(move |_: &Bounds<Points>| {
+                if self.visible.get_untracked() && self.id.get_untracked().as_ref() == Some(&target)
+                {
+                    self.focus.reveal(anchor);
+                }
+            })
+            .on_press(move || self.open(activate.clone()))
+            .capture_keys(captures(&[
+                "left", "right", "up", "down", "home", "end", "escape",
+            ]))
+            .on_key_down(move |event: &KeyEvent| {
+                if !event.default_prevented {
+                    return;
+                }
+                let stride = self.columns.get_untracked() as isize;
+                match event.key.as_str() {
+                    "ArrowLeft" => self.focus.step(&id, -1),
+                    "ArrowRight" => self.focus.step(&id, 1),
+                    "ArrowUp" => self.focus.step(&id, -stride),
+                    "ArrowDown" => self.focus.step(&id, stride),
+                    "Home" => self.focus.edge(false),
+                    "End" => self.focus.edge(true),
+                    "Escape" if self.visible.get_untracked() => self.back(),
+                    _ => {}
+                }
+            })
     }
 }
 
@@ -83,17 +107,13 @@ mod tests {
     #[component]
     fn Probe() -> impl IntoElement {
         let selection = DetailSelection::new();
-        let trigger = element_ref();
-        selection.open("package".into(), trigger);
+        selection.open("package".into());
         assert_eq!(selection.current().as_deref(), Some("package"));
-        selection.back(false, true);
+        selection.back();
         assert!(selection.current().is_none());
-        assert_eq!(selection.return_to.get().as_deref(), Some("package"));
-        assert!(!selection.return_to_list.get());
-        selection.open("removed".into(), trigger);
-        selection.back(false, false);
-        assert!(selection.return_to.get().is_none());
-        assert!(selection.return_to_list.get());
+        assert_eq!(selection.id.get().as_deref(), Some("package"));
+        selection.clear();
+        assert!(selection.id.get().is_none());
         ran();
         view()
     }
@@ -105,7 +125,7 @@ mod tests {
     }
 
     #[test]
-    fn narrow_back_targets_the_original_row_or_results() {
+    fn back_retains_identity_until_results_change() {
         let mut core = nsh_core::Core::new(nsh_core::ApproxTextEngine, size(px(320.0), px(480.0)));
         core.mount_root(&nsh_core::element::Root::of::<Probe>());
         core.commit();
@@ -117,12 +137,18 @@ pub(super) fn split_view(
     z: Signal<u8>,
     wide: Memo<bool>,
     selection: DetailSelection,
-    in_results: Memo<bool>,
     has_detail: impl Fn() -> bool + Clone + 'static,
     list: impl Fn() -> View + 'static,
     detail: impl Fn() -> View + 'static,
 ) -> View {
     let list_detail = has_detail.clone();
+    let present = has_detail.clone();
+    effect(move || {
+        if selection.current().is_some() && !present() {
+            selection.back();
+        }
+    });
+    effect(move || selection.restore_focus());
     view()
         .flex_row()
         .flex_1()
@@ -133,24 +159,20 @@ pub(super) fn split_view(
             move || wide.get() || !list_detail(),
             move || {
                 list()
+                    .flex_grow(35.0)
                     .focusable(true)
                     .focus_visible(focus_ring(&z))
                     .label(move || t!("browser.results"))
-                    .element_ref(&selection.list_fallback)
-                    .on_layout(move |_: &Bounds<Points>| {
-                        if selection.return_to_list.get_untracked() {
-                            selection.return_to_list.set(false);
-                            selection.list_fallback.focus();
-                        }
-                    })
+                    .element_ref(&selection.focus.fallback)
             },
         ))
         .child(when(has_detail, move || {
-            let back = element_ref();
-            let can_focus = selection.focus_detail;
+            let back = selection.back_button;
+            let first = std::cell::Cell::new(true);
             view()
                 .flex_col()
                 .flex_1()
+                .flex_grow(65.0)
                 .min_w(px(0.0))
                 .min_h(px(0.0))
                 .bg(theme_color(SURFACE))
@@ -160,23 +182,22 @@ pub(super) fn split_view(
                 .on_key_down(move |event: &KeyEvent| {
                     if !event.default_prevented && event.key.as_str().eq_ignore_ascii_case("escape")
                     {
-                        selection.back(wide.get_untracked(), in_results.get_untracked());
+                        selection.back();
                     }
                 })
                 .child(
-                    view().p(scaled(&z, 8.0)).child(
+                    view().flex_row().p(scaled(&z, 6.0)).child(
                         button(
                             &z,
                             move || t!("browser.back"),
                             true,
                             move || {
-                                selection.back(wide.get_untracked(), in_results.get_untracked());
+                                selection.back();
                             },
                         )
                         .element_ref(&back)
                         .on_layout(move |_: &Bounds<Points>| {
-                            if can_focus.get_untracked() {
-                                can_focus.set(false);
+                            if first.replace(false) {
                                 back.focus();
                             }
                         }),
@@ -184,4 +205,14 @@ pub(super) fn split_view(
                 )
                 .child(detail())
         }))
+}
+
+pub(super) fn reading_pane(compact: bool, header: View, body: View) -> View {
+    let pane = view().flex_col().flex_1().min_w(px(0.0)).min_h(px(0.0));
+    let reading = scroll().flex_1().min_h(px(0.0)).scrollbar(true);
+    if compact {
+        pane.child(reading.child(view().flex_col().min_w(px(0.0)).child(header).child(body)))
+    } else {
+        pane.child(header).child(reading.child(body))
+    }
 }

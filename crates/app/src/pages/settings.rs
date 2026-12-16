@@ -13,7 +13,7 @@ use nsh_core::EllipsizeMode;
 use nsh_core::prelude::*;
 
 use crate::app_state::Ui;
-use crate::components::{button, choice_button, pix, rise_in, scaled, text_input};
+use crate::components::{ChoiceStyle, button, pix, rise_in, scaled, styled_choice, text_input};
 use crate::palette::*;
 
 type Category = (&'static str, fn(&Ui) -> View);
@@ -40,21 +40,13 @@ pub fn settings(ui: &Ui) -> impl IntoElement {
     let mut tabs = actions(&z);
     let mut content = view().flex_col().min_w(px(0.0));
     for (index, (label, render)) in CATEGORIES.into_iter().enumerate() {
-        tabs = tabs.child(
-            choice_button(
-                &z,
-                move || t!(label),
-                move || selected.get() == index,
-                move || selected.set(index),
-            )
-            .bg(theme_color_with(move || {
-                if selected.get() == index {
-                    ACCENT_SURFACE
-                } else {
-                    SURFACE
-                }
-            })),
-        );
+        tabs = tabs.child(styled_choice(
+            ChoiceStyle::Category,
+            &z,
+            move || t!(label),
+            move || selected.get() == index,
+            move || selected.set(index),
+        ));
         let ui = ui.clone();
         content = content.child(when(move || selected.get() == index, move || render(&ui)));
     }

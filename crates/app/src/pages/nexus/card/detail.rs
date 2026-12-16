@@ -1,68 +1,74 @@
 //! Nexus summary, download actions and display-only description.
 
-use super::{CoverSize, copy_link, cover, state_color};
+use super::{Artwork, CoverSize, copy_link, cover, state_color};
 use crate::app_state::{NexusModRow, Ui};
-use crate::components::{PIXEL_FONT, action_menu, action_menu_item, button, pix, pix_c, scaled};
+use crate::components::{
+    PIXEL_FONT, action_menu, action_menu_item, button, pix, pix_c, primary_button, scaled,
+};
 use crate::pages::nexus::markup::description;
 use crate::palette::*;
 use nsh_base::text_view;
 use nsh_core::prelude::*;
 
-pub(in crate::pages::nexus) fn detail_panel(ui: &Ui, row: ReadSignal<NexusModRow>) -> View {
+pub(in crate::pages::nexus) fn detail_panel(
+    ui: &Ui,
+    row: ReadSignal<NexusModRow>,
+    wide: Memo<bool>,
+    compact: Memo<bool>,
+) -> View {
+    let ui = ui.clone();
     view()
         .flex_col()
         .flex_1()
-        .min_w(px(0.0))
         .min_h(px(0.0))
-        .child(summary(ui, row))
-        .child(
-            scroll()
-                .flex_1()
-                .min_h(px(0.0))
-                .scrollbar(true)
-                .child(body(ui, row)),
-        )
+        .min_w(px(0.0))
+        .child(dynamic(move || {
+            super::super::layout::reading_pane(
+                compact.get(),
+                summary(&ui, row, wide),
+                body(&ui, row, wide),
+            )
+        }))
 }
 
-fn summary(ui: &Ui, row: ReadSignal<NexusModRow>) -> View {
+fn summary(ui: &Ui, row: ReadSignal<NexusModRow>, wide: Memo<bool>) -> View {
     let z = ui.zoom;
-    view()
+    let artwork = Artwork::new(ui, move || row.with(|item| item.cover.clone()));
+    let width = signal(0.0_f32);
+    let show_art = computed(move || {
+        !wide.get() && width.get() >= 285.0 * f32::from(z.get()) && artwork.available()
+    });
+    let info = view()
         .flex_col()
-        .gap(scaled(&z, 6.0))
-        .child(
-            view()
-                .flex_col()
-                .flex_1()
-                .min_w(scaled(&z, 128.0))
-                .gap(scaled(&z, 4.0))
-                .child(pix(
-                    move || row.with(|item| item.name.clone()),
-                    15.0,
-                    TEXT,
-                    &z,
-                ))
-                .child(pix(
-                    move || {
-                        row.with(|item| {
-                            t!(
-                                "nexus.detail_meta",
-                                author = &item.author,
-                                version = &item.version
-                            )
-                        })
-                    },
-                    11.0,
-                    TEXT_MUTED,
-                    &z,
-                ))
-                .child(pix_c(
-                    move || row.with(installation_status),
-                    11.0,
-                    theme_color_with(move || state_color(row.with(|item| item.status), TEXT_MUTED)),
-                    &z,
-                ))
-                .child(actions(ui, row)),
-        )
+        .gap(scaled(&z, 4.0))
+        .max_w(move || percentage(if show_art.get() { 0.62 } else { 1.0 }))
+        .child(pix(
+            move || row.with(|item| item.name.clone()),
+            15.0,
+            TEXT,
+            &z,
+        ))
+        .child(pix(
+            move || {
+                row.with(|item| {
+                    t!(
+                        "nexus.detail_meta",
+                        author = &item.author,
+                        version = &item.version
+                    )
+                })
+            },
+            11.0,
+            TEXT_MUTED,
+            &z,
+        ))
+        .child(pix_c(
+            move || row.with(installation_status),
+            11.0,
+            theme_color_with(move || state_color(row.with(|item| item.status), TEXT_MUTED)),
+            &z,
+        ))
+        .child(actions(ui, row))
         .child(pix(
             move || {
                 row.with(|item| {
@@ -79,11 +85,39 @@ fn summary(ui: &Ui, row: ReadSignal<NexusModRow>) -> View {
             11.0,
             TEXT_MUTED,
             &z,
-        ))
-        .p(scaled(&z, 10.0))
+        ));
+    view()
+        .flex_col()
+        .overflow_hidden()
+        .on_layout(move |bounds: &Bounds<Points>| width.set(bounds.size.width.0))
         .bg(theme_color(SURFACE_RAISED))
         .border_b(scaled(&z, 1.0))
         .border_b_color(theme_color(BORDER_DIM))
+        .child(when(move || show_art.get(), move || banner(artwork)))
+        .child(view().p(scaled(&z, 10.0)).child(info))
+}
+
+fn banner(artwork: Artwork) -> View {
+    let surface = theme_color(SURFACE_RAISED);
+    view()
+        .absolute()
+        .right(px(0.0))
+        .top(px(0.0))
+        .bottom(px(0.0))
+        .w(percentage(0.5))
+        .pointer_events(PointerEvents::None)
+        .overflow_hidden()
+        .child(artwork.image(ResizeMode::Cover))
+        .child(
+            view()
+                .absolute()
+                .inset(px(0.0))
+                .bg_linear_to_r()
+                .gradient_from(surface.clone())
+                .gradient_from_position(percentage(0.25))
+                .gradient_to(move || surface().opacity(0.0))
+                .gradient_to_position(percentage(0.72)),
+        )
 }
 
 fn installation_status(row: &NexusModRow) -> String {
@@ -100,7 +134,7 @@ fn installation_status(row: &NexusModRow) -> String {
     }
 }
 
-fn body(ui: &Ui, row: ReadSignal<NexusModRow>) -> View {
+fn body(ui: &Ui, row: ReadSignal<NexusModRow>, wide: Memo<bool>) -> View {
     let z = ui.zoom;
     let cover_ui = ui.clone();
     let formatted = computed(move || row.with(|item| description(&item.description_source)));
@@ -110,7 +144,7 @@ fn body(ui: &Ui, row: ReadSignal<NexusModRow>) -> View {
         .gap(scaled(&z, 8.0))
         .p(scaled(&z, 10.0))
         .child(when(
-            move || row.with(|item| item.cover.is_some()),
+            move || wide.get() && row.with(|item| item.cover.is_some()),
             move || {
                 cover(
                     &z,
@@ -164,7 +198,7 @@ fn body(ui: &Ui, row: ReadSignal<NexusModRow>) -> View {
                 .selectable(true)
                 .font_family(PIXEL_FONT.family)
                 .text_size(scaled(&z, 12.0))
-                .line_height(scaled(&z, 17.0))
+                .line_height(scaled(&z, 19.0))
                 .text_color(theme_color(TEXT))
                 .gap(scaled(&z, 6.0)),
         )
@@ -232,7 +266,7 @@ fn actions(ui: &Ui, row: ReadSignal<NexusModRow>) -> impl IntoElement {
         let mut controls = view().flex_row().flex_wrap().gap(scaled(&z, 6.0));
         if direct {
             let install = ui.clone();
-            controls = controls.child(button(
+            controls = controls.child(primary_button(
                 &z,
                 move || t!("remote.prepare_nexus"),
                 ui.remote_busy.get().is_none() && ui.pending_install.get().is_none(),
@@ -240,7 +274,7 @@ fn actions(ui: &Ui, row: ReadSignal<NexusModRow>) -> impl IntoElement {
             ));
         } else if files {
             let browser = ui.clone();
-            controls = controls.child(button(
+            controls = controls.child(primary_button(
                 &z,
                 move || t!("nexus.open_files"),
                 true,

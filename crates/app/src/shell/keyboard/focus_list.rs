@@ -18,7 +18,7 @@ pub(crate) struct FocusList {
 }
 
 impl FocusList {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             refs: stored(BTreeMap::new()),
             order: signal(Vec::new()),
@@ -31,7 +31,7 @@ impl FocusList {
         }
     }
 
-    pub(super) fn register(self, id: &str) -> ElementRef {
+    pub(crate) fn register(self, id: &str) -> ElementRef {
         let reference = element_ref();
         self.refs.with(|refs| refs.insert(id.to_owned(), reference));
         let id = id.to_owned();
@@ -84,7 +84,7 @@ impl FocusList {
             .replace(self.scroll.node().map(|node| (node, event.offset)));
     }
 
-    pub(super) fn contains(self, id: &str) -> bool {
+    pub(crate) fn contains(self, id: &str) -> bool {
         self.order.get_untracked().iter().any(|key| key == id)
     }
 
@@ -143,7 +143,7 @@ impl FocusList {
         }
     }
 
-    pub(super) fn step(self, id: &str, delta: isize) {
+    pub(crate) fn step(self, id: &str, delta: isize) {
         let order = self.order.get_untracked();
         if let Some(index) = order.iter().position(|key| key == id) {
             let next = index.saturating_add_signed(delta).min(order.len() - 1);
@@ -153,14 +153,14 @@ impl FocusList {
         }
     }
 
-    pub(super) fn edge(self, end: bool) {
+    pub(crate) fn edge(self, end: bool) {
         let order = self.order.get_untracked();
         if let Some(id) = if end { order.last() } else { order.first() } {
             self.focus(id);
         }
     }
 
-    fn reveal(self, target: ElementRef) {
+    pub(crate) fn reveal(self, target: ElementRef) {
         let Some(node) = self.scroll.node() else {
             return;
         };

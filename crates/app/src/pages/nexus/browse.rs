@@ -1,13 +1,13 @@
 //! Catalogue filters, sorting and controls.
 
+use super::toolbar::{choice_items, choices, sort_and_view};
 use crate::app_state::{NEXUS_PAGE_SIZE, NexusModRow, Ui};
-use crate::components::{button, pix, scaled, spinner};
-use crate::palette::*;
+use crate::components::{button, scaled};
 use cuprum_core::mods::ModStatus;
-use nsh_base::{menu, menu_item};
+
 use nsh_core::prelude::*;
 
-use super::{ListPosition, ResultsPage, layout::DetailSelection};
+use super::{ResultsPage, layout::DetailSelection};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Filter {
@@ -42,12 +42,10 @@ const SORTS: [(Sort, &str); 4] = [
 pub(super) struct Browse {
     filter: Signal<Filter>,
     sort: Signal<Sort>,
-    page: ResultsPage,
-    pub current: Memo<usize>,
+    pub page: ResultsPage,
     pub results: Memo<Vec<NexusModRow>>,
     pub rows: Memo<Vec<NexusModRow>>,
     pub detail: DetailSelection,
-    pub scroll: ListPosition,
 }
 
 impl Browse {
@@ -68,23 +66,37 @@ impl Browse {
         let page = ResultsPage::new(computed(move || results.with(Vec::len)));
         let current = page.current;
         let rows = computed(move || {
-            results
-                .get()
-                .into_iter()
-                .skip(current.get() * NEXUS_PAGE_SIZE)
-                .take(NEXUS_PAGE_SIZE)
-                .collect()
+            results.with(|rows| {
+                rows.iter()
+                    .skip(current.get() * NEXUS_PAGE_SIZE)
+                    .take(NEXUS_PAGE_SIZE)
+                    .cloned()
+                    .collect::<Vec<_>>()
+            })
+        });
+        effect(move || {
+            page.detail.focus.set_order(
+                rows.with(|rows| rows.iter().map(|row| row.id.clone()).collect()),
+                false,
+            )
         });
         Self {
             filter,
             sort,
             page,
-            current,
             results,
             rows,
             detail: page.detail,
-            scroll: page.scroll,
         }
+    }
+
+    pub fn filtered(self) -> bool {
+        self.filter.get() != Filter::All
+    }
+
+    pub fn clear_filter(self) {
+        self.filter.set(Filter::All);
+        self.go_to(0);
     }
 
     pub fn go_to(self, page: usize) {
@@ -124,172 +136,68 @@ fn select_rows(
 
 pub(super) fn toolbar(ui: &Ui, browse: Browse) -> View {
     let z = ui.zoom;
-    view()
-        .flex_col()
-        .gap(scaled(&z, 8.0))
-        .p(scaled(&z, 8.0))
-        .bg(theme_color(SURFACE_RAISED))
-        .border_b(scaled(&z, 1.0))
-        .border_b_color(theme_color(BORDER_DIM))
-        .child(
-            view()
-                .flex_row()
-                .flex_wrap()
-                .justify_between()
-                .items_center()
-                .gap(scaled(&z, 8.0))
-                .child(summary(ui))
-                .child(
-                    view()
-                        .flex_row()
-                        .flex_wrap()
-                        .gap(scaled(&z, 6.0))
-                        .child(preference_button(ui, browse, true))
-                        .child(preference_button(ui, browse, false))
-                        .child(refresh_button(ui)),
-                ),
-        )
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .flex_wrap()
-                .gap(scaled(&z, 6.0))
-                .child(choices(&z, browse, browse.filter, &FILTERS))
-                .child(choices(&z, browse, browse.sort, &SORTS)),
-        )
-}
-
-fn summary(ui: &Ui) -> View {
-    let z = ui.zoom;
-    let rows = ui.nexus_rows;
-    view().flex_col().gap(scaled(&z, 2.0)).child(pix(
-        move || {
-            let rows = rows.get();
-            let installed = rows.iter().filter(|row| row.status.is_some()).count();
-            let updates = rows
-                .iter()
-                .filter(|row| row.status == Some(ModStatus::OutOfDate))
-                .count();
-            t!(
-                "nexus.summary",
-                total = rows.len(),
-                installed = installed,
-                updates = updates
-            )
-        },
-        10.0,
-        TEXT_MUTED,
-        &z,
-    ))
-}
-
-fn preference_button(ui: &Ui, browse: Browse, adult: bool) -> impl IntoElement {
-    let z = ui.zoom;
     let settings = ui.settings;
-    let ui = ui.clone();
-    button(
-        &z,
-        move || {
-            let value = settings.get();
-            if adult {
-                if value.dashboard_show_adult_mods {
-                    t!("nexus.adult_on")
-                } else {
-                    t!("nexus.adult_off")
-                }
-            } else if value.dashboard_list_view {
-                t!("nexus.switch_grid")
-            } else {
-                t!("nexus.switch_list")
-            }
-        },
-        true,
-        move || {
-            let value = settings.get();
-            ui.set_nexus_dashboard_preferences(
-                value.dashboard_list_view ^ !adult,
-                value.dashboard_show_adult_mods ^ adult,
-            );
-            browse.detail.clear();
-            if adult {
-                browse.go_to(0);
-            }
-        },
-    )
-}
-
-fn refresh_button(ui: &Ui) -> impl IntoElement {
-    let z = ui.zoom;
-    let busy = ui.nexus_refreshing;
-    let ui = ui.clone();
-    when(
-        move || busy.get(),
-        move || {
-            view()
-                .flex_row()
-                .items_center()
-                .gap(scaled(&z, 5.0))
-                .child(spinner(&z))
-                .child(pix(move || t!("nexus.refreshing"), 11.0, TEXT_MUTED, &z))
-        },
-    )
-    .otherwise(move || {
-        let ui = ui.clone();
-        button(
+    let preferences = ui.clone();
+    let toggle = ui.clone();
+    view()
+        .max_w(percentage(1.0))
+        .flex_row()
+        .items_center()
+        .flex_wrap()
+        .gap(scaled(&z, 6.0))
+        .child(choices(
             &z,
-            move || t!("common.refresh"),
-            true,
-            move || ui.refresh_metadata(true),
-        )
-    })
-}
-
-fn choices<T: Copy + PartialEq + 'static>(
-    z: &Signal<u8>,
-    browse: Browse,
-    value: Signal<T>,
-    options: &'static [(T, &'static str)],
-) -> impl IntoElement {
-    let z = *z;
-    let mut dropdown = menu()
-        .offset(scaled(&z, 3.0))
-        .popup_style(move |s| {
-            s.bg(theme_color(SURFACE_RAISED))
-                .border(scaled(&z, 1.0))
-                .border_color(theme_color(BORDER_DIM))
-        })
-        .trigger(
-            button(
+            move || browse.filter.get(),
+            &FILTERS,
+            move |value| {
+                browse.filter.set(value);
+                browse.go_to(0);
+            },
+        ))
+        .child(sort_and_view(
+            &z,
+            choice_items(
                 &z,
-                move || {
-                    let key = options
-                        .iter()
-                        .find(|(option, _)| *option == value.get())
-                        .map_or(options[0].1, |(_, key)| *key);
-                    format!("{} ▾", t!(key))
-                },
-                false,
-                || {},
-            )
-            .text_color(theme_color(TEXT)),
-        );
-    for &(option, key) in options {
-        dropdown = dropdown.child(
-            menu_item()
-                .checked(move || Some(value.get() == option))
-                .px(scaled(&z, 8.0))
-                .py(scaled(&z, 5.0))
-                .hover(|s| s.bg(theme_color(BORDER_DIM)))
-                .focus(|s| s.bg(theme_color(BORDER_DIM)))
-                .on_select(move || {
-                    value.set(option);
+                move || browse.sort.get(),
+                &SORTS,
+                move |value| {
+                    browse.sort.set(value);
                     browse.go_to(0);
+                },
+            ),
+            choice_items(
+                &z,
+                move || settings.with(|s| s.dashboard_list_view),
+                &[(false, "browser.grid"), (true, "browser.list")],
+                move |list| {
+                    preferences.set_nexus_dashboard_preferences(
+                        list,
+                        settings.with(|s| s.dashboard_show_adult_mods),
+                    );
+                    browse.detail.clear();
+                    browse.page.scroll.reset();
+                },
+            ),
+        ))
+        .child(button(
+            &z,
+            move || {
+                t!(if settings.with(|s| s.dashboard_show_adult_mods) {
+                    "nexus.adult_on"
+                } else {
+                    "nexus.adult_off"
                 })
-                .child(pix(move || t!(key), 11.0, TEXT, &z)),
-        );
-    }
-    dropdown
+            },
+            true,
+            move || {
+                let value = settings.get();
+                toggle.set_nexus_dashboard_preferences(
+                    value.dashboard_list_view,
+                    !value.dashboard_show_adult_mods,
+                );
+                browse.go_to(0);
+            },
+        ))
 }
 
 #[cfg(test)]

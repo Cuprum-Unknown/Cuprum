@@ -13,8 +13,9 @@ const BUTTON_W: f32 = 34.0;
 const BUTTON_H: f32 = 26.0;
 const APP_ICON: ImageAsset = asset!("branding/cuprum.png");
 
-pub fn title_bar(ui: &Ui) -> impl IntoElement {
+pub fn title_bar(ui: &Ui, window_width: Signal<f32>) -> impl IntoElement {
     let z = ui.zoom;
+    let logical_width = move || window_width.get() / f32::from(z.get());
     view()
         .flex_row()
         .items_center()
@@ -22,7 +23,7 @@ pub fn title_bar(ui: &Ui) -> impl IntoElement {
         .pl(scaled(&z, 10.0))
         .pr(scaled(&z, 10.0))
         .gap(scaled(&z, 8.0))
-        .bg(theme_color(SURFACE))
+        .bg(theme_color_with(chrome))
         .border_b(scaled(&z, 1.0))
         .border_b_color(theme_color(BORDER_DIM))
         .window_drag(true)
@@ -32,20 +33,44 @@ pub fn title_bar(ui: &Ui) -> impl IntoElement {
                 .h(scaled(&z, 16.0))
                 .flex_shrink_0(),
         )
-        .child(pix(move || t!("app.name"), 14.0, TEXT, &z))
-        .child(pix(
-            format!("v{}", env!("CARGO_PKG_VERSION")),
-            10.0,
-            TEXT_DIM,
-            &z,
+        .child(when(
+            move || logical_width() >= 340.0,
+            move || pix(move || t!("app.name"), 14.0, TEXT, &z),
         ))
+        .child(when(
+            move || logical_width() >= 410.0,
+            move || {
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap(scaled(&z, 8.0))
+                    .child(pix(
+                        format!("v{}", env!("CARGO_PKG_VERSION")),
+                        10.0,
+                        TEXT_DIM,
+                        &z,
+                    ))
+                    .child(
+                        view()
+                            .w(scaled(&z, 16.0))
+                            .h(scaled(&z, 2.0))
+                            .bg(theme_color(WARN)),
+                    )
+            },
+        ))
+        .child(view().flex_1())
         .child(
             view()
-                .w(scaled(&z, 16.0))
-                .h(scaled(&z, 2.0))
-                .bg(theme_color(WARN)),
+                .window_drag(false)
+                .flex_shrink_0()
+                .child(super::task_center::task_center(ui)),
         )
-        .child(view().flex_1())
+        .child(
+            view()
+                .w(scaled(&z, 1.0))
+                .h(scaled(&z, 16.0))
+                .bg(theme_color(BORDER_DIM)),
+        )
         .child(window_button(
             &z,
             WindowControl::Minimize,
@@ -73,11 +98,13 @@ fn window_button(z: &Signal<u8>, control: WindowControl, icon: [u8; 8], danger: 
         .justify_center()
         .w(scaled(z, BUTTON_W))
         .h(scaled(z, BUTTON_H))
-        .bg(theme_color(SURFACE))
+        .bg(theme_color_with(chrome))
         .border(scaled(z, 1.0))
-        .border_color(theme_color(BORDER_DIM))
+        .border_color(theme_color_with(|| {
+            if is_patina() { chrome() } else { BORDER_DIM }
+        }))
         .hover(move |s| {
-            s.bg(theme_color(SURFACE_RAISED))
+            s.bg(theme_color_with(chrome_hover))
                 .border_color(theme_color(if danger { DANGER } else { ACCENT }))
         })
         .active(|s| s.bg(theme_color(BORDER_DIM)).translate_y(px(PRESS_SHIFT)))

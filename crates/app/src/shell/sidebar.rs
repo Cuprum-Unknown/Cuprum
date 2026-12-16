@@ -108,9 +108,9 @@ fn wide_rail(ui: Ui) -> impl IntoElement {
         .w_full()
         .flex_1()
         .min_h(px(0.0))
-        .bg(theme_color(SURFACE))
+        .bg(theme_color_with(chrome))
         .border_r(scaled(&z, 1.0))
-        .border_r_color(theme_color(BORDER))
+        .border_r_color(theme_color_with(control_edge))
         .child(
             scroll()
                 .element_ref(&keyboard.sidebar.scroll)
@@ -143,9 +143,9 @@ fn narrow_rail(ui: Ui) -> impl IntoElement {
         .w_full()
         .flex_1()
         .min_h(px(0.0))
-        .bg(theme_color(SURFACE))
+        .bg(theme_color_with(chrome))
         .border_r(scaled(&z, 1.0))
-        .border_r_color(theme_color(BORDER))
+        .border_r_color(theme_color_with(control_edge))
         .child(
             scroll()
                 .element_ref(&keyboard.sidebar.scroll)
@@ -169,7 +169,7 @@ fn fold_toggle(ui: Ui, narrow: bool) -> impl IntoElement {
         .h(scaled(&z, 24.0))
         .border_b(scaled(&z, 1.0))
         .border_b_color(theme_color(BORDER_DIM))
-        .hover(|s| s.bg(theme_color(SURFACE_RAISED)))
+        .hover(|s| s.bg(theme_color_with(chrome_hover)))
         .active(|s| s.bg(theme_color(BORDER_DIM)))
         .on_press(move || {
             animate_layout(fold_animation());
@@ -213,10 +213,10 @@ fn group_header(ui: Ui, group: &'static str) -> impl IntoElement {
         .justify_between()
         .h(scaled(&z, 28.0))
         .px(scaled(&z, 10.0))
-        .bg(theme_color(SURFACE))
+        .bg(theme_color_with(chrome))
         .border_b(scaled(&z, 1.0))
         .border_b_color(theme_color(BORDER_DIM))
-        .hover(|s| s.bg(theme_color(SURFACE_RAISED)))
+        .hover(|s| s.bg(theme_color_with(chrome_hover)))
         .active(|s| s.bg(theme_color(BORDER_DIM)))
         .cursor(Cursor::Pointer)
         .accessibility_state(move || AccessibilityState {
@@ -277,19 +277,19 @@ fn nav_row(ui: Ui, entry: &'static NavEntry, child: bool) -> View {
         .items_center()
         .h(scaled(&z, if child { 24.0 } else { 28.0 }))
         .bg(theme_color_with(move || {
-            if selected() { ACCENT_SURFACE } else { SURFACE }
+            if selected() { ACCENT_SURFACE } else { chrome() }
         }))
         .border_l(scaled(&z, 2.0))
         .border_l_color(theme_color_with(
             move || {
-                if selected() { ACCENT } else { SURFACE }
+                if selected() { ACCENT } else { chrome() }
             },
         ))
         .px(scaled(&z, 9.0))
         .gap(scaled(&z, 6.0))
         .transition()
         .duration(STATE_MS)
-        .hover(|s| s.bg(theme_color(SURFACE_RAISED)))
+        .hover(|s| s.bg(theme_color_with(chrome_hover)))
         .active(|s| s.bg(theme_color(BORDER_DIM)).translate_y(px(PRESS_SHIFT)))
         .cursor(Cursor::Pointer)
         .accessibility_state(move || AccessibilityState {
@@ -366,7 +366,7 @@ fn icon_row(ui: Ui, entry: &'static NavEntry) -> impl IntoElement {
             if is_page && bg.page.get() == entry.id {
                 ACCENT_SURFACE
             } else {
-                SURFACE
+                chrome()
             }
         }))
         .border_l(scaled(&z, 2.0))
@@ -374,12 +374,12 @@ fn icon_row(ui: Ui, entry: &'static NavEntry) -> impl IntoElement {
             if is_page && edge.page.get() == entry.id {
                 ACCENT
             } else {
-                SURFACE
+                chrome()
             }
         }))
         .transition()
         .duration(STATE_MS)
-        .hover(|s| s.bg(theme_color(SURFACE_RAISED)))
+        .hover(|s| s.bg(theme_color_with(chrome_hover)))
         .active(|s| s.bg(theme_color(BORDER_DIM)).translate_y(px(PRESS_SHIFT)))
         .cursor(Cursor::Pointer)
         .label(move || t!(key))

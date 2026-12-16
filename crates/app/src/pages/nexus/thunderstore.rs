@@ -1,34 +1,50 @@
-use nsh_core::{EllipsizeMode, prelude::*};
+use nsh_core::prelude::*;
 
 use crate::app_state::{NEXUS_PAGE_SIZE, RemoteFilter, RemoteRow, Ui};
-use crate::components::{button, choice_button, focus_ring, pix, pix_c, scaled};
-use crate::palette::*;
+use crate::components::scaled;
 
 use super::{
-    ListPosition, ResultsPage,
-    card::catalogue_cover,
+    ResultsPage,
     layout::{DetailSelection, split_view},
+    toolbar::{Controls, choice_items, choices, sort_and_view},
 };
 
+mod cards;
 mod detail;
 mod documentation;
 
+use cards::{card, cover_source, install_status};
 use detail::detail;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Cards,
+    Grid,
+    List,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sort {
+    Catalogue,
+    Name,
+    Author,
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct Browse {
     filter: Signal<RemoteFilter>,
+    sort: Signal<Sort>,
+    mode: Signal<Mode>,
     page: ResultsPage,
-    current: Memo<usize>,
     rows: Memo<Vec<RemoteRow>>,
     total: Memo<usize>,
-    scroll: ListPosition,
-    detail: DetailSelection,
+    pub(super) detail: DetailSelection,
 }
 
 impl Browse {
     pub fn new(ui: &Ui, query: Signal<String>) -> Self {
         let filter = signal(RemoteFilter::All);
+        let sort = signal(Sort::Catalogue);
         let catalogue = ui.remote_all;
         let settings = ui.settings;
         let results = computed(move || {
@@ -36,8 +52,10 @@ impl Browse {
             let filter = filter.get();
             let adult = settings.get().dashboard_show_adult_mods;
             catalogue.with(|rows| {
-                rows.iter()
-                    .filter(|row| {
+                let mut matches = rows
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, row)| {
                         row.thunderstore.as_ref().is_some_and(|package| {
                             (adult || !package.has_nsfw_content)
                                 && filter.matches(row)
@@ -48,29 +66,48 @@ impl Browse {
                                     }))
                         })
                     })
-                    .cloned()
-                    .collect::<Vec<_>>()
+                    .map(|(i, _)| i)
+                    .collect::<Vec<_>>();
+                match sort.get() {
+                    Sort::Catalogue => {}
+                    Sort::Name => matches.sort_by_cached_key(|&i| rows[i].name().to_lowercase()),
+                    Sort::Author => matches.sort_by_cached_key(|&i| {
+                        rows[i]
+                            .thunderstore
+                            .as_ref()
+                            .map(|p| p.owner.to_lowercase())
+                    }),
+                }
+                matches
             })
         });
         let total = computed(move || results.with(Vec::len));
         let page = ResultsPage::new(total);
         let current = page.current;
         let rows = computed(move || {
-            results.with(|rows| {
-                rows.iter()
-                    .skip(current.get() * NEXUS_PAGE_SIZE)
-                    .take(NEXUS_PAGE_SIZE)
-                    .cloned()
-                    .collect::<Vec<_>>()
+            catalogue.with(|all| {
+                results.with(|rows| {
+                    rows.iter()
+                        .skip(current.get() * NEXUS_PAGE_SIZE)
+                        .take(NEXUS_PAGE_SIZE)
+                        .map(|&i| all[i].clone())
+                        .collect::<Vec<_>>()
+                })
             })
+        });
+        effect(move || {
+            page.detail.focus.set_order(
+                rows.with(|rows| rows.iter().map(|row| row.key.clone()).collect()),
+                false,
+            )
         });
         Self {
             filter,
+            mode: signal(Mode::Cards),
+            sort,
             page,
-            current,
             rows,
             total,
-            scroll: page.scroll,
             detail: page.detail,
         }
     }
@@ -80,7 +117,8 @@ impl Browse {
     }
 }
 
-pub(super) fn catalogue(ui: &Ui, browse: Browse, wide: Memo<bool>) -> View {
+pub(super) fn catalogue(ui: &Ui, controls: Controls, wide: Memo<bool>) -> View {
+    let browse = controls.store;
     let all = ui.remote_all;
     let settings = ui.settings;
     let selected = computed(move || {
@@ -92,29 +130,21 @@ pub(super) fn catalogue(ui: &Ui, browse: Browse, wide: Memo<bool>) -> View {
                 .cloned()
         })
     });
-    let in_results = computed(move || {
-        browse.detail.id.with(|id| {
-            browse
-                .rows
-                .with(|rows| rows.iter().any(|row| Some(&row.key) == id.as_ref()))
-        })
-    });
     let list_ui = ui.clone();
     let detail_ui = ui.clone();
     split_view(
         ui.zoom,
         wide,
         browse.detail,
-        in_results,
         move || selected.with(Option::is_some),
-        move || catalogue_list(&list_ui, browse),
+        move || catalogue_list(&list_ui, controls),
         move || {
             view().flex_col().flex_1().min_h(px(0.0)).child(each(
                 move || selected.get().into_iter().collect::<Vec<_>>(),
                 |row| row.key.clone(),
                 {
                     let ui = detail_ui.clone();
-                    move |row, _| detail(&ui, row)
+                    move |row, _| detail(&ui, row, wide, controls.compact)
                 },
             ))
         },
@@ -124,6 +154,10 @@ pub(super) fn catalogue(ui: &Ui, browse: Browse, wide: Memo<bool>) -> View {
 const CARD_GAP: f32 = 8.0;
 const CARD_MIN_WIDTH: f32 = 160.0;
 const CARD_MAX_WIDTH: f32 = 192.0;
+
+fn info_columns(width: f32, zoom: u8) -> u16 {
+    (((width / f32::from(zoom) + CARD_GAP) / (276.0 + CARD_GAP)) as u16).clamp(1, 5)
+}
 
 fn grid_columns(width: f32, zoom: u8) -> u16 {
     let width = width / f32::from(zoom);
@@ -137,7 +171,16 @@ fn grid_max_width(columns: u16) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{grid_columns, grid_max_width};
+    use super::{grid_columns, grid_max_width, info_columns};
+
+    #[test]
+    fn info_cards_respect_logical_width_and_gap() {
+        assert_eq!(info_columns(559.0, 1), 1);
+        assert_eq!(info_columns(560.0, 1), 2);
+        assert_eq!(info_columns(1120.0, 2), 2);
+        assert_eq!(info_columns(2532.0, 3), 3);
+        assert_eq!(info_columns(4000.0, 1), 5);
+    }
 
     #[test]
     fn square_card_grid_accounts_for_gaps_and_zoom() {
@@ -152,12 +195,28 @@ mod tests {
     }
 }
 
-fn catalogue_list(ui: &Ui, browse: Browse) -> View {
+fn catalogue_list(ui: &Ui, controls: Controls) -> View {
+    let browse = controls.store;
     let z = ui.zoom;
     let busy = ui.thunderstore_refreshing;
     let all = ui.remote_all;
+    let cached =
+        computed(move || all.with(|rows| rows.iter().any(|row| row.thunderstore.is_some())));
+    let error = ui.thunderstore_error;
     let width = signal(0.0_f32);
-    let columns = computed(move || grid_columns(width.get(), z.get()));
+    let mode = computed(move || {
+        if browse.detail.current().is_some() {
+            Mode::List
+        } else {
+            browse.mode.get()
+        }
+    });
+    let columns = computed(move || match mode.get() {
+        Mode::List => 1,
+        Mode::Cards => info_columns(width.get(), z.get()),
+        Mode::Grid => grid_columns(width.get(), z.get()),
+    });
+    effect(move || browse.detail.columns.set(columns.get()));
     let artwork = ui.clone();
     effect(move || {
         let urls = if busy.get() {
@@ -170,255 +229,123 @@ fn catalogue_list(ui: &Ui, browse: Browse) -> View {
         artwork.request_catalogue_covers(urls);
     });
     let cards = ui.clone();
-    view()
+    let results_view = view()
         .flex_col()
-        .flex_1()
-        .min_h(px(0.0))
         .min_w(px(0.0))
-        .gap(scaled(&z, 8.0))
-        .child(toolbar(ui, browse))
-        .child(refresh_error(&z, ui))
-        .child(
-            browse.scroll.view().child(
-                view()
-                    .flex_col()
-                    .min_w(px(0.0))
-                    .on_layout(move |bounds: &Bounds<Points>| {
-                        if width.get_untracked() != bounds.size.width.0 {
-                            width.set(bounds.size.width.0);
-                        }
-                    })
-                    .child(when(
-                        move || browse.total.get() == 0,
-                        move || {
-                            pix(
-                                move || {
-                                    if busy.get() {
-                                        t!("remote.refreshing")
-                                    } else if all.with(|rows| {
-                                        rows.iter().any(|row| row.thunderstore.is_some())
-                                    }) {
-                                        t!("remote.empty_filtered")
-                                    } else {
-                                        t!("browser.catalogue_empty")
-                                    }
-                                },
-                                12.0,
-                                TEXT_MUTED,
-                                &z,
-                            )
-                        },
-                    ))
-                    .child(
-                        view()
-                            .grid()
-                            .grid_cols(move || columns.get())
-                            .w_full()
-                            .max_w(move || px(grid_max_width(columns.get()) * f32::from(z.get())))
-                            .gap(scaled(&z, CARD_GAP))
-                            .child(each(
-                                browse.rows,
-                                |row| row.key.clone(),
-                                move |item, _| card(&cards, item, browse.detail),
-                            )),
-                    ),
-            ),
-        )
+        .on_layout(move |bounds: &Bounds<Points>| {
+            if width.get_untracked() != bounds.size.width.0 {
+                width.set(bounds.size.width.0);
+            }
+        })
         .child(when(
-            move || browse.total.get() > 0,
+            move || browse.total.get() == 0,
             move || {
-                super::pager(&z, browse.current, browse.total, move |page| {
-                    browse.go_to(page)
-                })
+                super::feedback::empty(
+                    z,
+                    move || {
+                        if busy.get() {
+                            t!("remote.refreshing")
+                        } else if cached.get() {
+                            t!("remote.empty_filtered")
+                        } else {
+                            t!("browser.catalogue_empty")
+                        }
+                    },
+                    move || {
+                        !busy.get()
+                            && cached.get()
+                            && (browse.filter.get() != RemoteFilter::All || controls.has_query())
+                    },
+                    move || {
+                        browse.filter.set(RemoteFilter::All);
+                        browse.go_to(0);
+                        controls.search("");
+                    },
+                )
             },
         ))
+        .child(dynamic(move || {
+            let mode = mode.get();
+            let ui = cards.clone();
+            let grid = view()
+                .grid()
+                .grid_cols(move || columns.get())
+                .w_full()
+                .gap(scaled(&z, if mode == Mode::List { 4.0 } else { CARD_GAP }));
+            let grid = if mode == Mode::Grid {
+                grid.max_w(move || px(grid_max_width(columns.get()) * f32::from(z.get())))
+            } else {
+                grid
+            };
+            grid.child(each(
+                browse.rows,
+                |row| row.key.clone(),
+                move |item, _| card(&ui, item, browse.detail, mode),
+            ))
+        }));
+    super::result_pane(
+        ui,
+        controls,
+        browse.page,
+        super::feedback::catalogue(
+            z,
+            move || error.get().unwrap_or_default(),
+            move || cached.get(),
+        ),
+        results_view,
+    )
 }
 
-fn toolbar(ui: &Ui, browse: Browse) -> View {
+pub(super) fn toolbar(ui: &Ui, browse: Browse) -> View {
     let z = ui.zoom;
-    let busy = ui.thunderstore_refreshing;
-    let refresh = ui.clone();
-    let mut bar = view()
+    view()
+        .max_w(percentage(1.0))
         .flex_row()
         .flex_wrap()
         .items_center()
-        .gap(scaled(&z, 6.0));
-    for (filter, key) in [
-        (RemoteFilter::All, "remote.filter_all"),
-        (RemoteFilter::Installed, "remote.filter_installed"),
-        (RemoteFilter::Missing, "remote.filter_missing"),
-    ] {
-        bar = bar.child(choice_button(
+        .gap(scaled(&z, 6.0))
+        .child(choices(
             &z,
-            move || t!(key),
-            move || browse.filter.get() == filter,
-            move || {
-                browse.filter.set(filter);
+            move || browse.filter.get(),
+            &[
+                (RemoteFilter::All, "remote.filter_all"),
+                (RemoteFilter::Installed, "remote.filter_installed"),
+                (RemoteFilter::Missing, "remote.filter_missing"),
+                (RemoteFilter::Updates, "nexus.filter_updates"),
+            ],
+            move |value| {
+                browse.filter.set(value);
                 browse.go_to(0);
             },
-        ));
-    }
-    bar.child(dynamic(move || {
-        let refreshing = busy.get();
-        let refresh = refresh.clone();
-        button(
-            &z,
-            move || {
-                if refreshing {
-                    t!("remote.refreshing")
-                } else {
-                    t!("common.refresh")
-                }
-            },
-            !refreshing,
-            move || refresh.refresh_thunderstore(),
-        )
-    }))
-}
-
-pub(super) fn refresh_error(z: &Signal<u8>, ui: &Ui) -> View {
-    let z = *z;
-    let error = ui.thunderstore_error;
-    view().child(when(
-        move || error.get().is_some(),
-        move || {
-            pix(
-                move || {
-                    t!(
-                        "remote.thunderstore_refresh_failed",
-                        error = error.get().unwrap_or_default()
-                    )
-                },
-                10.0,
-                WARN,
-                &z,
-            )
-        },
-    ))
-}
-
-fn cover_source(row: &RemoteRow) -> Option<String> {
-    row.thunderstore.as_ref()?.versions.first()?.icon.clone()
-}
-
-fn card(ui: &Ui, item: ReadSignal<RemoteRow>, selection: DetailSelection) -> View {
-    let z = ui.zoom;
-    let anchor = element_ref();
-    let selected = move || {
-        selection
-            .id
-            .with(|id| item.with(|row| id.as_ref() == Some(&row.key)))
-    };
-    view()
-        .flex_col()
-        .min_w(px(0.0))
-        .border(scaled(&z, 1.0))
-        .border_color(theme_color_with(move || {
-            if selected() { ACCENT } else { BORDER_DIM }
-        }))
-        .bg(theme_color(SURFACE))
-        .cursor(Cursor::Pointer)
-        .hover(|style| style.bg(theme_color(SURFACE_RAISED)))
-        .focus_visible(focus_ring(&z))
-        .focusable(true)
-        .role(AccessibilityRole::Button)
-        .label(move || item.with(|row| row.name().to_owned()))
-        .accessibility_state(move || AccessibilityState {
-            expanded: Some(item.with(|row| selection.current().as_ref() == Some(&row.key))),
-            selected: selected(),
-            ..Default::default()
-        })
-        .element_ref(&anchor)
-        .on_layout(move |_: &Bounds<Points>| {
-            item.with(|row| selection.restore_row(&row.key, anchor))
-        })
-        .on_press(move || selection.open(item.with(|row| row.key.clone()), anchor))
-        .child(catalogue_cover(
-            &z,
-            move || item.with(cover_source),
-            ui,
-            view().aspect_square(),
-            ResizeMode::Contain,
         ))
-        .child(card_info(&z, item))
-}
-
-fn card_info(z: &Signal<u8>, item: ReadSignal<RemoteRow>) -> View {
-    let z = *z;
-    view()
-        .flex_col()
-        .min_w(px(0.0))
-        .gap(scaled(&z, 4.0))
-        .p(scaled(&z, 8.0))
-        .child(
-            pix(
-                move || item.with(|row| row.name().to_owned()),
-                12.0,
-                TEXT,
+        .child(sort_and_view(
+            &z,
+            choice_items(
                 &z,
-            )
-            .truncate(),
-        )
-        .child(
-            pix(
-                move || {
-                    item.with(|row| {
-                        row.thunderstore
-                            .as_ref()
-                            .map(|package| package.owner.clone())
-                            .unwrap_or_default()
-                    })
+                move || browse.sort.get(),
+                &[
+                    (Sort::Catalogue, "browser.catalogue_order"),
+                    (Sort::Name, "nexus.sort_name"),
+                    (Sort::Author, "nexus.sort_author"),
+                ],
+                move |value| {
+                    browse.sort.set(value);
+                    browse.go_to(0);
                 },
-                10.0,
-                TEXT_MUTED,
+            ),
+            choice_items(
                 &z,
-            )
-            .truncate(),
-        )
-        .child(
-            pix(
-                move || {
-                    item.with(|row| {
-                        row.thunderstore
-                            .as_ref()
-                            .and_then(|package| package.versions.first())
-                            .map(|version| {
-                                version
-                                    .description
-                                    .split_whitespace()
-                                    .collect::<Vec<_>>()
-                                    .join(" ")
-                            })
-                            .unwrap_or_default()
-                    })
+                move || browse.mode.get(),
+                &[
+                    (Mode::Cards, "browser.cards"),
+                    (Mode::Grid, "browser.grid"),
+                    (Mode::List, "browser.list"),
+                ],
+                move |value| {
+                    browse.mode.set(value);
+                    browse.detail.clear();
+                    browse.page.scroll.reset();
                 },
-                10.0,
-                TEXT_MUTED,
-                &z,
-            )
-            .number_of_lines(2u32)
-            .text_overflow(EllipsizeMode::Tail),
-        )
-        .child(install_status(&z, item).truncate())
-}
-
-fn install_status(z: &Signal<u8>, item: ReadSignal<RemoteRow>) -> Text {
-    pix_c(
-        move || {
-            item.with(|row| match &row.thunderstore_version {
-                Some(version) => t!("nexus.installed", version = version),
-                None if row.installed.is_some() => t!("remote.thunderstore_other_source"),
-                None => t!("browser.not_installed"),
-            })
-        },
-        10.0,
-        theme_color_with(move || {
-            if item.with(RemoteRow::is_installed) {
-                ACCENT
-            } else {
-                TEXT_MUTED
-            }
-        }),
-        z,
-    )
+            ),
+        ))
 }

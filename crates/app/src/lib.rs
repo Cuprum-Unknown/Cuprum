@@ -50,7 +50,7 @@ fn app_content() -> impl IntoElement {
         .size_full()
         .on_layout(move |bounds: &Bounds<Points>| window_width.set(bounds.size.width.0))
         .bg(theme_color(BG))
-        .child(shell::title_bar(&ui))
+        .child(shell::title_bar(&ui, window_width))
         .child(
             view()
                 .flex_row()
@@ -60,7 +60,6 @@ fn app_content() -> impl IntoElement {
         )
         .child(shell::notice_toast(&ui))
         .child(keyboard.hint(ui.zoom, false))
-        .child(shell::task_center(&ui))
         .child(shell::task_drawer(&ui, window_width))
         .child(pages::delete_overlay(&ui))
         .child(pages::bepinex_overlay(&ui))

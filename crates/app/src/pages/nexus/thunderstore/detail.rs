@@ -4,13 +4,18 @@ use cuprum_core::thunderstore::Version;
 use nsh_core::prelude::*;
 
 use crate::app_state::{RemoteRow, Ui};
-use crate::components::{action_menu, action_menu_item, button, pix, scaled};
+use crate::components::{action_menu, action_menu_item, pix, primary_button, scaled};
 use crate::palette::*;
 
-use super::{documentation, install_status};
+use super::super::card::catalogue_cover;
+use super::{cover_source, documentation, install_status};
 
-pub(super) fn detail(ui: &Ui, item: ReadSignal<RemoteRow>) -> View {
-    let z = ui.zoom;
+pub(super) fn detail(
+    ui: &Ui,
+    item: ReadSignal<RemoteRow>,
+    wide: Memo<bool>,
+    compact: Memo<bool>,
+) -> View {
     let chosen = signal(None::<String>);
     let version = computed(move || {
         item.with(|row| {
@@ -23,46 +28,91 @@ pub(super) fn detail(ui: &Ui, item: ReadSignal<RemoteRow>) -> View {
                 .cloned()
         })
     });
+    let kind = signal(Some(cuprum_core::thunderstore::DocumentKind::Readme));
+    let ui = ui.clone();
     view()
         .flex_col()
         .flex_1()
         .min_h(px(0.0))
         .min_w(px(0.0))
+        .child(dynamic(move || {
+            let compact = compact.get();
+            let (tabs, body) = documentation::release_text(&ui, item, version, kind);
+            let header = view()
+                .flex_col()
+                .min_w(px(0.0))
+                .child(summary(&ui, item, chosen, version, wide))
+                .child(tabs);
+            super::super::layout::reading_pane(compact, header, body)
+        }))
+}
+
+fn summary(
+    ui: &Ui,
+    item: ReadSignal<RemoteRow>,
+    chosen: Signal<Option<String>>,
+    version: Memo<Option<Version>>,
+    wide: Memo<bool>,
+) -> View {
+    let z = ui.zoom;
+    let artwork = ui.clone();
+    let info = view()
+        .flex_col()
+        .flex_1()
+        .min_w(px(0.0))
+        .gap(scaled(&z, 6.0))
+        .child(pix(
+            move || item.with(|row| row.name().to_owned()),
+            15.0,
+            TEXT,
+            &z,
+        ))
         .child(
             view()
-                .flex_col()
-                .gap(scaled(&z, 6.0))
-                .p(scaled(&z, 8.0))
-                .bg(theme_color(SURFACE_RAISED))
-                .border_b(scaled(&z, 1.0))
-                .border_b_color(theme_color(BORDER_DIM))
-                .child(pix(
-                    move || item.with(|row| row.name().to_owned()),
-                    15.0,
-                    TEXT,
-                    &z,
-                ))
-                .child(install_status(&z, item))
-                .child(version_actions(ui, item, chosen, version))
+                .flex_row()
+                .items_center()
+                .flex_wrap()
+                .gap(scaled(&z, 8.0))
                 .child(pix(
                     move || {
-                        version.with(|value| {
-                            let count = value.as_ref().map_or(0, |v| v.dependencies.len());
-                            t!("browser.dependencies_count", count = count)
+                        item.with(|row| {
+                            row.thunderstore
+                                .as_ref()
+                                .map(|p| p.owner.clone())
+                                .unwrap_or_default()
                         })
                     },
-                    10.0,
+                    11.0,
                     TEXT_MUTED,
                     &z,
-                )),
+                ))
+                .child(install_status(&z, item)),
         )
-        .child(
-            scroll()
-                .flex_1()
-                .min_h(px(0.0))
-                .scrollbar(true)
-                .child(detail_body(ui, item, version)),
-        )
+        .child(version_actions(ui, item, chosen, version));
+    view()
+        .flex_row()
+        .items_center()
+        .gap(scaled(&z, 8.0))
+        .p(scaled(&z, 8.0))
+        .bg(theme_color(SURFACE_RAISED))
+        .border_b(scaled(&z, 1.0))
+        .border_b_color(theme_color(BORDER_DIM))
+        .child(info)
+        .child(when(
+            move || !wide.get(),
+            move || {
+                view()
+                    .w(scaled(&z, 68.0))
+                    .flex_shrink_0()
+                    .child(catalogue_cover(
+                        &z,
+                        move || item.with(cover_source),
+                        &artwork,
+                        view().aspect_square(),
+                        ResizeMode::Contain,
+                    ))
+            },
+        ))
 }
 
 fn version_actions(
@@ -81,15 +131,12 @@ fn version_actions(
         .child(when(
             move || {
                 item.with(|row| {
-                    row.thunderstore_version.as_ref().is_none_or(|installed| {
-                        version.with(|selected| {
-                            selected.as_ref().is_some_and(|selected| {
-                                cuprum_core::version::HubVersion::parse(&selected.version_number)
-                                    .zip(cuprum_core::version::HubVersion::parse(installed))
-                                    .is_some_and(|(new, old)| new > old)
-                            })
+                    row.thunderstore_version.is_none()
+                        || version.with(|selected| {
+                            selected
+                                .as_ref()
+                                .is_some_and(|v| row.is_upgrade(&v.version_number))
                         })
-                    })
                 })
             },
             move || {
@@ -97,7 +144,7 @@ fn version_actions(
                 dynamic(move || {
                     let busy = ui.remote_busy.get().is_some() || ui.pending_install.get().is_some();
                     let ui = ui.clone();
-                    button(
+                    primary_button(
                         &z,
                         move || {
                             if item.with(|row| {
@@ -174,38 +221,4 @@ fn version_menu(
         }
         menu
     })
-}
-
-fn detail_body(ui: &Ui, item: ReadSignal<RemoteRow>, version: Memo<Option<Version>>) -> View {
-    let z = ui.zoom;
-    view()
-        .flex_col()
-        .gap(scaled(&z, 8.0))
-        .p(scaled(&z, 8.0))
-        .child(pix(
-            move || {
-                version.with(|value| {
-                    value
-                        .as_ref()
-                        .map(|v| v.description.clone())
-                        .unwrap_or_default()
-                })
-            },
-            12.0,
-            TEXT,
-            &z,
-        ))
-        .child(each(
-            move || {
-                version.with(|value| {
-                    value
-                        .as_ref()
-                        .map(|v| v.dependencies.clone())
-                        .unwrap_or_default()
-                })
-            },
-            Clone::clone,
-            move |dependency, _| pix(move || dependency.get(), 11.0, TEXT_MUTED, &z),
-        ))
-        .child(documentation::release_text(ui, item, version))
 }

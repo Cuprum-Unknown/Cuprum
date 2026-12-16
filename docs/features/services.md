@@ -9,9 +9,9 @@
 - **C3 (P0)** 搜索：匹配 名称 / 作者 / 描述（描述先做 BBCode 去标记再匹配）。
 - **C4 (P0)** 过滤下拉：All mods / Installed / Not installed / Updates available。
 - **C5 (P0)** 排序下拉：Most downloaded / Most endorsed / Name A-Z / Author A-Z。
-- **C6 (P0)** 18+ 复选：默认关；关时不显示 `ContainsAdultContent`；tooltip 说明。
+- **C6 (P0)** 成人内容筛选默认关闭，关闭时隐藏标记为 `ContainsAdultContent` 的模组。筛选按钮与卡片标记在简体中文下使用 `R18`，英文和日文下使用 `NSFW`。提供悬停提示。
 - **C7 (P0)** 双视图：tiles（封面 + 底部名称/作者/下载数）与 list（小缩略图 + 名称 + 作者 + 单行摘要 + 下载数 + 认可数）；切换按钮为分段控件，选择跨启动记忆。
-- **C8 (P0)** 详情：点 tile → 网格上浮层（完整描述、图、统计、动作、依赖行），X / 再点同 tile / 点外部关闭，网格保持滚动位置；list 视图点行 → 行下展开描述与大图。
+- **C8 (P0)** 详情：网格和列表共用详情，宽窗左侧临时使用紧凑列表，窄窗单独显示详情。返回按钮或 Esc 恢复原视图和当前项焦点。
 - **C9 (P0)** 右键菜单：模组动作（Download/Open Download/Update/…）、显示/隐藏详情、View mod page on Nexus、Copy Nexus link。
 - **C10 (P0)** 状态徽标：Installed / Update available / Disabled，用文字色区分（accent / warn / danger）+ 卡片左缘 2px 同色竖条，不铺底色。
 - **C11 (P0)** 封面图：异步抓取 + 磁盘缓存（按 URL 的 SHA-256 截断命名），并发上限 4，失败记一次本会话不再重试，只允许 http/https，解码在工作线程，缺失时显示 “No image”。
@@ -24,7 +24,7 @@
 - **C18 (P2)** 描述为空的兜底文案：“No description was supplied by the mod author.”。
 - **C19 (P1)** 刷新按钮：强制重取目录（忽略缓存），期间置 loading 态。
 
-Nexus 保留像素网格与紧凑列表。宽窗在结果旁打开详情，窄窗切换到详情。名称、版本、安装状态和下载操作在正文上方，封面随正文独立滚动。描述支持有限的 BBCode/HTML 格式。独占一行的裸链接收进可展开、可复制的链接区，装饰徽标链接省略，正文资源保持只读。封面只请求 Nexus 静态 CDN 的 HTTPS 模组资源。现有官方 API 下载与浏览器下载页两条路径保留。
+Nexus 保留像素网格与紧凑列表，在「排序与视图」菜单切换。宽窗在结果旁打开详情，窄窗切换到详情。名称、版本、安装状态和下载操作在正文上方，宽窗封面随正文独立滚动，窄窗将封面作为标题卡右侧背景，文字下方保持主题实底，封面缺失、加载失败或标题卡过窄时使用纯色背景。描述支持有限的 BBCode/HTML 格式。独占一行的裸链接收进可展开、可复制的链接区，装饰徽标链接省略，正文资源保持只读。封面只请求 Nexus 静态 CDN 的 HTTPS 模组资源。现有官方 API 下载与浏览器下载页两条路径保留。
 
 > 上游还有一个 Nexus GraphQL “popular mods” 客户端（`NexusService`，POST `api.nexusmods.com/v2/graphql`，取前 50），当前 Nexus 页签走社区目录。重写建议：只在需要官方数据时保留，默认不实现。
 

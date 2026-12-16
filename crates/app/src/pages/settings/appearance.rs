@@ -2,7 +2,7 @@ use nsh_core::prelude::*;
 
 use super::section;
 use crate::app_state::Ui;
-use crate::components::{choice_button, panel, pix, scaled};
+use crate::components::{ChoiceStyle, panel, pix, scaled, styled_choice};
 use crate::i18n;
 use crate::palette::*;
 
@@ -50,7 +50,8 @@ fn theme_choices(ui: &Ui) -> View {
     let mut choices = view().flex_row().flex_wrap().gap(scaled(&z, 6.0));
     for theme in Theme::available(custom) {
         let pressed = ui.clone();
-        choices = choices.child(choice_button(
+        choices = choices.child(styled_choice(
+            ChoiceStyle::Setting,
             &z,
             move || theme.label(),
             move || Theme::selected(&settings.get().theme, custom) == theme,
@@ -68,7 +69,8 @@ pub(crate) fn zoom_button(ui: &Ui, level: u8) -> Text {
         _ => "3x",
     };
     let pressed = ui.clone();
-    choice_button(
+    styled_choice(
+        ChoiceStyle::Setting,
         &z,
         label,
         move || z.get() == level,
@@ -80,7 +82,8 @@ pub(crate) fn language_button(ui: &Ui, index: usize, z: &Signal<u8>) -> Text {
     let (code, _) = i18n::LANGUAGES[index];
     let settings = ui.settings;
     let pressed = ui.clone();
-    choice_button(
+    styled_choice(
+        ChoiceStyle::Setting,
         z,
         move || i18n::language_label(code),
         move || settings.get().language == code,

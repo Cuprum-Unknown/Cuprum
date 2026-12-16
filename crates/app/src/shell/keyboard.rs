@@ -5,7 +5,7 @@ use nsh_core::prelude::*;
 
 mod focus_list;
 
-use self::focus_list::FocusList;
+pub(crate) use self::focus_list::FocusList;
 use super::nav;
 use crate::app_state::Ui;
 use crate::components::{pix, scaled};
@@ -344,7 +344,7 @@ pub(crate) struct FocusItem {
     clippy::expect_used,
     reason = "captures uses navigation keys defined by the app"
 )]
-fn captures(keys: &[&str]) -> KeyCapture {
+pub(crate) fn captures(keys: &[&str]) -> KeyCapture {
     KeyCapture::keys(
         keys.iter()
             .map(|key| Keystroke::parse_with(key, false).expect("valid navigation key")),
