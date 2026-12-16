@@ -6,7 +6,7 @@ use crate::{
         Profile, ProfileError,
         cupkg::{Locked, Manifest, digest, payload_digest, valid_name},
         cupkg_archive as archive,
-        generations::GenerationStore,
+        generations::{GenerationStore, is_resource},
     },
     store::{Store, StoreEntry},
 };
@@ -77,6 +77,14 @@ fn check_cancel(cancel: Option<&AtomicBool>) -> Result<()> {
 impl CupkgPlan {
     pub fn requires_download(&self, index: usize) -> bool {
         self.downloads.contains(&index)
+    }
+
+    pub fn excluded_resources(&self) -> impl Iterator<Item = &str> {
+        self.target
+            .entries
+            .iter()
+            .filter(|entry| matches!(self.request, Request::Export { .. }) && is_resource(entry))
+            .map(|entry| entry.mod_id.as_str())
     }
 
     fn item(&mut self, entry: &Locked) {
@@ -259,13 +267,20 @@ impl Hub {
         {
             return Err(HubError::Plan("Choose a new .cupkg file".into()));
         }
-        if embed.iter().any(|&i| i >= plan.target.entries.len()) {
+        // Authorizations refer to the visible mod list, not the original profile positions.
+        let mods = plan
+            .target
+            .entries
+            .iter()
+            .filter(|entry| !is_resource(entry));
+        let count = mods.clone().count();
+        if embed.iter().any(|&i| i >= count) {
             return Err(ProfileError::PlanChanged.into());
         }
         let mut manifest = Manifest::new(plan.name.clone(), major);
         let mut payloads = Payloads::new();
         let mut remaining = archive::MAX_PAYLOAD;
-        for (i, entry) in plan.target.entries.iter().enumerate() {
+        for (i, entry) in mods.enumerate() {
             let result = (|| {
                 let (root, stored) = verified(&self.store, &entry.mod_id, &entry.version)?;
                 let locked = Locked::from_entry(entry, &stored, embed.contains(&i))?;
@@ -280,6 +295,10 @@ impl Hub {
                     .blockers
                     .push(format!("{} @ {}: {why}", entry.mod_id, entry.version)),
             }
+        }
+        if count == 0 {
+            plan.blockers
+                .push("This profile has no plugin mods to export".into());
         }
         // Never shift authorization indices when a preceding entry failed validation.
         if plan.blockers.is_empty() {

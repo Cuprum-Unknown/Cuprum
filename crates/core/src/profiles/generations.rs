@@ -20,6 +20,7 @@ pub(crate) mod history;
 #[cfg(windows)]
 mod junction;
 mod mutable;
+pub(crate) use mutable::is_resource;
 mod runtime_data;
 pub mod runtime_image;
 pub(crate) mod toggle;

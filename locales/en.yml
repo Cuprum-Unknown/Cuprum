@@ -462,6 +462,7 @@ cupkg.new_profile: "Create and activate %{name} without merging into the current
 cupkg.save_profile: "Export %{name} to a new file. Existing files cannot be replaced."
 cupkg.hosts: "Download hosts: %{hosts}"
 cupkg.offline: "No downloads"
+cupkg.excluded_resources: "These resource folders stay on this device and are excluded from the pack: %{names}"
 cupkg.blocked: "Resolve these issues before confirming:"
 cupkg.dependency: "Dependency"
 cupkg.direct: "Direct"

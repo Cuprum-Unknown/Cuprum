@@ -1,7 +1,7 @@
 //! Explicit resource directories shared by generations of one profile.
 use super::*;
 
-pub(super) fn is_resource(entry: &crate::profiles::ProfileEntry) -> bool {
+pub(crate) fn is_resource(entry: &crate::profiles::ProfileEntry) -> bool {
     entry.source.as_deref() == Some("legacy:preserved-directory")
 }
 

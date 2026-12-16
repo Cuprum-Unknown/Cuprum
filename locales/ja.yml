@@ -462,6 +462,7 @@ cupkg.new_profile: "新規プロファイル「%{name}」を作成して有効�
 cupkg.save_profile: "「%{name}」を新規ファイルに書き出します。既存のファイルは上書きしません。"
 cupkg.hosts: "ダウンロード先ホスト：%{hosts}"
 cupkg.offline: "ダウンロードなし"
+cupkg.excluded_resources: "次のリソースフォルダーはこの端末に残り、パックには含まれません：%{names}"
 cupkg.blocked: "次の問題を解決してください："
 cupkg.dependency: "自動依存"
 cupkg.direct: "直接指定"

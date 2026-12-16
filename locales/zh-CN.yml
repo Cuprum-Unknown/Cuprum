@@ -462,6 +462,7 @@ cupkg.new_profile: "将创建并启用新档案「%{name}」，不会合并到�
 cupkg.save_profile: "将档案「%{name}」导出为新文件，不覆盖已有文件。"
 cupkg.hosts: "下载主机：%{hosts}"
 cupkg.offline: "无需下载"
+cupkg.excluded_resources: "以下资源目录仅保留在本机，不随整合包导出：%{names}"
 cupkg.blocked: "请先解决以下问题："
 cupkg.dependency: "自动依赖"
 cupkg.direct: "直接选择"

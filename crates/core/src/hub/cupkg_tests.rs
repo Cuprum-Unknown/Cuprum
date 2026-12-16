@@ -14,6 +14,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod export;
+
 struct Pair {
     root: PathBuf,
     package: PathBuf,

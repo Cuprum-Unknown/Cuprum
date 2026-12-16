@@ -243,6 +243,16 @@ fn summary(ui: &Ui, plan: &CupkgPlan, export: bool) -> View {
             TEXT_MUTED,
             &z,
         ));
+    let excluded = plan.excluded_resources().collect::<Vec<_>>();
+    if !excluded.is_empty() {
+        let names = excluded.join(", ");
+        body = body.child(pix(
+            move || t!("cupkg.excluded_resources", names = names),
+            12.0,
+            WARN,
+            &z,
+        ));
+    }
     if !plan.blockers.is_empty() {
         let reasons = plan.blockers.join("\n");
         body = body.child(
@@ -254,6 +264,9 @@ fn summary(ui: &Ui, plan: &CupkgPlan, export: bool) -> View {
             )
             .role(AccessibilityRole::Alert),
         );
+    }
+    if export && count == 0 {
+        return body;
     }
     body.child(pix(
         move || t!("cupkg.count", count = count),
