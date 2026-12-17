@@ -118,6 +118,31 @@ fn content(ui: &Ui) -> View {
     body
 }
 
+fn display_name(name: &str) -> String {
+    let mut text = String::with_capacity(name.len());
+    for part in name.split_inclusive('>') {
+        // Only drop known game styles. Angle brackets also delimit placeholders like <1>.
+        if let Some((prefix, tag)) = part.strip_suffix('>').and_then(|s| s.rsplit_once('<')) {
+            let tag = tag.to_ascii_lowercase();
+            if matches!(
+                tag.as_str(),
+                "b" | "/b" | "i" | "/i" | "u" | "/u" | "s" | "/s" | "/color" | "/size"
+            ) || tag.starts_with("color=")
+                || tag.starts_with("size=")
+            {
+                text.push_str(prefix);
+                continue;
+            }
+        }
+        text.push_str(part);
+    }
+    if text.trim().is_empty() {
+        "—".into()
+    } else {
+        text
+    }
+}
+
 fn details(info: &LanguageInfo, z: &Signal<u8>) -> View {
     let status = if info.version.is_empty() || info.baseline.is_empty() {
         "lang.unknown"
@@ -139,7 +164,7 @@ fn details(info: &LanguageInfo, z: &Signal<u8>) -> View {
     let mut body = view().flex_col().gap(scaled(z, 4.0)).child(pix(
         format!(
             "{} · {} · EN {} · {}",
-            info.name,
+            display_name(&info.name),
             version,
             reference,
             t!(status)
@@ -258,4 +283,34 @@ fn confirmation(ui: &Ui, plan: Arc<LocalizationPlan>) -> View {
             ))
             .child(action),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::display_name;
+
+    #[test]
+    fn translation_name_keeps_text_and_version_outside_styles() {
+        assert_eq!(
+            display_name("<color=green>准基中文</color>v2.1.1"),
+            "准基中文v2.1.1"
+        );
+        assert_eq!(
+            display_name("<SIZE=110%><b>繁體</b></SIZE> <color=#abcdef>中文</color>"),
+            "繁體 中文"
+        );
+        assert_eq!(display_name("<i> </i>"), "—");
+    }
+
+    #[test]
+    fn translation_name_preserves_literals_and_placeholders() {
+        for name in [
+            "English",
+            "A < B > C",
+            "<社区版> <> <1>",
+            "中文 <color=green",
+        ] {
+            assert_eq!(display_name(name), name);
+        }
+    }
 }

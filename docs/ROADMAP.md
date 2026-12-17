@@ -199,7 +199,7 @@
 - [ ] Windows 本地 NTFS 游戏副本可确认试用世代部署。验收 Steam 加载、切档中断及恢复后再正式开放。
 - [ ] 整理预发布说明，明确需要用户确认的迁移、清理及实验功能边界。
 
-### 0.2.0 第三方游戏译本与混合包（已批准，正式版限定）
+### 0.2.0 第三方游戏翻译与混合包（已批准，正式版限定）
 
 - [#2](https://github.com/Cuprum-Unknown/Cuprum/issues/2) 的本地译本复用 [#1](https://github.com/Cuprum-Unknown/Cuprum/issues/1) 的单 JSON 载荷、Store 与验证，不管理官方文件、Demo、CCL 或 macOS。
 - [Locale 调研与方案](core/hub/localization.md)表明文件名决定语言选择。每个译本独立命名，按安装共享，玩家在游戏内选用。

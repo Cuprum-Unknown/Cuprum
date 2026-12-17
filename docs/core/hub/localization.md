@@ -1,4 +1,4 @@
-# 正式版第三方游戏译本
+# 正式版第三方游戏翻译
 
 对应 [0.2.0](https://github.com/Cuprum-Unknown/Cuprum/milestone/1) 的 [#2](https://github.com/Cuprum-Unknown/Cuprum/issues/2)。范围仅限玩家制作、由游戏自己加载的完整译本。官方浏览、下载、更新由游戏负责。排除 Demo、CCL、编辑器、自动翻译、Bridge 和 macOS。
 
