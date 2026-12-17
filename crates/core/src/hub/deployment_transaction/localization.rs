@@ -19,6 +19,7 @@ const PENDING: &str = "Localization-pending.json";
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Change {
+    attempt: u64,
     installation: String,
     name: String,
     before: Option<Owned>,
@@ -55,7 +56,7 @@ fn link(source: &Path, dest: &Path) -> Result<()> {
 
 impl Change {
     fn dir(&self, lang: &Path) -> PathBuf {
-        lang.join(format!(".{}.cuprum", self.name))
+        lang.join(format!(".{}.cuprum-{:016x}", self.name, self.attempt))
     }
 
     fn switch(&self, lang: &Path) -> Result<()> {
@@ -179,6 +180,11 @@ impl Hub {
         self.check_language_plan(plan)?;
         let installation = self.profile_catalog().register_installation(&plan.game)?;
         let tx = Change {
+            // A crash before the receipt is durable may leave a private staging directory.
+            attempt: chrono::Utc::now()
+                .timestamp_nanos_opt()
+                .unwrap_or_default()
+                .unsigned_abs(),
             installation,
             name: plan.target.clone(),
             before: plan.before.clone(),

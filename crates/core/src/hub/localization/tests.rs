@@ -160,10 +160,11 @@ fn interrupted_uninstall_restores_only_before_commit() {
     let f = Fixture::new();
     let row = f.install();
     let plan = f.hub.plan_remove_localization(&row).unwrap();
-    let work = f.lang.join(format!(".{}.cuprum", row.file));
+    let work = f
+        .lang
+        .join(format!(".{}.cuprum-0000000000000001", row.file));
     let receipt = f.hub.app_data.join("Localization-pending.json");
-    let tx =
-        json!({"installation":plan.installation,"name":row.file,"before":plan.before,"after":null});
+    let tx = json!({"attempt":1,"installation":plan.installation,"name":row.file,"before":plan.before,"after":null});
     for committed in [false, true] {
         fs::create_dir(&work).unwrap();
         fs::write(&receipt, tx.to_string()).unwrap();
@@ -187,4 +188,93 @@ fn linked_lang_is_never_followed() {
     fs::rename(&f.lang, &moved).unwrap();
     std::os::unix::fs::symlink(&moved, &f.lang).unwrap();
     assert!(f.hub.plan_localization(&f.input, None).is_err());
+}
+
+#[test]
+fn lock_and_language_variants_do_not_replace_each_other() {
+    let f = Fixture::new();
+    let row = f.install();
+    let mut variant = language::parse(&sample("A")).unwrap();
+    variant["main"]["a"] = json!("B");
+    let bytes = serde_json::to_vec(&variant).unwrap();
+    fs::write(&f.input, &bytes).unwrap();
+    let update = f.hub.plan_localization(&f.input, Some(&row)).unwrap();
+    let guard = f.hub.deployment_lock().unwrap();
+    assert!(f.hub.apply_localization(&update).is_err());
+    assert_eq!(fs::read(update.path()).unwrap(), sample("A"));
+    drop(guard);
+    f.hub.apply_localization(&update).unwrap();
+    fs::write(&f.input, sample("A")).unwrap();
+    let old = f.hub.plan_localization(&f.input, None).unwrap();
+    f.hub.apply_localization(&old).unwrap();
+    assert_ne!(update.path(), old.path());
+    assert_eq!(fs::read(update.path()).unwrap(), bytes);
+    assert_eq!(fs::read(old.path()).unwrap(), sample("A"));
+    assert_eq!(f.hub.localizations().unwrap().len(), 3);
+}
+
+#[test]
+fn interrupted_update_rejects_external_replacement_even_with_matching_bytes() {
+    let f = Fixture::new();
+    let row = f.install();
+    fs::write(&f.input, sample("B")).unwrap();
+    let plan = f.hub.plan_localization(&f.input, Some(&row)).unwrap();
+    let work = f
+        .lang
+        .join(format!(".{}.cuprum-0000000000000001", row.file));
+    let receipt = f.hub.app_data.join("Localization-pending.json");
+    let tx = json!({"attempt":1,"installation":plan.installation,"name":row.file,"before":plan.before,"after":plan.after});
+    fs::create_dir(&work).unwrap();
+    fs::write(work.join("new"), sample("B")).unwrap();
+    fs::write(&receipt, tx.to_string()).unwrap();
+    fs::rename(plan.path(), work.join("old")).unwrap();
+    fs::write(plan.path(), sample("B")).unwrap();
+    assert!(f.hub.recover_joint_transaction().is_err());
+    assert!(receipt.exists() && work.join("old").exists());
+    fs::remove_file(plan.path()).unwrap();
+    fs::hard_link(work.join("new"), plan.path()).unwrap();
+    f.hub.recover_joint_transaction().unwrap();
+    assert_eq!(fs::read(plan.path()).unwrap(), sample("A"));
+    assert!(!receipt.exists() && !work.exists());
+}
+
+#[test]
+#[ignore = "set CUPRUM_RETAIL_DIR to a local retail game, read only"]
+fn scan_retail_installation() {
+    let f = Fixture::new();
+    let mut hub = Hub::open_at(f.root.join("scan"));
+    hub.settings.game_path = std::env::var("CUPRUM_RETAIL_DIR").unwrap();
+    let rows = hub.localizations().unwrap();
+    let en = rows
+        .iter()
+        .find(|row| row.file == "EN.json")
+        .unwrap()
+        .language
+        .as_ref()
+        .unwrap();
+    assert!(en.total > 0);
+    println!(
+        "EN {}, {} dictionary keys, {} readable files",
+        en.version,
+        en.total,
+        rows.iter().filter(|row| row.language.is_ok()).count()
+    );
+    assert!(
+        rows.iter()
+            .all(|row| row.status == LocalizationStatus::External)
+    );
+}
+
+#[test]
+fn unjournaled_staging_does_not_block_or_become_owned() {
+    let f = Fixture::new();
+    let plan = f.hub.plan_localization(&f.input, None).unwrap();
+    let previous = f
+        .lang
+        .join(format!(".{}.cuprum-0000000000000001", plan.target));
+    fs::create_dir(&previous).unwrap();
+    fs::write(previous.join("new"), b"partial").unwrap();
+    f.hub.apply_localization(&plan).unwrap();
+    assert_eq!(fs::read(previous.join("new")).unwrap(), b"partial");
+    assert_eq!(fs::read(plan.path()).unwrap(), sample("A"));
 }

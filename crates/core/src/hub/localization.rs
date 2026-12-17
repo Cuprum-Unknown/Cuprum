@@ -81,6 +81,7 @@ pub struct Localization {
     pub status: LocalizationStatus,
     pub language: std::result::Result<LanguageInfo, String>,
     pub(super) owned: Option<Owned>,
+    installation: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -210,7 +211,9 @@ impl Hub {
             Err(e) => return Err(HubError::Io(e)),
             Ok(_) => (),
         }
-        let ledger: Ledger = serde_json::from_slice(&read(&path)?)?;
+        let bytes = read(&path)?;
+        language::check_unique(&bytes)?;
+        let ledger: Ledger = serde_json::from_slice(&bytes)?;
         let catalog = self.profile_catalog().load()?;
         for (id, entries) in &ledger {
             if !catalog.installations.contains_key(id) {
@@ -229,9 +232,10 @@ impl Hub {
     pub fn localizations(&self) -> Result<Vec<Localization>> {
         let (_, lang) = self.retail()?;
         let mut ledger = self.localization_ledger()?;
-        let mut owned = self
-            .v2_installation()?
-            .and_then(|id| ledger.remove(&id))
+        let installation = self.v2_installation()?;
+        let mut owned = installation
+            .as_ref()
+            .and_then(|id| ledger.remove(id))
             .unwrap_or_default();
         let en = read(&lang.join("EN.json"))
             .and_then(|bytes| language::parse(&bytes))
@@ -267,6 +271,7 @@ impl Hub {
                 status,
                 language,
                 owned: record,
+                installation: installation.clone(),
             });
         }
         for (file, record) in owned {
@@ -275,6 +280,7 @@ impl Hub {
                 status: LocalizationStatus::Missing,
                 language: Err("Missing file".into()),
                 owned: Some(record),
+                installation: installation.clone(),
             });
         }
         rows.sort_by(|a, b| a.file.cmp(&b.file));
@@ -332,14 +338,27 @@ impl Hub {
         };
         let target = if let Some(row) = replace {
             before = entries.and_then(|map| map.get(&row.file)).cloned();
-            if row.status != LocalizationStatus::Managed || before.is_none() || before != row.owned
+            if row.status != LocalizationStatus::Managed
+                || installation != row.installation
+                || before.is_none()
+                || before != row.owned
             {
                 return Err(ProfileError::PlanChanged.into());
             }
             row.file.clone()
         } else {
             let new = after.as_ref().ok_or(ProfileError::PlanChanged)?;
-            format!("cu-{}.json", &new.content[..16])
+            // Updates retain their menu reference, so the original digest may still own a slot.
+            let mut name = format!("cu-{}.json", &new.content[..16]);
+            let mut serial = 0;
+            while entries.is_some_and(|set| set.contains_key(&name)) {
+                serial += 1;
+                name = format!(
+                    "cu-{}.json",
+                    &digest(format!("{}-{serial}", new.content).as_bytes())[..16]
+                );
+            }
+            name
         };
         let plan = LocalizationPlan {
             game,
@@ -362,10 +381,13 @@ impl Hub {
         let (game, lang) = self.retail()?;
         let id = self.v2_installation()?;
         let ledger = self.localization_ledger()?;
-        let existing = id
-            .as_ref()
-            .and_then(|i| ledger.get(i))
-            .and_then(|set| set.get(&plan.target));
+        let entries = id.as_ref().and_then(|i| ledger.get(i));
+        let existing = entries.and_then(|set| set.get(&plan.target));
+        if let Some(new) = &plan.after
+            && entries.is_some_and(|set| set.values().any(|o| o.content == new.content))
+        {
+            return Err(ProfileError::PlanChanged.into());
+        }
         if game != plan.game
             || self.store.root() != plan.store
             || id != plan.installation

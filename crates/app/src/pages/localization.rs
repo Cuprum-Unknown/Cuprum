@@ -3,7 +3,6 @@ use crate::{
     app_state::Ui,
     components::{button, danger_button, focus_ring, panel, pix, rise_in, scaled},
     palette::*,
-    shell::nav,
 };
 use cuprum_core::hub::{LanguageInfo, Localization, LocalizationPlan, LocalizationStatus};
 use nsh_core::prelude::*;

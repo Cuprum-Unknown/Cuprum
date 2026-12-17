@@ -70,10 +70,10 @@ impl Hub {
             return Err(ProfileError::PlanChanged.into());
         };
         let mut selected: BTreeSet<_> = translations.iter().collect();
-        let has_records = self.v2_installation()?.is_some_and(|id| {
-            self.localization_ledger()
-                .is_ok_and(|m| m.get(&id).is_some_and(|s| !s.is_empty()))
-        });
+        let ledger = self.localization_ledger()?;
+        let has_records = self
+            .v2_installation()?
+            .is_some_and(|id| ledger.get(&id).is_some_and(|s| !s.is_empty()));
         if has_records {
             for row in self.localizations()? {
                 if row.status != LocalizationStatus::Managed || row.language.is_err() {

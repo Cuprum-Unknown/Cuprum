@@ -66,6 +66,11 @@ impl<'de> Visitor<'de> for Unique {
     }
 }
 
+pub(super) fn check_unique(bytes: &[u8]) -> Result<()> {
+    serde_json::from_slice::<Unique>(bytes)?;
+    Ok(())
+}
+
 fn strings(value: &Value) -> bool {
     value
         .as_array()
@@ -112,7 +117,7 @@ fn check_arrays(value: &Value) -> Result<()> {
 
 pub(super) fn parse(bytes: &[u8]) -> Result<Value> {
     let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
-    serde_json::from_slice::<Unique>(bytes)?;
+    check_unique(bytes)?;
     let v: Value = serde_json::from_slice(bytes)?;
     let obj = v
         .as_object()

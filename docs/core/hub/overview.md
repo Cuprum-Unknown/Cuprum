@@ -20,9 +20,9 @@
 
 ## 调用边界
 
-导出计划保留原档案用于确认复核，通过 `excluded_resources` 向预览提供排除的迁移资源目录名；导出清单只给筛选后的模组编号。
+导出计划保留原档案用于确认复核，通过 `excluded_resources` 向预览提供排除的迁移资源目录名；译本附件从筛选后的模组总数起编号，模组的授权序号保持不变。
 
-cupkg 的[载荷暂存与入库](../../../crates/core/src/hub/cupkg/payload.rs)共用于本地模组与 JSON 翻译。只有通过 v1 模组清单复核的条目可进入档案创建和激活流程。翻译的内部入库流程不调用部署。
+cupkg 的[载荷暂存与入库](../../../crates/core/src/hub/cupkg/payload.rs)共用于本地模组与 JSON 翻译。v1 和 v2 只有通过模组校验的条目可进入档案创建和激活流程。第三方译本由用户另行确认后按安装部署。
 
 档案写入、部署与联机各有确认或状态入口。UI 通过后台任务执行网络与部署，现有档案页也会调用 `ProfileStore`，Thunderstore 刷新由 core 的目录服务提供。保持这些调用点与模块约束一致。 [档案](../profiles/overview.md) · [Thunderstore](../thunderstore/overview.md)
 
