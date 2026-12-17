@@ -85,6 +85,11 @@ impl Hub {
         let mut roots = self.recorded_game_roots()?;
         roots.insert(game.canonicalize().map_err(HubError::Io)?);
         let mut used = BTreeSet::new();
+        for set in self.localization_ledger()?.values() {
+            for entry in set.values() {
+                used.insert((entry.id(), super::localization::REVISION.into()));
+            }
+        }
         let catalog = self.profile_catalog();
         let state = catalog.load()?;
         for (id, profile) in &state.profiles {

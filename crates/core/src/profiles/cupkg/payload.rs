@@ -15,7 +15,7 @@ impl PackageKind {
         }
     }
 
-    pub(super) fn validate(&self) -> Result<(), String> {
+    pub(crate) fn validate(&self) -> Result<(), String> {
         let name = self.name();
         let extension = match self {
             Self::Mod { .. } => ".dll",
@@ -72,7 +72,7 @@ impl Locked {
                 return Err("Translation payload cannot contain directories".into());
             }
             let json = std::str::from_utf8(bytes).map_err(|e| format!("{file}: {e}"))?;
-            serde_json::from_str::<serde::de::IgnoredAny>(json)
+            serde_json::from_str::<serde::de::IgnoredAny>(json.trim_start_matches('\u{feff}'))
                 .map_err(|e| format!("{file}: {e}"))?;
             kind
         };

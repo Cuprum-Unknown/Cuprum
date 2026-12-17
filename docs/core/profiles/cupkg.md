@@ -2,9 +2,9 @@
 
 ## 内部载荷
 
-[载荷模型](../../../crates/core/src/profiles/cupkg/payload.rs)用 `PackageKind` 区分模组和翻译，按类型保存插件名或 JSON 文件名。共用来源、版本、摘要和 Store 复核。模组可带 JSON 等附属文件，插件名仍取按相对路径排序的首个 DLL。翻译只接收本地单个根目录 JSON 文件，验证文件名、UTF-8 和 JSON 语法，保留原始字节；游戏语言、版本和字段约束待核实。
+[载荷模型](../../../crates/core/src/profiles/cupkg/payload.rs)用 `PackageKind` 区分模组和翻译，按类型保存插件名或 JSON 文件名。共用来源、版本、摘要和 Store 复核。模组可带 JSON 等附属文件，插件名仍取按相对路径排序的首个 DLL。翻译只接收本地单个根目录 JSON 文件，验证文件名、UTF-8 和 JSON 语法，保留原始字节；游戏字段与兼容提示由[译本管理](../hub/localization.md)单独核验。
 
-[本地暂存与入库](../../../crates/core/src/hub/cupkg/payload.rs)复用容器的路径和容量限制。确认前只写临时 Store，提交前复核来源、类型和摘要，已有版本只允许复用相同内容。翻译没有档案部署入口，不参与 DLL、GUID、BepInEx 校验，不写游戏目录。此阶段不提供翻译界面、在线获取或混合包。
+[本地暂存与入库](../../../crates/core/src/hub/cupkg/payload.rs)复用容器的路径和容量限制。确认前只写临时 Store，提交前复核来源、类型和摘要，已有版本只允许复用相同内容。翻译不进入模组档案，不参与 DLL、GUID、BepInEx 校验。安装级部署由协调器单独确认。
 
 内部调用方传入版本、目录列表和本地文件名及原始字节。`stage_local` 先检查文件数、总字节数和可移植路径，以清单摘要前 32 位十六进制字符生成 `local.<摘要前缀>`。有 DLL 时按模组处理；没有 DLL 时只接受单个 JSON，不接受子目录或额外文件。`publish_payload` 在传入正式 Store 前复核暂存内容，并在入库或复用后检查完整摘要。暂存区生命周期与确认由调用方管理。
 

@@ -1,0 +1,190 @@
+#![allow(
+    clippy::unwrap_used,
+    reason = "disposable retail installation fixtures"
+)]
+use super::*;
+use crate::test_support::temp_dir;
+use serde_json::json;
+
+pub(in crate::hub) fn retail(game: &Path) -> PathBuf {
+    let lang = game.join("CasualtiesUnknown_Data/Lang");
+    fs::create_dir_all(&lang).unwrap();
+    fs::write(game.join("CasualtiesUnknown.exe"), b"fixture").unwrap();
+    fs::write(game.join("steam_appid.txt"), RETAIL).unwrap();
+    fs::write(lang.join("EN.json"), sample("EN")).unwrap();
+    lang
+}
+
+pub(in crate::hub) fn sample(name: &str) -> Vec<u8> {
+    serde_json::to_vec(&json!({"name":name,"version":"1.0","main":{"a":"<>"},"other":{},
+        "buildings":{},"moodles":{},"character":[{},{},{}],"notes":[[{"Item1":"a","Item2":"","Item3":""}]],
+        "pdaNotes":[],"pauseQuotes":{},"extra":{"x":1}})).unwrap()
+}
+
+struct Fixture {
+    hub: Hub,
+    root: PathBuf,
+    lang: PathBuf,
+    input: PathBuf,
+}
+impl Fixture {
+    fn new() -> Self {
+        let root = temp_dir("retail-locale");
+        let game = root.join("game");
+        let lang = retail(&game);
+        let mut hub = Hub::open_at(root.join("app"));
+        hub.set_game_folder(&game).unwrap();
+        let input = root.join("EN.json");
+        fs::write(&input, sample("A")).unwrap();
+        Self {
+            hub,
+            root,
+            lang,
+            input,
+        }
+    }
+    fn install(&self) -> Localization {
+        let plan = self.hub.plan_localization(&self.input, None).unwrap();
+        assert!(!plan.path().exists());
+        self.hub.apply_localization(&plan).unwrap();
+        assert!(self.hub.apply_localization(&plan).is_err());
+        self.hub
+            .localizations()
+            .unwrap()
+            .into_iter()
+            .find(|r| r.status == LocalizationStatus::Managed)
+            .unwrap()
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.root).unwrap();
+    }
+}
+
+#[test]
+fn retail_only_no_profile_no_overwrite() {
+    let f = Fixture::new();
+    let a = f.install();
+    let en = f.lang.join("EN.json");
+    assert_eq!(fs::read(&en).unwrap(), sample("EN"));
+    assert!(f.hub.desktop_profiles().unwrap().is_empty());
+    let external = f
+        .hub
+        .localizations()
+        .unwrap()
+        .into_iter()
+        .find(|r| r.file == "EN.json")
+        .unwrap();
+    assert!(f.hub.plan_remove_localization(&external).is_err());
+    let mut bytes = b"\xef\xbb\xbf".to_vec();
+    bytes.extend(sample("B"));
+    fs::write(&f.input, &bytes).unwrap();
+    let change = f.hub.plan_localization(&f.input, Some(&a)).unwrap();
+    assert_eq!(change.path(), f.lang.join(&a.file));
+    f.hub.apply_localization(&change).unwrap();
+    assert_eq!(fs::read(change.path()).unwrap(), bytes);
+    assert!(f.hub.plan_remove_localization(&a).is_err());
+    let new = f
+        .hub
+        .localizations()
+        .unwrap()
+        .into_iter()
+        .find(|r| r.file == a.file)
+        .unwrap();
+    let remove = f.hub.plan_remove_localization(&new).unwrap();
+    f.hub.apply_localization(&remove).unwrap();
+    assert!(!change.path().exists());
+    assert_eq!(fs::read(en).unwrap(), sample("EN"));
+    fs::write(f.root.join("game/steam_appid.txt"), "4576510").unwrap();
+    assert!(f.hub.plan_localization(&f.input, None).is_err());
+}
+
+#[test]
+fn changed_files_and_collision_are_preserved() {
+    let f = Fixture::new();
+    let plan = f.hub.plan_localization(&f.input, None).unwrap();
+    fs::write(&f.input, sample("B")).unwrap();
+    assert!(f.hub.apply_localization(&plan).is_err());
+    fs::write(&f.input, sample("A")).unwrap();
+    fs::write(plan.path(), b"external").unwrap();
+    assert!(f.hub.apply_localization(&plan).is_err());
+    assert_eq!(fs::read(plan.path()).unwrap(), b"external");
+    fs::remove_file(plan.path()).unwrap();
+    let row = f.install();
+    let remove = f.hub.plan_remove_localization(&row).unwrap();
+    fs::write(remove.path(), b"changed").unwrap();
+    assert!(f.hub.apply_localization(&remove).is_err());
+    assert!(
+        f.hub
+            .localizations()
+            .unwrap()
+            .iter()
+            .any(|r| r.status == LocalizationStatus::Changed)
+    );
+    assert_eq!(fs::read(remove.path()).unwrap(), b"changed");
+}
+
+#[test]
+fn invalid_shape_duplicate_and_baseline() {
+    let en = language::parse(&sample("English")).unwrap();
+    let mut v = en.clone();
+    v["main"]["a"] = json!("missing token");
+    v["version"] = json!("0.1");
+    let info = language::inspect(&serde_json::to_vec(&v).unwrap(), Some(&en)).unwrap();
+    assert_eq!(
+        (info.translated, info.total, info.placeholder_changes),
+        (1, 1, 1)
+    );
+    assert_ne!(info.version, info.baseline);
+    let raw = v
+        .to_string()
+        .replace("missing token\"", "one\",\"a\":\"two\"");
+    assert!(language::parse(raw.as_bytes()).is_err());
+    for (key, value) in [
+        ("character", json!([{}])),
+        ("notes", json!([[]])),
+        ("other", json!(null)),
+        ("pauseQuotes", json!([])),
+        ("forceUnifont", json!("true")),
+    ] {
+        let mut bad = en.clone();
+        bad[key] = value;
+        assert!(language::parse(&serde_json::to_vec(&bad).unwrap()).is_err());
+    }
+}
+
+#[test]
+fn interrupted_uninstall_restores_only_before_commit() {
+    let f = Fixture::new();
+    let row = f.install();
+    let plan = f.hub.plan_remove_localization(&row).unwrap();
+    let work = f.lang.join(format!(".{}.cuprum", row.file));
+    let receipt = f.hub.app_data.join("Localization-pending.json");
+    let tx =
+        json!({"installation":plan.installation,"name":row.file,"before":plan.before,"after":null});
+    for committed in [false, true] {
+        fs::create_dir(&work).unwrap();
+        fs::write(&receipt, tx.to_string()).unwrap();
+        fs::rename(plan.path(), work.join("old")).unwrap();
+        if committed {
+            fs::write(f.hub.app_data.join("Localizations.json"), "{}").unwrap();
+        }
+        assert!(f.hub.launch_game().is_err());
+        assert!(f.hub.preview_store_gc().is_err());
+        f.hub.recover_joint_transaction().unwrap();
+        assert_eq!(plan.path().exists(), !committed);
+        assert!(!work.exists() && !receipt.exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_lang_is_never_followed() {
+    let f = Fixture::new();
+    let moved = f.root.join("other");
+    fs::rename(&f.lang, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &f.lang).unwrap();
+    assert!(f.hub.plan_localization(&f.input, None).is_err());
+}

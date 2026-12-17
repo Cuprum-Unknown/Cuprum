@@ -116,7 +116,7 @@ fn same_contents(target: &Path, source: &Path) -> io::Result<bool> {
 }
 
 #[cfg(unix)]
-fn same_file(target: &Path, source: &Path) -> io::Result<bool> {
+pub(crate) fn same_file(target: &Path, source: &Path) -> io::Result<bool> {
     use std::os::unix::fs::MetadataExt;
     let target = fs::symlink_metadata(target)?;
     let source = fs::symlink_metadata(source)?;
@@ -124,7 +124,7 @@ fn same_file(target: &Path, source: &Path) -> io::Result<bool> {
 }
 
 #[cfg(windows)]
-fn same_file(target: &Path, source: &Path) -> io::Result<bool> {
+pub(crate) fn same_file(target: &Path, source: &Path) -> io::Result<bool> {
     use std::os::windows::io::AsRawHandle;
 
     #[derive(Default, PartialEq, Eq)]

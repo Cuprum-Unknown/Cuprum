@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 mod copy;
 mod ownership;
+pub(crate) use ownership::same_file;
 
 use crate::paths::is_link;
 pub(crate) use copy::{copy_file, copy_tree};

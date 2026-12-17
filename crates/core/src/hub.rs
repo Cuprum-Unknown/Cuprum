@@ -47,6 +47,8 @@ pub use store_gc::{StoreGcCandidate, StoreGcPlan};
 mod error;
 mod github;
 mod local_import;
+mod localization;
+pub use localization::{LanguageInfo, Localization, LocalizationPlan, LocalizationStatus};
 mod local_mods;
 mod multiplayer;
 mod nexus;

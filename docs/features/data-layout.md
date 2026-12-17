@@ -8,6 +8,8 @@
   Theme.toml                     # 可选的本地主题
   Store/mods/<modId>/<version>/  # payload/ 与 entry.json
   Profiles-v2.json
+  Localizations.json             # 按安装 ID 和目标名记录受管第三方译本
+  Localization-pending.json      # 单个译本未完成事务
   Toggle-v2.json                 # 仅启停事务期间存在
   Runtimes/<安装 ID>/<运行 ID>/  # deployment.json、generation.json、game/BepInEx
     disabled/                    # 已停用单元

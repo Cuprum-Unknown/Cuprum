@@ -9,6 +9,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::{fs, path::PathBuf};
 
+mod localization;
 mod runtime;
 
 impl Hub {
@@ -83,6 +84,9 @@ impl Hub {
     }
 
     pub fn joint_recovery_pending(&self) -> bool {
+        if self.localization_pending() {
+            return true;
+        }
         if profiles::generations::toggle::pending(&self.app_data) {
             return true;
         }
@@ -97,6 +101,9 @@ impl Hub {
             return Ok(());
         }
         let _lock = self.deployment_lock()?;
+        if self.localization_pending() {
+            self.recover_localization()?;
+        }
         if profiles::generations::toggle::pending(&self.app_data) {
             self.recover_toggle()?;
             if !self.joint_recovery_pending() {
