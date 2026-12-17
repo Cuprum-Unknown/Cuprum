@@ -457,3 +457,48 @@ fn v1_keeps_plugin_wire_format_and_rejects_unrecognized_kinds() {
     let package = Locked::local("1", vec!["sub".into()], &files).unwrap();
     assert!(matches!(package.kind, PackageKind::Mod { plugin } if plugin == "a.DLL"));
 }
+
+#[test]
+fn translations_require_separate_grants_and_separate_installation() {
+    use super::localization::tests::{retail, sample};
+    let p = Pair::new("local");
+    retail(&p.sender.game_folder().unwrap());
+    let lang = retail(&p.receiver.game_folder().unwrap());
+    let src = p.root.join("zh-CN.json");
+    fs::write(&src, sample("Variant")).unwrap();
+    let add = p.sender.plan_localization(&src, None).unwrap();
+    p.sender.apply_localization(&add).unwrap();
+    assert!(p.sender.preview_store_gc().unwrap().candidates.is_empty());
+    let preview = p
+        .sender
+        .plan_cupkg_export("Example", &p.package, &[0])
+        .unwrap();
+    assert!(!preview.translations()[0].included);
+    let grants = vec![preview.translations()[0].sha256.clone()];
+    let export = p
+        .sender
+        .plan_cupkg_with_translations("Example", &p.package, &[0], &grants)
+        .unwrap();
+    p.sender.apply_cupkg(&export).unwrap();
+    let (raw, mut files) = cupkg_archive::read(&p.package).unwrap();
+    let manifest: Value = serde_json::from_slice(&raw).unwrap();
+    assert_eq!(manifest["format"], 2);
+    assert_eq!(files[&1][0].0, "zh-CN.json");
+    let import = p.receiver.plan_cupkg_import(&p.package, "").unwrap();
+    assert_eq!(import.items.len(), 1);
+    assert_eq!(import.translations().len(), 1);
+    p.receiver.apply_cupkg(&import).unwrap();
+    assert_eq!(fs::read_dir(&lang).unwrap().count(), 1);
+    let translation = p.receiver.plan_cupkg_localization(&import, 0).unwrap();
+    p.receiver.apply_localization(&translation).unwrap();
+    assert_eq!(fs::read(translation.path()).unwrap(), sample("Variant"));
+    assert_eq!(
+        p.receiver.desktop_profile("Example").unwrap().entries.len(),
+        1
+    );
+    files.get_mut(&1).unwrap()[0].1 = sample("tampered");
+    let bad = p.root.join("bad.cupkg");
+    cupkg_archive::write(&bad, &raw, &files).unwrap();
+    assert!(p.receiver.plan_cupkg_import(&bad, "Other").is_err());
+    assert!(p.receiver.desktop_profile("Example").unwrap().active);
+}

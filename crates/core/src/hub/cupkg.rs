@@ -20,6 +20,8 @@ use std::{
 
 #[path = "cupkg_downloads.rs"]
 mod downloads;
+mod translations;
+pub use translations::CupkgTranslation;
 pub(super) mod payload;
 use downloads::download_hosts;
 use payload::{publish_payload, stage_embedded};
@@ -40,14 +42,22 @@ pub struct CupkgItem {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Request {
-    Export { profile: String, embed: Vec<usize> },
-    Import { name: String, meta: Option<String> },
+    Export {
+        profile: String,
+        embed: Vec<usize>,
+        translations: Vec<String>,
+    },
+    Import {
+        name: String,
+        meta: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CupkgPlan {
     pub name: String,
     pub items: Vec<CupkgItem>,
+    translations: Vec<CupkgTranslation>,
     pub blockers: Vec<String>,
     pub hosts: Vec<String>,
     request: Request,
@@ -116,11 +126,22 @@ impl CupkgPlan {
 
 impl Hub {
     pub fn plan_cupkg_export(&self, name: &str, path: &Path, embed: &[usize]) -> Result<CupkgPlan> {
+        self.plan_cupkg_with_translations(name, path, embed, &[])
+    }
+
+    pub fn plan_cupkg_with_translations(
+        &self,
+        name: &str,
+        path: &Path,
+        embed: &[usize],
+        translations: &[String],
+    ) -> Result<CupkgPlan> {
         self.cupkg_plan(
             path,
             Request::Export {
                 profile: name.into(),
                 embed: embed.to_vec(),
+                translations: translations.to_vec(),
             },
             None,
         )
@@ -192,6 +213,7 @@ impl Hub {
         let mut plan = CupkgPlan {
             name: String::new(),
             items: vec![],
+            translations: vec![],
             blockers: vec![],
             hosts: vec![],
             request: request.clone(),
@@ -205,7 +227,7 @@ impl Hub {
             downloads: BTreeSet::new(),
         };
         match request {
-            Request::Export { profile, embed } => {
+            Request::Export { profile, embed, .. } => {
                 plan.name = profile.clone();
                 plan.target = self.desktop_profile(&profile)?;
                 self.cupkg_export(&mut plan, major, &embed, confirmed.map(|c| c.plan))?;
@@ -296,6 +318,7 @@ impl Hub {
                     .push(format!("{} @ {}: {why}", entry.mod_id, entry.version)),
             }
         }
+        self.export_translations(plan, &mut manifest, &mut payloads, &mut remaining)?;
         if count == 0 {
             plan.blockers
                 .push("This profile has no plugin mods to export".into());
@@ -378,6 +401,7 @@ impl Hub {
                     .entries
                     .push(lock.resolve(id).map_err(HubError::Plan)?);
             }
+            plan.read_translations(manifest, &mut payloads)?;
             if !payloads.is_empty() {
                 return Err(HubError::Plan("Undeclared embedded payload".into()));
             }

@@ -48,6 +48,25 @@ pub(crate) struct Manifest {
     pub name: String,
     pub bepinex: u8,
     pub entries: Vec<Locked>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "translations"
+    )]
+    pub localizations: Option<Vec<Translation>>,
+}
+
+fn translations<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Vec<Translation>>, D::Error> {
+    Vec::deserialize(d).map(Some)
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Translation {
+    pub file: String,
+    pub sha256: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -96,17 +115,48 @@ impl Manifest {
             name,
             bepinex,
             entries: vec![],
+            localizations: None,
         }
     }
 
+    pub fn attach(&mut self, translation: Translation) {
+        self.format = 2;
+        self.localizations
+            .get_or_insert_with(Vec::new)
+            .push(translation);
+    }
+
     pub fn validate(&self) -> Result<(), String> {
-        if self.format != VERSION || self.game != GAME || !matches!(self.bepinex, 5 | 6) {
+        let attachments = match (self.format, &self.localizations) {
+            (VERSION, None) => &[][..],
+            (2, Some(items)) if !items.is_empty() => items.as_slice(),
+            _ => return Err("Unsupported .cupkg format or localization group".into()),
+        };
+        if self.game != GAME || !matches!(self.bepinex, 5 | 6) {
             return Err("Unsupported .cupkg format, game or BepInEx version".into());
         }
-        if !valid_name(&self.name) || self.entries.is_empty() || self.entries.len() > MAX_ENTRIES {
+        if !valid_name(&self.name)
+            || self.entries.is_empty()
+            || self.entries.len() + attachments.len() > MAX_ENTRIES
+        {
             return Err("Invalid package name or entry count".into());
         }
         let mut identities = BTreeSet::new();
+        for item in attachments {
+            PackageKind::Localization {
+                file: item.file.clone(),
+            }
+            .validate()?;
+            if item.sha256.len() != 64
+                || !item
+                    .sha256
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                || !identities.insert(item.sha256.clone())
+            {
+                return Err("Invalid or duplicate localization digest".into());
+            }
+        }
         for (i, entry) in self.entries.iter().enumerate() {
             if !matches!(entry.kind, PackageKind::Mod { .. }) {
                 return Err("v1 requires a plugin DLL".into());

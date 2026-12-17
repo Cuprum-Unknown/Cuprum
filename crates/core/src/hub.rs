@@ -38,7 +38,7 @@ mod cupkg;
 #[cfg(all(test, any(windows, target_os = "linux")))]
 mod cupkg_tests;
 mod cur;
-pub use cupkg::{CupkgItem, CupkgPlan};
+pub use cupkg::{CupkgItem, CupkgPlan, CupkgTranslation};
 mod delete_mod;
 pub use delete_mod::DeleteDrift;
 mod deployment_transaction;
