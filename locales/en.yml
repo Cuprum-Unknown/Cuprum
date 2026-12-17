@@ -385,6 +385,8 @@ report.duplicate: "%{first} and %{second} contain the same plugin and cannot be 
 report.version_conflict: "A profile can enable only one version of %{name}, so these requirements cannot all be met."
 report.incompatible: "%{first} and %{second} cannot be enabled together."
 report.missing_version: "%{name} %{version} is unavailable in the current catalogue and profile."
+report.host_mismatch: "The current %{name} version (%{version}) does not meet this requirement. Update the mod above from CUR or disable it, then try again."
+report.open_installed: "View installed mods"
 report.no_combination: "The available versions cannot satisfy all these requirements."
 report.requires: "%{name} %{version} requires %{dependency} %{required}."
 report.requested: "You selected %{name} %{version}."

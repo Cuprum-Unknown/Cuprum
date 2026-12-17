@@ -1,9 +1,11 @@
 //! Localized explanation based on conflict evidence.
 
+use cuprum_core::bridge::proto::{PROTO_MAJOR, PROTO_MINOR};
 use cuprum_core::thunderstore::{Package, SOURCE_PREFIX};
 use cuprum_core::transactions::solver::{
     ConflictCause, ConflictPackage, ConflictReport, ConflictRequirement,
 };
+use cuprum_core::transactions::universe::DependencyRequirement;
 use nsh_core::t;
 
 use super::{DANGER, Operation, Reason, Report, TEXT_MUTED, WARN};
@@ -70,7 +72,44 @@ pub(super) fn details(packages: &[Package], report: &ConflictReport) -> Vec<(Str
     lines
 }
 
+pub(super) fn host_conflict(report: &ConflictReport) -> Option<(&ConflictRequirement, String)> {
+    report.requirements.iter().find_map(|edge| {
+        let DependencyRequirement::Cur(dependency) = &edge.needs else {
+            return None;
+        };
+        if !edge.missing || !edge.from.as_ref().is_some_and(|from| from.installed) {
+            return None;
+        }
+        let version = match dependency.package() {
+            "cuprum" => concat!(
+                env!("CARGO_PKG_VERSION_MAJOR"),
+                ".",
+                env!("CARGO_PKG_VERSION_MINOR"),
+                ".",
+                env!("CARGO_PKG_VERSION_PATCH")
+            )
+            .to_owned(),
+            "cuprum-bridge-protocol" => format!("{PROTO_MAJOR}.{PROTO_MINOR}.0"),
+            _ => return None,
+        };
+        Some((edge, version))
+    })
+}
+
 fn conflict_lines(packages: &[Package], report: &ConflictReport) -> Vec<(String, ColorRole)> {
+    if let Some((edge, version)) = host_conflict(report) {
+        return vec![
+            (requirement(packages, edge), TEXT),
+            (
+                point(t!(
+                    "report.host_mismatch",
+                    name = edge.needs.package(),
+                    version = version
+                )),
+                WARN,
+            ),
+        ];
+    }
     let mut lines = Vec::new();
     let version_conflict = report.causes.iter().find_map(|cause| {
         let ConflictCause::SamePackage(left, right) = cause else {
@@ -95,11 +134,8 @@ fn conflict_lines(packages: &[Package], report: &ConflictReport) -> Vec<(String,
         )
     } else if let Some(edge) = report.requirements.iter().find(|edge| edge.missing) {
         lines.push((requirement(packages, edge), TEXT));
-        t!(
-            "report.missing_version",
-            name = package_name(packages, edge.needs.package()),
-            version = public_label(edge.needs.version_label())
-        )
+        let (name, version) = dependency_labels(packages, &edge.needs);
+        t!("report.missing_version", name = name, version = version)
     } else if let Some((first, second)) = report.causes.iter().find_map(|cause| match cause {
         ConflictCause::Incompatible(left, right) => Some((left, right)),
         _ => None,
@@ -134,9 +170,28 @@ fn matches_version(edge: &ConflictRequirement, package: &ConflictPackage) -> boo
     })
 }
 
+fn dependency_labels<'a>(
+    packages: &'a [Package],
+    needs: &'a DependencyRequirement,
+) -> (&'a str, &'a str) {
+    match needs {
+        // CUR validates the ID and range before constructing a Dependency.
+        DependencyRequirement::Cur(dep) => {
+            let version = dep.version_label();
+            (
+                dep.package(),
+                if version.len() <= 120 { version } else { "—" },
+            )
+        }
+        DependencyRequirement::Exact(dep) => (
+            package_name(packages, &dep.package),
+            public_label(&dep.version),
+        ),
+    }
+}
+
 fn requirement(packages: &[Package], edge: &ConflictRequirement) -> String {
-    let name = package_name(packages, edge.needs.package());
-    let version = public_label(edge.needs.version_label());
+    let (name, version) = dependency_labels(packages, &edge.needs);
     match &edge.from {
         Some(from) => {
             let key = if from.installed {
@@ -193,4 +248,73 @@ pub(super) fn identifier(value: &str) -> Option<&str> {
 
 fn public_label(value: &str) -> &str {
     identifier(value).unwrap_or("—")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cuprum_core::{
+        catalogs::PackageIdentities,
+        profiles::{Profile, ProfileEntry},
+        transactions::{
+            solver::{SolveError, solve},
+            universe::CandidateUniverse,
+        },
+    };
+
+    fn blocked_by(dependency: &str) -> Box<ConflictReport> {
+        let profile = Profile {
+            entries: vec![ProfileEntry {
+                mod_id: "CuprumBridge".into(),
+                version: "0.1.2".into(),
+                source: Some(cuprum_core::cur::BRIDGE_ID.into()),
+                dependencies: vec![dependency.into()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let universe =
+            CandidateUniverse::build(&profile, &[], vec![], vec![], &PackageIdentities::default())
+                .unwrap();
+        let Err(SolveError::Conflict(report)) = solve(&universe) else {
+            panic!("expected the installed Bridge to block the transaction");
+        };
+        report
+    }
+
+    #[test]
+    fn installed_bridge_reports_host_range_instead_of_missing_package() {
+        let report = blocked_by("cuprum>=0.1.0,<0.2.0");
+        let (edge, version) = host_conflict(&report).unwrap();
+        assert_eq!(
+            dependency_labels(&[], &edge.needs),
+            ("cuprum", ">=0.1.0,<0.2.0")
+        );
+        assert_eq!(
+            version,
+            env!("CARGO_PKG_VERSION").split('-').next().unwrap()
+        );
+        let report = blocked_by("cuprum-bridge-protocol<0.0.0");
+        assert_eq!(
+            host_conflict(&report).unwrap().1,
+            format!("{PROTO_MAJOR}.{PROTO_MINOR}.0")
+        );
+    }
+
+    #[test]
+    fn missing_cur_package_keeps_its_id_without_relaxing_public_labels() {
+        let report = blocked_by("cur:test/library>=1.0.0");
+        assert!(host_conflict(&report).is_none());
+        let edge = report
+            .requirements
+            .iter()
+            .find(|edge| edge.missing)
+            .unwrap();
+        assert_eq!(
+            dependency_labels(&[], &edge.needs),
+            ("cur:test/library", ">=1.0.0")
+        );
+        assert_eq!(public_label("cur:test/library"), "—");
+        assert_eq!(public_label(">=1.0.0"), "—");
+    }
 }

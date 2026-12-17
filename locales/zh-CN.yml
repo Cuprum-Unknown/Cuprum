@@ -385,6 +385,8 @@ report.duplicate: "「%{first}」和「%{second}」包含同一个插件，无�
 report.version_conflict: "同一档案只能启用一个「%{name}」版本，无法同时满足这些要求。"
 report.incompatible: "「%{first}」和「%{second}」无法一起启用。"
 report.missing_version: "当前可用的目录和档案中找不到「%{name}」%{version}。"
+report.host_mismatch: "当前「%{name}」的匹配版本为 %{version}，不符合要求。请从 CUR 更新上方模组，或停用它后重试。"
+report.open_installed: "查看已安装模组"
 report.no_combination: "当前候选版本无法同时满足这些要求。"
 report.requires: "「%{name}」%{version} 需要「%{dependency}」%{required}。"
 report.requested: "你选择了「%{name}」%{version}。"

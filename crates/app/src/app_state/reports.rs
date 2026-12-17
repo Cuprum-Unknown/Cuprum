@@ -363,14 +363,18 @@ fn buttons(ui: &Ui, operation: Operation, report: &Report, busy: bool) -> Vec<Ta
             enabled: !ui.setup.open.get(),
         }],
         Operation::Thunderstore => {
-            if matches!(&report.reason, Reason::Conflict(_)) && report.request.is_some() {
+            if let Reason::Conflict(conflict) = &report.reason
+                && report.request.is_some()
+            {
+                if conflict::host_conflict(conflict).is_some() {
+                    return vec![open(crate::shell::nav::LOCAL, "report.open_installed")];
+                }
                 let mut options = vec![TaskButton {
                     action: TaskAction::TryCompatibleVersion,
                     label: t!("report.find_compatible"),
                     enabled: !busy && !report.alternatives_checked,
                 }];
-                if matches!(&report.reason, Reason::Conflict(report) if report.requirements.iter().any(|edge| edge.missing))
-                {
+                if conflict.requirements.iter().any(|edge| edge.missing) {
                     options.push(TaskButton {
                         action: TaskAction::RefreshConflictCatalogue,
                         label: t!("report.refresh_catalogue"),

@@ -385,6 +385,8 @@ report.duplicate: "「%{first}」と「%{second}」には同じプラグイン�
 report.version_conflict: "1 つのプロファイルで有効にできる「%{name}」のバージョンは 1 つだけです。すべての要件を満たせません。"
 report.incompatible: "「%{first}」と「%{second}」は同時に有効化できません。"
 report.missing_version: "現在のカタログとプロファイルに「%{name}」%{version} がありません。"
+report.host_mismatch: "現在の「%{name}」のバージョン %{version} は要件を満たしていません。上記の MOD を CUR から更新するか、無効にしてからもう一度お試しください。"
+report.open_installed: "インストール済みの MOD を表示"
 report.no_combination: "利用できるバージョンではすべての要件を満たせません。"
 report.requires: "「%{name}」%{version} には「%{dependency}」%{required} が必要です。"
 report.requested: "「%{name}」%{version} を選びました。"
