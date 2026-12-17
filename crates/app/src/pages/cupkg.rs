@@ -181,9 +181,43 @@ fn preview(ui: &Ui, export: bool) -> AnyElement {
             return retry(&ui, draft.error.get());
         };
         let mut body = summary(&ui, &plan, export);
-        let count = plan.items.len();
+        let count = plan.items.len() + plan.translations().len();
+        if !plan.translations().is_empty() {
+            body = body.child(pix(move || t!("lang.optional"), 12.0, WARN, &z));
+        }
         for index in page_range(count, draft.page.get()) {
-            body = body.child(item_row(&ui, &plan, index, export));
+            if index < plan.items.len() {
+                body = body.child(item_row(&ui, &plan, index, export));
+            } else {
+                let item = &plan.translations()[index - plan.items.len()];
+                let mut row = actions(&z).child(pix(
+                    format!(
+                        "{} · {} · {}",
+                        t!("nav.languages"),
+                        item.file,
+                        &item.sha256[..12]
+                    ),
+                    12.0,
+                    TEXT,
+                    &z,
+                ));
+                if export {
+                    let key = if item.included {
+                        "cupkg.exclude"
+                    } else {
+                        "lang.grant"
+                    };
+                    let toggle = ui.clone();
+                    let shown = plan.clone();
+                    row = row.child(button(
+                        &z,
+                        move || t!(key),
+                        plan.blockers.is_empty(),
+                        move || toggle.preview_cupkg(Some((shown.clone(), index))),
+                    ));
+                }
+                body = body.child(row);
+            }
         }
         let enabled = plan.blockers.is_empty();
         if !enabled {

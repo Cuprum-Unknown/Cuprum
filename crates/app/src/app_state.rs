@@ -10,6 +10,7 @@ mod delete;
 mod github;
 mod install;
 mod local_import;
+mod localization;
 mod mods;
 mod multiplayer;
 mod multiplayer_bridge;

@@ -102,17 +102,37 @@ fn preview(
         CupkgSource::Meta(key) => hub.plan_cupkg_meta(path, &key, name)?,
         CupkgSource::Import => hub.plan_cupkg_import(path, name)?,
         CupkgSource::Export(profile) => {
+            let mut languages = vec![];
             let embed = match &change {
                 Some((old, index)) if old.blockers.is_empty() => {
-                    let Some(indices) = toggle_embed(&old.items, *index) else {
+                    let count = old.items.len();
+                    languages = old
+                        .translations()
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, item)| item.included != (*index == count + i))
+                        .map(|(_, item)| item.sha256.clone())
+                        .collect();
+                    if *index < count {
+                        let Some(indices) = toggle_embed(&old.items, *index) else {
+                            return Ok(Preview::Changed);
+                        };
+                        indices
+                    } else if *index < count + old.translations().len() {
+                        old.items
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, x)| x.embedded)
+                            .map(|(i, _)| i)
+                            .collect()
+                    } else {
                         return Ok(Preview::Changed);
-                    };
-                    indices
+                    }
                 }
                 Some(_) => return Ok(Preview::Changed),
                 None => Vec::new(),
             };
-            let plan = hub.plan_cupkg_export(&profile, path, &embed)?;
+            let plan = hub.plan_cupkg_with_translations(&profile, path, &embed, &languages)?;
             // An index is only authorized for the identity shown at that index.
             if let Some((old, _)) = change
                 && plan.blockers.is_empty()
@@ -274,6 +294,7 @@ impl Ui {
         draft.cancelling.set(false);
         draft.cancel.set(cancel.clone());
         let name = shown.name.clone();
+        let attached = (!export && !shown.translations().is_empty()).then(|| shown.clone());
         let hub = self.hub.clone();
         let ui = self.clone();
         self.spawn_worker(async move {
@@ -303,6 +324,11 @@ impl Ui {
                         }
                     } else {
                         ui.notice.set(t!("cupkg.exported", name = name));
+                    }
+                    if let Some(pack) = attached {
+                        ui.languages.plan.set(None);
+                        ui.languages.pack.set(Some(pack));
+                        ui.page.set(crate::shell::nav::LANGUAGES);
                     }
                     ui.profiles_refresh();
                 }

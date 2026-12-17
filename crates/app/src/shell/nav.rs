@@ -8,6 +8,7 @@ use crate::pages;
 
 pub const BROWSE: &str = "browse";
 pub const CUR: &str = "cur";
+pub const LANGUAGES: &str = "languages";
 pub const LOCAL: &str = "local";
 pub const PROFILES: &str = "profiles";
 pub const MULTIPLAYER: &str = "multiplayer";
@@ -76,7 +77,7 @@ fn profiles(ui: &Ui) -> AnyElement {
     pages::profiles(ui).into_element()
 }
 
-pub static NAV: [NavEntry; 8] = [
+pub static NAV: [NavEntry; 9] = [
     NavEntry {
         id: HOME,
         key: "nav.hub_home",
@@ -111,6 +112,13 @@ pub static NAV: [NavEntry; 8] = [
         icon: icon_masks::PROFILES,
         group: Some(GROUP_MODS),
         kind: NavKind::Page(profiles),
+    },
+    NavEntry {
+        id: LANGUAGES,
+        key: "nav.languages",
+        icon: [0x7e, 0x99, 0xa5, 0xff, 0xa5, 0x99, 0x7e, 0x00],
+        group: None,
+        kind: NavKind::Page(|ui| pages::localization(ui).into_element()),
     },
     NavEntry {
         id: MULTIPLAYER,
