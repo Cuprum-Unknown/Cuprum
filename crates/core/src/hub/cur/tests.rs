@@ -57,6 +57,7 @@ fn exact_request_never_selects_a_fork_by_alias() {
     let fixture = Fixture::new();
     let hub = &fixture.hub;
     let empty = Profile::new("Default");
+    let empty = TransactionPlan::between(&empty, &empty).unwrap();
     let upstream = release("cur:test/upstream", "1.0.0");
     let mut fork = release("cur:fork/upstream", "9.0.0");
     fork["package"]["category"] = json!("fork");
@@ -90,7 +91,7 @@ fn exact_request_never_selects_a_fork_by_alias() {
         .solve_cur(&index, &empty, "cur:fork/upstream", "9.0.0")
         .unwrap();
     let plan = hub
-        .solve_cur(&index, &selected.after, "cur:test/patch", "1.0.0")
+        .solve_cur(&index, &selected, "cur:test/patch", "1.0.0")
         .unwrap();
     assert_eq!(
         plan.dependencies[0].state,
@@ -100,7 +101,7 @@ fn exact_request_never_selects_a_fork_by_alias() {
     );
     assert_eq!(plan.dependencies[1].state, plan.dependencies[0].state);
     assert!(matches!(
-        hub.solve_cur(&index, &selected.after, "cur:test/upstream", "1.0.0"),
+        hub.solve_cur(&index, &selected, "cur:test/upstream", "1.0.0"),
         Err(HubError::DependencyResolution(SolveError::Conflict(_)))
     ));
 }
@@ -381,7 +382,7 @@ fn verified_zip_installs_transactionally_and_retains_user_config() {
 }
 
 #[test]
-#[ignore = "requires a Store-generated v2 snapshot and the published Bridge 0.1.2 ZIP"]
+#[ignore = "requires a Store-generated v2 snapshot and the compatible Bridge 0.1.3 ZIP"]
 fn installs_bridge_from_a_store_generated_v2_snapshot() {
     let fixture = Fixture::new();
     let hub = &fixture.hub;
@@ -398,7 +399,7 @@ fn installs_bridge_from_a_store_generated_v2_snapshot() {
                 .map_err(HubError::CurRegistry)
         })
     };
-    let version = "0.1.2";
+    let version = "0.1.3";
     let plan = hub
         .preview_cur_with(BRIDGE_ID, version, |before| {
             load(before, BRIDGE_ID, version)
@@ -455,9 +456,10 @@ fn explicit_bridge_request_can_migrate_only_the_legacy_source_to_newer_version()
         ..Default::default()
     });
     let index = parse(&[release(BRIDGE_ID, "0.1.2")]).unwrap();
+    let current = TransactionPlan::between(&before, &before).unwrap();
     let plan = fixture
         .hub
-        .solve_cur(&index, &before, BRIDGE_ID, "0.1.2")
+        .solve_cur(&index, &current, BRIDGE_ID, "0.1.2")
         .unwrap();
     assert_eq!(plan.cur_releases.len(), 1);
     assert_eq!(plan.changes[0].action, PackageAction::Replace);
@@ -466,14 +468,15 @@ fn explicit_bridge_request_can_migrate_only_the_legacy_source_to_newer_version()
     assert!(
         fixture
             .hub
-            .solve_cur(&older, &before, BRIDGE_ID, "0.1.1")
+            .solve_cur(&older, &current, BRIDGE_ID, "0.1.1")
             .is_err()
     );
     before.entries[0].source = Some("other:bridge".into());
+    let current = TransactionPlan::between(&before, &before).unwrap();
     assert!(
         fixture
             .hub
-            .solve_cur(&index, &before, BRIDGE_ID, "0.1.2")
+            .solve_cur(&index, &current, BRIDGE_ID, "0.1.2")
             .is_err()
     );
 }
@@ -508,3 +511,5 @@ fn migrates_legacy_bridge_through_confirmed_cur_transaction() {
         Some(BRIDGE_ID)
     );
 }
+
+mod upgrade;

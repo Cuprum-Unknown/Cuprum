@@ -47,14 +47,16 @@ CUR 不再接入旧 GitHub 模组清单。公开包用 `cur:<namespace>/<name>` 
 
 依赖还可使用 `cuprum` 与 `cuprum-bridge-protocol`。前者来自 Cuprum 的构建版本数字三元组，后者来自编译进宿主的协议 `major.minor.0`。它们只参与匹配，不产生 Store、档案条目或安装、删除、升级动作，也不能由社区包冒充。比范围语法更早的客户端会拒绝含新语法的 v1 索引。
 
+同源显式升级已启用的 CUR 包时，预检仅忽略该旧版本自身不满足的宿主或协议要求。其他依赖、冲突和外部证据仍须通过。原档案完整进入求解和确认比较，升级后的整个档案必须满足当前宿主约束。同版重装、降级和无关安装均不能借此绕过校验。
+
 选择版本后在任务中心查看预览。预览读取索引和活动档案，不写部署。用户确认后，事务锁内复核档案及索引，从公开 GitHub Release 下载 ZIP 至独立暂存目录，核对 SHA-256 后按现有安全归档逻辑解包。载荷采用 `BepInEx/plugins/` 布局。完整目标档案使用既有 Store、运行快照和 Doorstop 切换路径。已安装运行目录中的配置和 patchers 沿用现有复制流程。包内配置默认值及预加载 patcher 的部署留待后续。
 
 v1 与 v2 每个 `releases` 项都由 `package` 与 `publication` 组成。项目的 TOML `[package]` 经发布工具转成索引中的 `package`。命名空间和包名各最多 48 个 ASCII 小写字母、数字或内部连字符。版本使用三个无前导零的整数。类别支持 `mod`、`patch`、`fork`。GitHub Release URL、摘要和发布时间来自 `publication`。撤销后禁止请求该发布版本，现有档案仍可使用已安装的版本。ZIP 中可携带清单用于分发留档，桌面本地导入目前仍走现有本地包流程。
 
 CuprumBridge 兼容既有的双 DLL ZIP。导入时核对插件 GUID、包版本与 Bridge 协议，继续部署到 `Plugins/CuprumBridge`，联机组件卡片按原路径识别。测试安装使用无 Bridge 的独立档案，已有其他来源占用该位置时安装中止。
 
-真实发布包的回归测试在临时档案运行。将 `CUPRUM_CUR_TEST_SNAPSHOT` 指向 Store 发布工具生成的 `cur/v2` 目录（需含目录与分包），`CUPRUM_CUR_TEST_ZIP` 指向 CuprumBridge 0.1.2 ZIP，再运行 `cargo test --locked -p cuprum-core --lib installs_bridge_from_a_store_generated_v2_snapshot -- --ignored`。普通测试无需联网。
+真实发布包的回归测试在临时档案运行。将 `CUPRUM_CUR_TEST_SNAPSHOT` 指向 Store 发布工具生成的 `cur/v2` 目录（需含目录与分包），`CUPRUM_CUR_TEST_ZIP` 指向 CuprumBridge 0.1.3 ZIP，再运行 `cargo test --locked -p cuprum-core --lib installs_bridge_from_a_store_generated_v2_snapshot -- --ignored`。要验证从旧版升级，另将 `CUPRUM_CUR_TEST_INDEX` 指向同时包含 0.1.2 和 0.1.3 的本地测试索引（v1 结构），`CUPRUM_CUR_TEST_OLD_ZIP` 指向原始 0.1.2 ZIP，运行 `cargo test --locked -p cuprum-core --lib upgrades_published_bridge_with_stale_host_bound -- --ignored`。普通测试无需联网。
 
 可选的 `package.description` 是最大 16 KiB UTF-8 的 Markdown 字符串（允许换行、制表符）。旧索引可省略。GUI 使用 NSH TextView，HTML 按文字显示，不执行脚本或 CSS；仅通过既有 HTTPS 外部链接入口打开链接。描述折叠时不加载图片，点击图片加载按钮才通过 core 网络层获取。当前图片限制为 raw.githubusercontent.com 的 PNG，无凭据、查询、片段或非默认端口；同主机 HTTPS 重定向，最大 2 MiB、2048×2048。应用自有 CurDescriptionImages 缓存最多 64 个文件，满时拒绝新增；加载或解码失败保留替代文字。此限制不影响包安装。
 
-Bridge 源码及构建独立迁移至 [CuprumBridge](https://github.com/Cuprum-Unknown/CuprumBridge)。包 ID 不变，桌面安装入口复用 CUR 事务预览；下载后读 DLL 元数据检查 major 相同且 minor 不低于宿主，不新增索引字段。已启用的历史 `cuprum:bridge` 来源可通过明确请求较新版进行事务替换，其他来源和同版本迁移仍拒绝；旧发布记录不可变。
+Bridge 0.1.3 的清单要求 `cuprum>=0.1.0` 和 `cuprum-bridge-protocol>=1.0.0,<2.0.0`。0.1.2 的已发布范围保持不变。Bridge 源码及构建独立迁移至 [CuprumBridge](https://github.com/Cuprum-Unknown/CuprumBridge)。包 ID 不变，桌面安装入口复用 CUR 事务预览；下载后从 DLL 读取协议常量，当前宿主要求 major 为 1，minor 最低为 0，无需新增索引字段。已启用的历史 `cuprum:bridge` 来源可通过明确请求较新版进行事务替换，其他来源和同版本迁移仍拒绝；旧发布记录不可变。

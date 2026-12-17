@@ -241,6 +241,14 @@ impl Hub {
         profile: &Profile,
     ) -> Result<(), HubError> {
         let plan = TransactionPlan::between(profile, profile).map_err(plan_error)?;
+        self.validate_generation_plan(&plan)
+    }
+
+    pub(in crate::hub) fn validate_generation_plan(
+        &self,
+        plan: &TransactionPlan,
+    ) -> Result<(), HubError> {
+        let profile = &plan.after;
         let declared: Vec<_> = profile
             .entries
             .iter()

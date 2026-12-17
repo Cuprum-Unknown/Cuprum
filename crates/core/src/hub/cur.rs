@@ -11,6 +11,7 @@ use crate::transactions::{
     DependencyState, PackageAction, TransactionPlan, solver,
     universe::{CandidateUniverse, ExactRequirement, VerifiedProvider},
 };
+use crate::version::HubVersion;
 use std::borrow::Borrow;
 use std::fs;
 use std::path::Path;
@@ -53,10 +54,29 @@ impl Hub {
         let (_, before) = self
             .active_runtime(true)?
             .ok_or(ProfileError::PlanChanged)?;
-        self.validate_generation_dependencies(&before)?;
+        let mut current = TransactionPlan::between(&before, &before).map_err(HubError::Plan)?;
+        if let Some(old) = before.entries.iter().find(|entry| {
+            entry.enabled
+                && entry.source.as_deref() == Some(id)
+                && crate::cur::valid_id(id)
+                && HubVersion::parse(version)
+                    .zip(HubVersion::parse(&entry.version))
+                    .is_some_and(|(new, old)| new > old)
+        }) {
+            // Only the outgoing release's host constraints may be stale. Keep the
+            // original profile intact for solving, confirmation and publication.
+            current.dependencies.retain(|edge| {
+                !(edge.dependent == old.mod_id
+                    && matches!(edge.state, DependencyState::VersionMismatch { .. })
+                    && crate::cur::Dependency::parse(&edge.requirement)
+                        .is_some_and(|dep| dep.system_match().is_some()))
+            });
+        }
+        self.validate_generation_plan(&current)?;
         let context = (self.plugins_dir()?, self.store.root().to_owned());
         let index = load(&before)?;
-        let mut plan = self.solve_cur(index.borrow(), &before, id, version)?;
+        let mut plan = self.solve_cur(index.borrow(), &current, id, version)?;
+        self.validate_generation_plan(&plan)?;
         plan.generation_active = true;
         plan.unmanaged = self.unmanaged_plugins()?;
         plan.deployment_context = Some(context);
@@ -66,7 +86,7 @@ impl Hub {
     fn solve_cur(
         &self,
         index: &Index,
-        before: &Profile,
+        current: &TransactionPlan,
         id: &str,
         version: &str,
     ) -> Result<TransactionPlan, HubError> {
@@ -80,9 +100,8 @@ impl Hub {
         }
         let request =
             ExactRequirement::parse(&format!("{id}@{version}")).map_err(HubError::Plan)?;
-        let current = TransactionPlan::between(before, before).map_err(HubError::Plan)?;
         let mut external = std::collections::BTreeMap::new();
-        for edge in current.dependencies {
+        for edge in &current.dependencies {
             if edge.requirement.starts_with(PREFIX)
                 || matches!(
                     edge.state,
@@ -97,12 +116,12 @@ impl Hub {
                 requirement.clone(),
                 VerifiedProvider {
                     requirement,
-                    evidence: edge.requirement,
+                    evidence: edge.requirement.clone(),
                 },
             );
         }
         let universe = CandidateUniverse::build_cur(
-            before,
+            &current.after,
             index,
             request,
             external.into_values().collect(),

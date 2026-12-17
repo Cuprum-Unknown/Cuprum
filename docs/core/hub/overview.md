@@ -1,6 +1,6 @@
 # Hub
 
-[整合包](../profiles/cupkg.md)由 Hub 读写本地文件、匹配内容库，确认后将 CUR／Thunderstore 缺项下载至临时 Store，再持锁复核并发布新档案；普通 CUR 包不经过元包入口。
+[整合包](../profiles/cupkg.md)由 Hub 读写本地文件、匹配内容库，确认后将 CUR／Thunderstore 缺项下载至临时 Store，再持锁复核并发布新档案；普通 CUR 包不经过元包入口。显式升级可修复旧包的宿主约束，预检范围与完整目标校验见 [CUR 部署规则](../cur/overview.md#发布与部署规则)。
 
 `Hub` 持有设置、缓存目录、部署状态和游戏联动服务。启动时加载本地状态、开启日志并创建服务。后台任务和界面快照由 app 管理。 [应用入口](../../app/overview.md)
 
