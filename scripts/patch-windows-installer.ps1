@@ -8,7 +8,7 @@ if (-not $match.Success) {
 }
 
 $version = $match.Groups[1].Value.Trim()
-$parts = @($version.Split('.'))
+$parts = @($version.Split('-')[0].Split('.'))
 while ($parts.Count -lt 4) {
     $parts += '0'
 }

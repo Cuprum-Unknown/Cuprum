@@ -45,7 +45,7 @@ match = re.search(r"(?m)^AppVersion=(.+)$", text)
 if match is None:
     raise SystemExit("AppVersion missing from Cuprum.iss")
 version = match.group(1).strip()
-parts = version.split(".")
+parts = version.split("-", 1)[0].split(".")
 while len(parts) < 4:
     parts.append("0")
 version_info = ".".join(parts[:4])
