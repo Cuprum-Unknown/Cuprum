@@ -312,7 +312,7 @@ fn verified_zip_installs_transactionally_and_retains_user_config() {
     let bad = fixture.zip("bad.zip", &[("BepInEx/plugins/Example.dll", b"wrong")]);
     let mut record = release("cur:test/example", "1.0.0");
     record["package"]["dependencies"] = json!([
-        "cuprum>=0.1.0,<0.2.0",
+        "cuprum>=0.2.0,<0.3.0",
         "cuprum-bridge-protocol>=1.0.0,<2.0.0"
     ]);
     record["publication"]["sha256"] = json!(format!(

@@ -1,6 +1,11 @@
 # Cuprum 路线图
 
-更新于 2026-12-12。新任务先从[功能索引](FEATURES.md)进入，具体约束随模块文档维护。旧方案和回归记录可从[归档索引](archive/README.md)查阅。
+更新于 2026-12-16。新任务先从[功能索引](FEATURES.md)进入，具体约束随模块文档维护。旧方案和回归记录可从[归档索引](archive/README.md)查阅。
+
+## 0.2.0 发布计划
+
+- 0.2.0-pre.1 重点验证 `.cupkg` 档案交换、切档恢复和模组浏览。发布说明见[中文](releases/v0.2.0-pre.1.zh-CN.md)和[英文](releases/v0.2.0-pre.1.en.md)。
+- 0.2.0 正式版目标日期为 2027-01-01。跟踪 [cupkg](https://github.com/Cuprum-Unknown/Cuprum/issues/1) 和[翻译管理](https://github.com/Cuprum-Unknown/Cuprum/issues/2)。
 
 ## 档案 v2 增量启停（已实现，待实机验收）
 
