@@ -22,7 +22,7 @@ AppCopyright=Copyright (C) 2026 Naro-Xeno
 VersionInfoCompany=Naro-Xeno
 VersionInfoDescription=Cuprum installer
 VersionInfoProductName=Cuprum
-VersionInfoProductVersion=$version
+VersionInfoProductVersion=$versionInfo
 VersionInfoVersion=$versionInfo
 LicenseFile=LICENSE
 "@
