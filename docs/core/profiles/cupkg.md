@@ -21,3 +21,9 @@ v1 的 `plugin` 在读取时映射为 `PackageKind::Mod`，写出时仍为 DLL �
 - 需要已接管的 v2 游戏环境。拒绝重名、依赖缺失、重复 GUID、路径冲突、游戏运行和过期预览。预览不写档案或启动选择；确认后先在临时区下载，再持共享部署锁重新核对计划，最后创建独立档案并经 v2 发布。Doorstop 提交前失败保留原选择，若已新建档案则尝试撤回，已验证的不可变 Store 缓存可保留。提交后的历史标记清理失败按[切换恢复规则](overview.md#切换失败与恢复)处理，不撤回已激活档案。关闭预览不下载；下载开始后可请求取消，已开始的索引请求受超时限制，提交前再次检查取消状态。无配置覆盖、自动合并或替换已有导出文件。
 
 `format: 1`、`game: "CasualtiesUnknown"`、`bepinex: 5 | 6`、`name`、`entries` 构成顶层对象。每项写入 `source`、`version`、`enabled`、`automatic`、`dependencies`、`cur`、`sha256`、`embedded` 和按路径排序的首个 `plugin` DLL 文件名；内嵌非空目录表另存 `directories`。上限为 1024 项，清单最多 2 MiB。摘要输入是紧凑 JSON `[files, directories]`，两表分别按相对路径排序，文件记录字段顺序为 `path, sha256, len`，无目录时使用空数组。
+
+## v2 混合清单
+
+仅在导出时明确授权附带第三方译本才写 format 2。沿用 v1 的 entries 模组字段和插件序号，新增非空 localizations 类型分组，每项为原始 file 与载荷清单 sha256，必须内嵌一个本地根 JSON。容器下标紧接全部模组，条数与体积共用原预算。内部还原为同一 PackageKind::Localization，固定载荷修订 1，无依赖与下载地址。拒绝未知版本、类型、空组、额外文件及摘要不符。纯模组与 CUR 元包继续 v1。
+
+导出逐项确认分发权。导入预览校验全部附件，模组只走原档案事务。导入成功后可跳过或逐份预览安装[第三方译本](../hub/localization.md)，重新核对整合包与目标安装，不回滚已发布档案。
