@@ -1,62 +1,132 @@
-<p align="center"><img src="crates/app/assets/branding/cuprum-package.png" width="128" height="128" alt="Cuprum 像素铜矿图标"></p>
-
+<p align="center">
+  <img src="crates/app/assets/branding/cuprum-package.png" width="128" height="128" alt="Cuprum 像素铜矿图标">
+</p>
 <h1 align="center">Cuprum</h1>
-
 <p align="center">
-  <a href="https://store.steampowered.com/app/4576490/">Casualties: Unknown</a> 的非官方模组管理器和启动器。
+  <strong>为《<a href="https://store.steampowered.com/app/4576490/">未知伤亡</a>》打造的开源桌面助手</strong><br>
+  配好模组，分享给队友，从 Steam 进游戏。
 </p>
 
 <p align="center">
-  <strong>Alpha</strong> · Windows / Linux · <a href="README.md">English</a>
+  <a href="https://github.com/Cuprum-Unknown/Cuprum/releases/latest"><img alt="最新正式版" src="https://img.shields.io/github/v/release/Cuprum-Unknown/Cuprum?style=for-the-badge&amp;logo=github&amp;label=Release&amp;labelColor=242629&amp;color=bc633d"></a>
+  <a href="https://github.com/Cuprum-Unknown/Cuprum/releases/tag/v0.2.0-pre.1"><img alt="预览版 v0.2.0-pre.1" src="https://img.shields.io/badge/Preview-v0.2.0--pre.1-287665?style=for-the-badge&amp;labelColor=242629"></a>
+  <a href="https://www.nexusmods.com/scavprototype/mods/1653"><img alt="Cuprum on Nexus Mods" src="https://img.shields.io/badge/Nexus_Mods-Cuprum-b95822?style=for-the-badge&amp;logo=nexusmods&amp;logoColor=white&amp;labelColor=242629"></a>
+  <a href="https://aur.archlinux.org/packages/cuprum-bin"><img alt="cuprum-bin on the AUR" src="https://img.shields.io/badge/AUR-cuprum--bin-1673a7?style=for-the-badge&amp;logo=archlinux&amp;logoColor=white&amp;labelColor=242629"></a>
+</p>
+<p align="center">
+  <img alt="Alpha" src="https://img.shields.io/badge/status-alpha-bc633d?style=flat-square">
+  <img alt="Windows and Linux" src="https://img.shields.io/badge/platform-Windows_%7C_Linux-287665?style=flat-square">
+  <a href="https://github.com/Cuprum-Unknown/Cuprum/releases"><img alt="GitHub 发行包下载量" src="https://img.shields.io/github/downloads/Cuprum-Unknown/Cuprum/total?style=flat-square&amp;label=downloads&amp;color=35877b"></a>
+  <a href="LICENSE"><img alt="AGPL-3.0-or-later" src="https://img.shields.io/badge/license-AGPL--3.0--or--later-795b84?style=flat-square"></a>
+</p>
+<p align="center">
+  <a href="README.md">English</a> · <strong>简体中文</strong> &nbsp; │ &nbsp;
+  <a href="https://www.nexusmods.com/scavprototype/mods/1653?tab=images">界面截图</a> ·
+  <a href="https://github.com/Cuprum-Unknown/Cuprum-Docs">项目文档</a> ·
+  <a href="https://github.com/Cuprum-Unknown/Cuprum-Store">社区仓库</a> ·
+  <a href="https://github.com/Cuprum-Unknown/Cuprum/issues">问题反馈</a>
 </p>
 
-## 功能
+## 单人一套，联机一套，再留一套试新模组
 
-| 功能 | 能做什么 |
+昨晚和朋友联机用的是哪个版本？那个会冲突的模组关了吗？把这套配置存成一份**模组档案**，下次开黑前切回来就行。各档案分别记录模组版本和启停状态，共用一份本地内容库，切换时不用重新下载。
+
+| | 你可以在 Cuprum 里做什么 |
 | --- | --- |
-| **管理模组** | 导入 ZIP、7z、RAR 或 DLL，预览安装和更新，检查依赖，启用或禁用模组。 |
-| **查找模组** | 一起搜索 GitHub 和 Nexus Mods。Nexus 模组可通过浏览器或授权 API 下载。 |
-| **模组档案** | 在本地保留多个模组版本，按档案切换模组组合。 |
-| **BepInEx 与 Steam** | 安装或修复 BepInEx 5 LTS 或实验性的 6 Mono，通过 Steam 启动游戏。 |
-| **联机 · 实验性** | 用 EasyTier 开房，通过房间码邀请好友。 |
+| **🔎 找模组** | 在 Thunderstore 和 Nexus Mods 之间切换搜索，也可以逛逛 [Cuprum 用户仓库（CUR）](https://github.com/Cuprum-Unknown/Cuprum-Store)。部分 Nexus 功能需要账号授权。 |
+| **📦 装模组** | 直接导入 ZIP、7z、RAR 或 DLL。Cuprum 会为支持的包解析依赖，在任务中心列出要安装的内容、缺失的前置和已知冲突。 |
+| **🧰 管理环境** | 安装或修复 BepInEx 5 LTS，试用实验性的 6 Mono，单独更新、启停或卸载模组。 |
+| **🎮 和朋友联机** | 通过 EasyTier 建房，把房间码发给队友。联机功能仍在实验阶段，需另装兼容的联机模组。 |
+| **🎨 换个风格** | 像素风界面支持简体中文、英语和日语，内置 Copper、Patina、Console、One Dark 和 Tokyo Night 五套主题。 |
 
-## 快速开始
+### [v0.2.0-pre.1](https://github.com/Cuprum-Unknown/Cuprum/releases/tag/v0.2.0-pre.1) 新增 · 实验性功能
 
-1. 在「设置」选择游戏目录，按需安装 BepInEx。
-2. 浏览「远程模组」或导入本地文件，在「任务中心」确认安装内容。
+**把联机档案发给队友。** 在「模组档案」导出 [`.cupkg` 整合包](docs/core/profiles/cupkg.md)。队友可以先预览每个模组的版本，确认后补齐缺失的 CUR 和 Thunderstore 包，再导入为新档案。缺少的 Nexus 模组和手动安装文件需要自行补齐。
 
-联机前先装好 Casualties Together 及其依赖，再打开「多人游戏」。房主默认使用 **7790** 端口。加入者可留空房主端口，把 Cuprum 显示的地址粘贴到游戏里。地址变更后用新地址重进。双机联机与可选的 Bridge 仍待游戏实测。
+**同一种语言，保留多个译本。** 在「游戏翻译」导入社区制作的完整 JSON，查看翻译覆盖情况和占位符差异，再到游戏里选择喜欢的译本。这项功能适用于正式版游戏，无需安装 BepInEx。
 
-### 从旧测试版升级
+## 下载与安装
 
-首次启动新版前，关闭旧版和游戏。在源码目录运行 `python3 scripts/migrate-app-data.py "<旧数据目录>"`，Windows 上把 `python3` 换成 `py -3`。传入包含 `Settings.json` 的目录。脚本会把数据移到同级的 `Cuprum`，并在旧位置保留目录链接，让原有模组路径继续有效。如果目标目录已存在，先手动移开再重试。
+日常使用可以选[正式版](https://github.com/Cuprum-Unknown/Cuprum/releases/latest)，想试整合包和游戏翻译可以选[预览版](https://github.com/Cuprum-Unknown/Cuprum/releases/tag/v0.2.0-pre.1)。两个发行渠道目前都处于 Alpha 阶段。
 
-装过联机桥的用户，先把旧桥目录移出 BepInEx 的插件目录，再装新版桥。原来启用过游戏内自动开房和加入的用户需要重新打开该开关。联机双方升级后重新建房。
+| 平台 | 安装方式 |
+| --- | --- |
+| **Windows** | 运行 `Cuprum-setup.exe`，或完整解压 `Cuprum.zip` 后打开 `Cuprum.exe`。 |
+| **Linux** | 解压 `Cuprum.tar.gz`，保留可执行文件旁的 `nsh/` 目录，在解压目录内运行 `./Cuprum`。Cuprum 原生运行，需要 GTK 4.14+，游戏通过 Proton 运行。 |
+| **Arch Linux** | 从 AUR 安装 [`cuprum-bin`](https://aur.archlinux.org/packages/cuprum-bin)，例如 `paru -S cuprum-bin`。该包可能跟进预览版，安装前请核对版本。 |
 
-## 从源码构建
+macOS 原生支持已列入计划。Cuprum 是独立桌面应用，**请勿将它放进游戏的 BepInEx 目录**。
 
-需要稳定版 Rust、[nsh](https://nsh.dev) 0.9.0 和 `just`。Linux 构建需要 Clang，运行需要 GTK 4.14+。
+> [!WARNING]
+> 启用模组档案前，请备份重要存档和模组。Cuprum 接管后，请避免手动改动受管文件，也别让其他管理器同时管理这份游戏。卸载 Cuprum 或清理应用数据前，请先恢复原有模组环境，确认游戏可以正常加载。
+
+### 第一次启动
+
+1. 按初始化向导选择游戏目录。模组需要 BepInEx 时，可以直接在 Cuprum 里安装。
+2. 打开「模组浏览」挑选模组，或导入本地文件。在「任务中心」看过变更清单后确认安装。
+3. 在「模组档案」选好这次要玩的组合，通过 Steam 启动游戏。
+
+<details>
+<summary><strong>约朋友开一局</strong> · 房间码与可选的联机桥</summary>
+
+所有玩家先装好 Casualties Together 等兼容的联机模组及其依赖，在「设置 → 联机」配置 EasyTier。房主到「多人游戏」建房并分享房间码。队友用房间码加入后，把 Cuprum 显示的地址填入游戏的联机界面。
+
+房主默认端口为 `7790`。加入者可留空房主端口，让 Cuprum 自动发现。需要在游戏内控制联机时，可以通过 CUR 安装可选的 [CuprumBridge](https://github.com/Cuprum-Unknown/CuprumBridge)。
+
+</details>
+
+<details>
+<summary><strong>从早期测试版迁移</strong> · 旧数据目录与联机桥</summary>
+
+仅当旧数据目录需要更名为 `Cuprum` 时使用。先关闭游戏和 Cuprum，在源码目录执行 `python3 scripts/migrate-app-data.py "<旧数据目录>"`，Windows 上将 `python3` 换成 `py -3`。传入包含 `Settings.json` 的目录。[迁移脚本](scripts/migrate-app-data.py)会将其移到同级的 `Cuprum`，在旧位置保留目录链接。目标已存在时脚本会停止。
+
+如果手动安装过旧版联机桥，先将旧桥目录移出 BepInEx 的插件目录，再安装新版。此前启用过自动开房或加入的玩家需重新打开对应开关。等大家都升级后再建新房间。
+
+</details>
+
+## 构建与参与开发
+
+Cuprum 使用 Rust 和 [NSH](https://nsh.dev) 开发。请准备稳定版 Rust、NSH CLI **0.9.0** 和 `just`。Linux 下还需要 Clang 和 GTK 4 开发文件。
 
 ```sh
-git clone https://github.com/naroxeno/Cuprum.git
+git clone https://github.com/Cuprum-Unknown/Cuprum.git
 cd Cuprum
 just dev
 ```
 
-Linux 发布包用 `just package-linux` 构建。Windows 的 ZIP 和安装器用 `just package-windows` 构建，此配方会补齐许可证和文档并重编译安装器。
+<details>
+<summary><strong>检查、打包与 Linux 桌面入口</strong></summary>
 
-如果要把解压后的 Linux 包加入应用菜单，先安装 Python 3，再从源码目录运行 `bash scripts/register-linux-launcher.sh "<包含 Cuprum 的目录>"`。移动解压目录后重新执行这条命令。
+| 命令 | 用途 |
+| --- | --- |
+| `just check` / `just test` | 通过 NSH 检查工作区或运行测试。 |
+| `just package-linux` | 在 `dist/linux/` 生成 Linux 程序目录和压缩包。 |
+| `just package-appimage` | 输出到 `dist/appimage/`。将 `appimagetool` 加入 `PATH` 或设置 `NSH_APPIMAGETOOL`。运行仍需 GTK 4.14+。 |
+| `just package-windows` | 在 `dist/windows/` 生成 ZIP 和安装器。交叉编译与安装器工具见 [justfile](justfile)。 |
 
-在 Linux 上运行 `just package-appimage`，AppImage 输出到 `dist/appimage/`。请把 `appimagetool` 加入 `PATH`，或用 `NSH_APPIMAGETOOL` 指定其路径。运行 AppImage 仍需要目标系统安装 GTK 4.14+。
+使用 Linux 压缩包时，先安装 Python 3，再从源码目录运行 `bash scripts/register-linux-launcher.sh "<包含 Cuprum 的目录>"` 即可添加应用菜单入口。移动解压目录后请重新执行。AUR 包已包含桌面入口。
 
-用 `just check` 和 `just test` 验证。各平台的构建命令见 [justfile](justfile)。可选的 Bridge 在 [CuprumBridge](https://github.com/Cuprum-Unknown/CuprumBridge) 独立维护与打包，通过 CUR 安装。
+</details>
 
-## 项目
+遇到问题可以[提交 Issue](https://github.com/Cuprum-Unknown/Cuprum/issues)，附上操作系统、Cuprum 版本和复现步骤，记得隐去凭据与房间码。也欢迎参与翻译、提交代码或[发布社区包](https://github.com/Cuprum-Unknown/Cuprum-Store)。
 
-[功能清单](docs/FEATURES.md) · [路线图](docs/ROADMAP.md) · [测试计划](docs/TEST-PLAN.md)
+**Cuprum 开发 QQ 群**　`1134512060`
 
-[AGPL-3.0-or-later](LICENSE) · [第三方许可](docs/third-party/)
+[功能索引](docs/FEATURES.md) · [开发路线图](docs/ROADMAP.md) · [测试计划](docs/TEST-PLAN.md) · [第三方许可与署名](docs/third-party/)
 
-API 密钥保存在本机。Cuprum 不采集遥测。
+## 致谢
 
-QQ 群：1134512060（Cuprum 开发群）
+**Casualties Unknown Hub** 和 **UCU Mod Manager** 为模组管理功能提供了灵感。联机功能移植了[陶瓦联机](docs/third-party/terracotta.md)的部分代码。**Arch Linux** 的社区包分发模式启发了 CUR，**Nix** 则启发了将内容库与实际运行环境分开的设计。
+
+感谢《未知伤亡》的开发者，BepInEx、EasyTier、NSH 和 Resolvo 的维护者，以及每一位帮忙测试、翻译、反馈和制作模组的社区成员。
+
+Cuprum 是独立的非官方社区项目，与游戏开发者没有隶属或背书关系。第三方内容归各自创作者所有。Cuprum 不采集遥测数据，API 凭据仅保存在本机。
+
+<details>
+<summary>🎵 开发者碎碎念</summary>
+
+本人是苦逼高三牲，平时大约有 0.00000001 个时间能真正拿来玩 CU，所以更新可能会慢一点。
+
+（另外，舞萌 DX 真好玩。）
+
+</details>

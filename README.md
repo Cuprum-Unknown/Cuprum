@@ -1,62 +1,130 @@
-<p align="center"><img src="crates/app/assets/branding/cuprum-package.png" width="128" height="128" alt="Cuprum pixel-art copper ore icon"></p>
-
+<p align="center">
+  <img src="crates/app/assets/branding/cuprum-package.png" width="128" height="128" alt="Cuprum pixel-art copper ore">
+</p>
 <h1 align="center">Cuprum</h1>
-
 <p align="center">
-  An unofficial mod manager and launcher for <a href="https://store.steampowered.com/app/4576490/">Casualties: Unknown</a>.
+  <strong>An open-source desktop companion for <a href="https://store.steampowered.com/app/4576490/">Casualties: Unknown</a></strong><br>
+  Build a loadout, share it with friends, and launch the game through Steam.
 </p>
 
 <p align="center">
-  <strong>Alpha</strong> · Windows / Linux · <a href="README.zh-CN.md">简体中文</a>
+  <a href="https://github.com/Cuprum-Unknown/Cuprum/releases/latest"><img alt="Latest regular release" src="https://img.shields.io/github/v/release/Cuprum-Unknown/Cuprum?style=for-the-badge&amp;logo=github&amp;label=Release&amp;labelColor=242629&amp;color=bc633d"></a>
+  <a href="https://github.com/Cuprum-Unknown/Cuprum/releases/tag/v0.2.0-pre.1"><img alt="Preview v0.2.0-pre.1" src="https://img.shields.io/badge/Preview-v0.2.0--pre.1-287665?style=for-the-badge&amp;labelColor=242629"></a>
+  <a href="https://www.nexusmods.com/scavprototype/mods/1653"><img alt="Cuprum on Nexus Mods" src="https://img.shields.io/badge/Nexus_Mods-Cuprum-b95822?style=for-the-badge&amp;logo=nexusmods&amp;logoColor=white&amp;labelColor=242629"></a>
+  <a href="https://aur.archlinux.org/packages/cuprum-bin"><img alt="cuprum-bin on the AUR" src="https://img.shields.io/badge/AUR-cuprum--bin-1673a7?style=for-the-badge&amp;logo=archlinux&amp;logoColor=white&amp;labelColor=242629"></a>
+</p>
+<p align="center">
+  <img alt="Alpha" src="https://img.shields.io/badge/status-alpha-bc633d?style=flat-square">
+  <img alt="Windows and Linux" src="https://img.shields.io/badge/platform-Windows_%7C_Linux-287665?style=flat-square">
+  <a href="https://github.com/Cuprum-Unknown/Cuprum/releases"><img alt="GitHub release downloads" src="https://img.shields.io/github/downloads/Cuprum-Unknown/Cuprum/total?style=flat-square&amp;label=downloads&amp;color=35877b"></a>
+  <a href="LICENSE"><img alt="AGPL-3.0-or-later" src="https://img.shields.io/badge/license-AGPL--3.0--or--later-795b84?style=flat-square"></a>
+</p>
+<p align="center">
+  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> &nbsp; │ &nbsp;
+  <a href="https://www.nexusmods.com/scavprototype/mods/1653?tab=images">Screenshots</a> ·
+  <a href="https://github.com/Cuprum-Unknown/Cuprum-Docs">Docs</a> ·
+  <a href="https://github.com/Cuprum-Unknown/Cuprum-Store">Community packages</a> ·
+  <a href="https://github.com/Cuprum-Unknown/Cuprum/issues">Issues</a>
 </p>
 
-## Features
+## One game, several loadouts
 
-| Feature | What you can do |
+Keep a solo profile, a co-op profile and a third one for that mod you just found. Each profile remembers which versions you picked and which mods are enabled. They share a local library, so you can switch back without downloading everything again.
+
+| | What you can do |
 | --- | --- |
-| **Mod management** | Import ZIP, 7z, RAR, or DLL files. Preview installs and updates, check dependencies, and enable or disable mods. |
-| **Mod discovery** | Search GitHub and Nexus Mods in one place. Use your browser or the authorized Nexus API to download Nexus mods. |
-| **Profiles** | Keep multiple mod versions locally and switch between loadouts. |
-| **BepInEx & Steam** | Install or repair BepInEx 5 LTS or experimental 6 Mono, then launch through Steam. |
-| **Multiplayer · Experimental** | Host or join EasyTier rooms with a room code. |
+| **🔎 Browse** | Search Thunderstore and Nexus Mods, or explore the [Cuprum User Repository (CUR)](https://github.com/Cuprum-Unknown/Cuprum-Store). Some Nexus features require an authorized account. |
+| **📦 Install** | Import ZIP, 7z, RAR or DLL files. Review changes in the Task Center, including missing dependencies and conflicts. Cuprum resolves dependencies for supported packages. |
+| **🧰 Maintain** | Install or repair BepInEx 5 LTS, try experimental 6 Mono, and update, disable or remove individual mods. |
+| **🎮 Play together** | Create an EasyTier room and send a room code to your friends. Multiplayer is experimental and requires a compatible multiplayer mod. |
+| **🎨 Customize** | Choose English, 简体中文 or 日本語 for the pixel-art UI. Switch between Copper, Patina, Console, One Dark and Tokyo Night. |
 
-## Quick start
+### New in [v0.2.0-pre.1](https://github.com/Cuprum-Unknown/Cuprum/releases/tag/v0.2.0-pre.1) · Experimental
 
-1. In **Settings**, select your game folder and install BepInEx if needed.
-2. Browse **Remote Mods** or import a local file. Review the install in the **Task Center** before applying.
+**Share a modpack.** Export your co-op profile as a [`.cupkg`](docs/core/profiles/cupkg.md). Friends can preview the exact versions, approve missing CUR and Thunderstore downloads, and import everything into a new profile. Missing Nexus and manually installed files need to be supplied separately.
 
-For multiplayer, install **Casualties Together** and its dependencies, then open **Multiplayer**. The host defaults to port **7790**. Guests can leave the host port blank and paste the address Cuprum shows into the game. If the address changes, rejoin with the new one. Two-machine play and the optional Bridge are still pending in-game testing.
+**Compare community translations.** Import a complete JSON translation, check coverage and placeholders, and keep multiple translations of the same language side by side. Pick one in the game. This works with the full game and needs no BepInEx.
 
-### Upgrading an older test build
+## Get Cuprum
 
-Before launching the new build, close the old app and the game. From a source checkout, run `python3 scripts/migrate-app-data.py "<old data folder>"` (`py -3` on Windows). Pass the folder containing `Settings.json`. The script moves the folder to a sibling named `Cuprum` and leaves a directory link so saved mod paths still work. An existing destination must be moved aside manually before retrying.
+Choose the [regular release](https://github.com/Cuprum-Unknown/Cuprum/releases/latest) for everyday use or the [preview](https://github.com/Cuprum-Unknown/Cuprum/releases/tag/v0.2.0-pre.1) for modpacks and translations. Both are Alpha builds.
 
-If you use the Bridge, move the old Bridge folder out of BepInEx's plugins directory before installing the new package. Turn automatic in-game hosting and joining back on if you used it before. Everyone in a multiplayer room should upgrade and use a newly created room.
+| Platform | Installation |
+| --- | --- |
+| **Windows** | Run `Cuprum-setup.exe` or extract all of `Cuprum.zip` and open `Cuprum.exe`. |
+| **Linux** | Extract `Cuprum.tar.gz`, keep `nsh/` beside the executable and run `./Cuprum` inside the extracted folder. Cuprum runs natively with GTK 4.14+. The game runs through Proton. |
+| **Arch Linux** | Install [`cuprum-bin`](https://aur.archlinux.org/packages/cuprum-bin) from the AUR, e.g. `paru -S cuprum-bin`. Check the package version if you want to avoid previews. |
 
-## Build from source
+Native macOS support is planned. Install Cuprum as a standalone app **outside the game's BepInEx folder**.
 
-Install stable Rust, [nsh](https://nsh.dev) 0.9.0, and `just`. On Linux, use Clang to build and GTK 4.14+ to run the app.
+> [!WARNING]
+> Back up your saves and mods before enabling profile management. Once Cuprum takes over, avoid editing managed files by hand or pointing a second mod manager at the same game. Before removing Cuprum or its data, restore your original mod setup and verify that the game loads it.
+
+### Your first launch
+
+1. Point the setup wizard at your game folder. Install BepInEx if your mods need it.
+2. Open **Browse Mods** or import a local file. Check the proposed changes in the **Task Center** before confirming.
+3. Select a profile under **Mod Profiles** and launch the game through Steam.
+
+<details>
+<summary><strong>Playing with friends</strong> · Room codes and the optional Bridge</summary>
+
+Install a compatible multiplayer mod such as Casualties Together and its dependencies on each machine. Configure EasyTier in **Settings → Multiplayer**. The host creates a room in **Multiplayer** and shares the code. Guests join with the code, then enter the address Cuprum displays in the game's multiplayer menu.
+
+The default host port is `7790`. Guests can leave the host port blank for automatic discovery. The optional [CuprumBridge](https://github.com/Cuprum-Unknown/CuprumBridge) adds in-game controls and is available through CUR.
+
+</details>
+
+<details>
+<summary><strong>Upgrading an early test build</strong> · Legacy data and Bridge</summary>
+
+Only use this for an old data folder that needs renaming to `Cuprum`. Close the game and Cuprum first. From a source checkout, run `python3 scripts/migrate-app-data.py "<old data folder>"` (Windows: `py -3`). Pass the folder containing `Settings.json`. The [script](scripts/migrate-app-data.py) moves it to a sibling named `Cuprum` and leaves a directory link at the old path. It stops if the destination already exists.
+
+If you installed the old Bridge manually, move its folder out of BepInEx plugins before installing the new Bridge. Re-enable automatic hosting or joining if you used it, and create a fresh room once everyone has upgraded.
+
+</details>
+
+## Build & contribute
+
+Cuprum uses Rust and [NSH](https://nsh.dev). Install stable Rust, the NSH CLI **0.9.0** and `just`. On Linux, install Clang and the GTK 4 development files as well.
 
 ```sh
-git clone https://github.com/naroxeno/Cuprum.git
+git clone https://github.com/Cuprum-Unknown/Cuprum.git
 cd Cuprum
 just dev
 ```
 
-Use `just package-linux` for the Linux release archive and `just package-windows` for the Windows ZIP and setup executable. The Windows recipe adds the license and documentation and rebuilds the installer.
+<details>
+<summary><strong>Checks, packaging and Linux desktop integration</strong></summary>
 
-To add an extracted Linux package to your application menu, run `bash scripts/register-linux-launcher.sh "<directory containing Cuprum>"` from a source checkout with Python 3 installed. Rerun it after moving the package.
+| Command | Result |
+| --- | --- |
+| `just check` / `just test` | Check the workspace / run tests through NSH. |
+| `just package-linux` | Build the Linux directory and tarball in `dist/linux/`. |
+| `just package-appimage` | Build in `dist/appimage/`. Put `appimagetool` on `PATH` or set `NSH_APPIMAGETOOL`. GTK 4.14+ is still required. |
+| `just package-windows` | Build the Windows ZIP and installer in `dist/windows/`. See the [build recipes](justfile) for cross-compilation and installer tooling. |
 
-On Linux, `just package-appimage` writes the AppImage to `dist/appimage/`. Put `appimagetool` on `PATH` or set `NSH_APPIMAGETOOL` to its path. The AppImage uses the target system's GTK 4.14+.
+For the Linux tarball, run `bash scripts/register-linux-launcher.sh "<folder containing Cuprum>"` from the source checkout with Python 3 installed. Repeat after moving the folder. The AUR package already includes a desktop entry.
 
-Run `just check` and `just test` for validation. See the [justfile](justfile) for platform-specific builds. The optional Bridge is independently maintained and packaged in [CuprumBridge](https://github.com/Cuprum-Unknown/CuprumBridge), and installed through CUR.
+</details>
 
-## Project
+Found a bug? [Open an issue](https://github.com/Cuprum-Unknown/Cuprum/issues) with your OS, Cuprum version and steps to reproduce it. Omit credentials and room codes. Translations, patches and [community packages](https://github.com/Cuprum-Unknown/Cuprum-Store) are welcome.
 
-[Features](docs/FEATURES.md) · [Roadmap](docs/ROADMAP.md) · [Test plan](docs/TEST-PLAN.md)
+[Feature index](docs/FEATURES.md) · [Roadmap](docs/ROADMAP.md) · [Test plan](docs/TEST-PLAN.md) · [Third-party notices](docs/third-party/)
 
-[AGPL-3.0-or-later](LICENSE) · [Third-party notices](docs/third-party/)
+## Credits
 
-API keys stay on your machine. Cuprum collects no telemetry.
+**Casualties Unknown Hub** and **UCU Mod Manager** inspired Cuprum's mod tools. Our multiplayer implementation includes code adapted from [Terracotta](docs/third-party/terracotta.md). **Arch Linux** inspired CUR's community packaging model. **Nix** inspired the separation between stored packages and active profiles.
 
-QQ group (Chinese): 1134512060
+Thanks to the developers of *Casualties: Unknown*, the maintainers of BepInEx, EasyTier, NSH and Resolvo, and everyone who tests builds, translates the app or shares mods.
+
+Cuprum is an independent community project with no official affiliation or endorsement from the game developers. Third-party content belongs to its creators. Cuprum collects no telemetry and stores API credentials locally.
+
+<details>
+<summary>🎵 A note from Naro-Xeno</summary>
+
+I'm in my last year of high school, studying for the Gaokao. That leaves roughly 0.00000001 units of time to actually play CU, so updates may take a while.
+
+Also, maimai DX is ridiculously fun.
+
+</details>
