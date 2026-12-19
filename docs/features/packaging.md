@@ -10,6 +10,7 @@
   两个 crate、Cargo.lock 和 nsh.json 使用同一版本。Windows 安装器显示完整版本（例如 `0.2.0-pre.1`），Inno Setup 的数字版本取主、次、补丁号并补零（`0.2.0.0`）。
 - **S4 (P1)** SemVer 解析与比较：`^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$`；数值段按数值、数字段低于字母段、字母段忽略大小写比较；正式版高于同号预发布。
 - **S5 (P1)** Linux 包：tar.gz + `README-linux.txt`（chmod 说明、可选 desktop entry）；desktop entry 在含空格路径下也能启动。
+  Arch Linux x86_64 的 [cuprum-bin](../../packaging/aur/cuprum-bin/PKGBUILD) 使用 GitHub Release 的 `Cuprum.tar.gz`，按 SHA-256 校验。将配方复制到临时目录运行 `makepkg`，核对 `makepkg --printsrcinfo` 与同目录的 `.SRCINFO` 一致。安装后可通过 `cuprum` 和桌面菜单启动，程序能读取相邻的 `nsh/` 资源。升级时用 `vercmp` 确认预发布版低于同号正式版。
 - **S6 (P1)** Windows：单 exe；DPAPI 可用；注册表探 Steam。
   `just package-windows` 将现行功能索引、已归档的架构与交接文档及第三方署名加入 Windows 包，再生成 ZIP 和安装器。架构与交接文档在包内保留 `docs/` 下的原文件名。
 - **S7 (P2)** 发布流水线检查（GitHub Actions）：仅 main 能打 tag、版本可读、内嵌说明存在、tag 不重复、版本类型（预发布/正式）与 tag 一致、产物自报版本与 tag 一致。
