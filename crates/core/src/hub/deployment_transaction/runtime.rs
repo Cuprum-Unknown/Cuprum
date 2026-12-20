@@ -4,7 +4,7 @@ use super::{Hub, HubError};
 use crate::profiles::{
     Profile, ProfileError,
     catalog::{ProfileCatalog, RuntimeSelection, SelectionCommit},
-    generations::{history, runtime_image::LoaderData},
+    generations::history,
 };
 
 impl Hub {
@@ -14,14 +14,13 @@ impl Hub {
         profile: &Profile,
         cancel: impl FnOnce() -> Result<(), HubError>,
     ) -> Result<(), HubError> {
-        self.publish_v2_checked(expected, profile, false, |_| cancel())
+        self.publish_v2_checked(expected, profile, |_| cancel())
     }
 
     pub(in crate::hub) fn publish_v2_checked(
         &self,
         expected: Option<&Profile>,
         profile: &Profile,
-        migrate_loader_data: bool,
         validate: impl FnOnce(&std::path::Path) -> Result<(), HubError>,
     ) -> Result<(), HubError> {
         self.check_pending_install()?;
@@ -41,8 +40,6 @@ impl Hub {
         let previous =
             if let Some((runtime, _)) = active.as_ref().filter(|(_, old)| old.id == profile.id) {
                 Some(runtime.clone())
-            } else if migrate_loader_data {
-                None
             } else {
                 let mut previous = None;
                 for (id, _) in catalog.runtime_history(&installation, profile_id)? {
@@ -59,11 +56,7 @@ impl Hub {
             &game,
             profile,
             &self.store,
-            if migrate_loader_data {
-                LoaderData::Legacy
-            } else {
-                LoaderData::Previous(previous.as_deref())
-            },
+            previous.as_deref(),
         )?;
         let plugins = staged.plugins();
         self.validate_runtime_payload(&plugins)?;

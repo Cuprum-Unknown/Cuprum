@@ -255,6 +255,8 @@ struct JointReceipt {
 
 mod legacy;
 mod profile;
+mod setup;
 #[cfg(all(test, any(target_os = "linux", windows)))]
 mod tests;
-pub use legacy::{LegacyMigrationPlan, ProfileSetupPlan};
+pub use legacy::LegacyMigrationPlan;
+pub use setup::ProfileSetupPlan;

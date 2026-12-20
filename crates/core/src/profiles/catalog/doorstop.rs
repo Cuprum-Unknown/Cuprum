@@ -6,6 +6,15 @@ use crate::{atomic, paths};
 
 const FILE: &str = "doorstop_config.ini";
 
+pub(crate) fn setup_digest(game: &Path) -> Result<[u8; 32], ProfileError> {
+    use sha2::{Digest, Sha256};
+    let file = paths::resolve_child(game, FILE);
+    let bytes =
+        read_file(&file)?.ok_or_else(|| invalid(&file, "missing Doorstop configuration"))?;
+    Settings::parse(&file, &decode(&file, &bytes)?)?;
+    Ok(Sha256::digest(&bytes).into())
+}
+
 pub(super) fn active_target(game: &Path) -> Result<Option<String>, ProfileError> {
     let file = paths::resolve_child(game, FILE);
     let Some(bytes) = read_file(&file)? else {

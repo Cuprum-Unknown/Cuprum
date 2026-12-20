@@ -4,11 +4,6 @@ use super::*;
 const GAME_EXE: &str = "CasualtiesUnknown.exe";
 const PRELOADER: &str = "BepInEx.Preloader.dll";
 
-pub(crate) enum LoaderData<'a> {
-    Previous(Option<&'a str>),
-    Legacy,
-}
-
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct RuntimeManifest {
@@ -23,14 +18,7 @@ pub fn build(
     store: &Store,
     previous_runtime: Option<&str>,
 ) -> Result<PathBuf, ProfileError> {
-    let staged = materialize(
-        base,
-        runtime_parent,
-        profile,
-        store,
-        LoaderData::Previous(previous_runtime),
-        true,
-    )?;
+    let staged = materialize(base, runtime_parent, profile, store, previous_runtime, true)?;
     let exe = staged.destination.join("game");
     staged.publish()?;
     Ok(paths::resolve_child(&exe, GAME_EXE))
@@ -41,9 +29,16 @@ pub(in crate::profiles) fn build_loader(
     runtime_parent: &Path,
     profile: &Profile,
     store: &Store,
-    loader_data: LoaderData<'_>,
+    previous_runtime: Option<&str>,
 ) -> Result<StagedRuntime, ProfileError> {
-    materialize(base, runtime_parent, profile, store, loader_data, false)
+    materialize(
+        base,
+        runtime_parent,
+        profile,
+        store,
+        previous_runtime,
+        false,
+    )
 }
 
 pub(crate) struct StagedRuntime {
@@ -82,7 +77,7 @@ fn materialize(
     runtime_parent: &Path,
     profile: &Profile,
     store: &Store,
-    loader_data: LoaderData<'_>,
+    previous_runtime: Option<&str>,
     copy_game: bool,
 ) -> Result<StagedRuntime, ProfileError> {
     let base = at(base, base.canonicalize())?;
@@ -94,14 +89,10 @@ fn materialize(
         ));
     }
     require_identity(profile)?;
-    let (previous_loader, previous_root) = match loader_data {
-        LoaderData::Previous(id) => (
-            id.map(|id| runtime_loader(&runtime_parent, id, profile))
-                .transpose()?,
-            id.map(|id| runtime_parent.join(id)),
-        ),
-        LoaderData::Legacy => (Some(paths::resolve_child(&base, "BepInEx")), None),
-    };
+    let previous_loader = previous_runtime
+        .map(|id| runtime_loader(&runtime_parent, id, profile))
+        .transpose()?;
+    let previous_root = previous_runtime.map(|id| runtime_parent.join(id));
     let id = new_id("runtime");
     let staging = runtime_parent.join(format!(".{id}.staging"));
     let destination = runtime_parent.join(&id);

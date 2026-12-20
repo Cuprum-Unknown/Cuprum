@@ -227,11 +227,6 @@ impl GenerationStore {
         Ok(value)
     }
 
-    pub(crate) fn verified_plugins(&self, id: &str) -> Result<PathBuf, ProfileError> {
-        self.verify(id)?;
-        Ok(self.generation_path(id)?.join(PLUGINS))
-    }
-
     pub fn history(&self, profile: &Profile) -> Result<Vec<Generation>, ProfileError> {
         require_identity(profile)?;
         Ok(self

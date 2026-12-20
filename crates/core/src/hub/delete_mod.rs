@@ -6,7 +6,7 @@ use crate::mods::InstalledMod;
 use crate::profiles::{
     self, Profile, ProfileError,
     catalog::{DoorstopLaunch, ProfileCatalog, RuntimeSelection},
-    generations::{FileDrift, Generation, runtime_image::LoaderData},
+    generations::{FileDrift, Generation},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,7 +122,7 @@ impl Hub {
             &game,
             after,
             &self.store,
-            LoaderData::Previous(Some(&before.runtime)),
+            Some(&before.runtime),
         )?;
         self.validate_runtime_payload(&staged.plugins())?;
         let recheck = || {

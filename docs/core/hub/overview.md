@@ -9,7 +9,7 @@
 | 游戏目录、设置、路径和启动 | [Hub](../../../crates/core/src/hub.rs) |
 | 本地模组、托管归属、启停与删除 | [本地模组](../../../crates/core/src/hub/local_mods.rs) |
 | 包计划、依赖检查和确认部署 | [包计划](../../../crates/core/src/hub/package_plan.rs) · [部署约束](../profiles/overview.md#部署与提交) |
-| 档案应用和迁移 | [档案应用](../../../crates/core/src/hub/profile_deployment.rs) · [旧档案迁移](../../../crates/core/src/hub/deployment_transaction/legacy.rs) |
+| 档案初始化和应用 | [新建并启用空档案](../../../crates/core/src/hub/deployment_transaction/setup.rs) · [档案应用](../../../crates/core/src/hub/profile_deployment.rs) · [独立的旧部署迁移](../../../crates/core/src/hub/deployment_transaction/legacy.rs) |
 | 共享部署锁与发布 | [部署协调](../../../crates/core/src/hub/deployment_transaction.rs) · [v2 发布与激活](../../../crates/core/src/hub/deployment_transaction/runtime.rs) |
 | BepInEx 安装和修复 | [BepInEx](../../../crates/core/src/hub/bepinex.rs) |
 | 目录刷新与来源偏好 | [目录](../../../crates/core/src/hub/catalogues.rs) |

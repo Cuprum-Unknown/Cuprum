@@ -43,7 +43,7 @@
 | 模组管理 | 支持 CUR、Nexus、本地文件与 Thunderstore。常规单包经暂存、Store、Plugins、Links、活动档案落地。档案切换会复核已确认的操作。见[安装](core/install/overview.md)、[档案部署](core/profiles/overview.md)。 |
 | Thunderstore | 联合安装及更新通过世代事务提交，旧逐包写入及多包续装已移除。见[Thunderstore](core/thunderstore/overview.md)。 |
 | CUR | 社区 ZIP 通过静态索引、Resolvo 和档案 v2 提供插件安装预览及事务提交，首个真实发布与桌面验收待完成。见 [CUR](core/cur/overview.md)。 |
-| 首次接管 | 设置向导和模组档案页可确认迁移旧插件、档案和加载器配置，或创建并启用默认档案。见[档案部署](core/profiles/overview.md)。 |
+| 首次设置 | 设置向导和模组档案页的设置入口可创建并启用空档案，保留原档案、插件及加载器配置。见[档案部署](core/profiles/overview.md)。 |
 | 联机 | EasyTier 2.6.4、C1 房间码、房主发现、客人回环转发和 Bridge 端口读数已接线。完整双机、实装插件与 QuickTest 的适用范围仍需验收。见[联机](core/multiplayer/overview.md)、[双机工单](bridge/w4-tickets/README.md)。 |
 | 游戏与加载器 | Steam 启动、游戏目录识别与 BepInEx 本体准备和安装各有入口。见[启动](core/launch/overview.md)、[BepInEx 安装](core/install/overview.md#bepinex-本体)。 |
 | 尚未接入 | 分享码有 core 格式与存储，app 尚未接线。皮肤与备份页、内容库删除入口、配置覆盖部署仍待排期。 |
@@ -61,7 +61,7 @@
 2. **Windows 独立运行目录原型。** 已用临时目录组装游戏、BepInEx 核心和已验证的档案载荷。模块复用世代校验与 Store，实测 197 个文件、617.3 MiB，本机暖构建约 2.6 秒。用两个档案验证了插件与配置隔离。Windows 上用真实安装构建两代副本，验证配置哈希一致且修改新副本后旧副本未变。存档及插件内可写资源待验证，再评估文件复用。
 3. **过平台启动门槛。** Windows 在 Steam 已运行时直接启动副本，已确认独立 EXE 路径、图形初始化、Steam 按正式 App ID 跟踪该进程以及 Bridge 握手。仍需验收经 Steam 启动独立副本、联机和版本更新，再到 Linux/Proton 做同项验收。[Proton 启动探针](core/launch/overview.md#linuxproton-独立运行目录验收)已通过模拟命令验证，待真实 Steam/Proton 环境。
 4. **档案与启动记录 v2。** v2 存储与独立运行目录原型已实现。档案以稳定 ID 保存内容，按安装记录选择已发布的运行目录。已验证全新数据、改名后回滚及两个安装独立选择。v2 只发布档案的 BepInEx，切换写入 Steam 安装共用的 Doorstop 配置，Steam 库与应用按钮都走原安装的 App ID。桌面档案操作已接到 v2。Steam/Proton 实机验收单独进行。新版应用只读取新格式。
-5. **Win/Linux 首次迁移。** 桌面设置向导已接入旧部署迁移，复核复制结果后切换 Doorstop，原数据按原路径保留。待用不同阶段的旧数据和 Linux/Proton 实装验收。
+5. **Win/Linux 首次设置。** 设置向导确认后创建并启用新空档案，原有插件与配置保留在原路径。待 Windows 和 Linux/Proton 实装验收。
 6. **迁移和退役。** 验收通过后，确认导入档案和资源的范围，恢复 Steam 原安装的正常目录结构。正式版收敛到独立运行目录一条写入路径。回归各来源安装、更新、启停卸载、切档、回滚和 Bridge 更新。旧文件的清理由单独的确认操作处理。
 
 参考 [UCU 的游戏运行目录构建](https://github.com/ArchBlake/UCUModManager/blob/main/src/UcuModManager.Core/Virtualization/VirtualizedGameImageBuilder.cs)。

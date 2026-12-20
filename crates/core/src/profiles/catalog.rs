@@ -4,6 +4,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 mod doorstop;
+pub(crate) use doorstop::setup_digest;
 
 use serde::{Deserialize, Serialize};
 
@@ -203,41 +204,6 @@ impl ProfileCatalog {
             let id = new_id("profile");
             state.profiles.insert(id.clone(), profile);
             Ok(id)
-        })
-    }
-
-    pub(crate) fn import_profiles(&self, profiles: &[Profile]) -> Result<String, ProfileError> {
-        self.update(|state| {
-            let mut ids = Vec::with_capacity(profiles.len());
-            for input in profiles {
-                let profile = ProfileV2 {
-                    name: input.name.clone(),
-                    entries: Self::entries_from(input),
-                };
-                validate_profile(&profile)?;
-                let id = if let Some((id, existing)) = state
-                    .profiles
-                    .iter()
-                    .find(|(_, existing)| existing.name == profile.name)
-                {
-                    if existing != &profile {
-                        return Err(invalid(
-                            &self.app_data,
-                            &format!(
-                                "profile {:?} already exists with different contents",
-                                profile.name
-                            ),
-                        ));
-                    }
-                    id.clone()
-                } else {
-                    let id = new_id("profile");
-                    state.profiles.insert(id.clone(), profile);
-                    id
-                };
-                ids.push(id);
-            }
-            ids.into_iter().next().ok_or(ProfileError::PlanChanged)
         })
     }
 
@@ -500,7 +466,7 @@ impl ProfileCatalog {
             &install.game_root,
             &input,
             store,
-            runtime_image::LoaderData::Previous(previous_runtime),
+            previous_runtime,
         )?
         .publish()
     }
@@ -511,7 +477,7 @@ impl ProfileCatalog {
         game_root: &Path,
         input: &Profile,
         store: &Store,
-        loader_data: runtime_image::LoaderData<'_>,
+        previous_runtime: Option<&str>,
     ) -> Result<runtime_image::StagedRuntime, ProfileError> {
         let folder = self.app_data.join("Runtimes");
         let parent = folder.join(installation_id);
@@ -523,7 +489,7 @@ impl ProfileCatalog {
         }
         create_directory(&folder)?;
         create_directory(&parent)?;
-        runtime_image::build_loader(game_root, &parent, input, store, loader_data)
+        runtime_image::build_loader(game_root, &parent, input, store, previous_runtime)
     }
 
     pub(crate) fn verify_runtime(&self, installation: &str, id: &str) -> Result<(), ProfileError> {

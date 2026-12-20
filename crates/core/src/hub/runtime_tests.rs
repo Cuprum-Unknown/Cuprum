@@ -90,7 +90,7 @@ fn marker_failure_after_doorstop_commit_keeps_the_new_runtime_and_retries() {
     let before = f.profile();
     let first = f.runtime();
     f.hub
-        .publish_v2_checked(Some(&before), &before, false, |plugins| {
+        .publish_v2_checked(Some(&before), &before, |plugins| {
             let marker = plugins.ancestors().nth(3).unwrap().join("unselected");
             fs::remove_file(&marker).unwrap();
             fs::create_dir(marker).unwrap();
