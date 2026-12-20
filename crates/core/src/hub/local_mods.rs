@@ -7,7 +7,119 @@ use crate::mods::{self, InstalledMod};
 use crate::profiles::{self, ProfileEntry, ProfileError};
 use crate::{paths, sources};
 
+/// A unique, editable target in the runtime shown by the installed list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalTarget {
+    pub(super) path: PathBuf,
+    pub(super) entry: ProfileEntry,
+    profile_id: Option<String>,
+}
+
+impl LocalTarget {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+    pub fn name(&self) -> &str {
+        &self.entry.mod_id
+    }
+    pub fn version(&self) -> &str {
+        &self.entry.version
+    }
+    pub fn enabled(&self) -> bool {
+        self.entry.enabled
+    }
+    pub fn source(&self) -> Option<&str> {
+        self.entry.source.as_deref()
+    }
+    /// CUR Bridge keeps its individual controls, outside multi-selection.
+    pub fn selectable(&self) -> bool {
+        !protected_runtime_entry(&self.entry) && self.source() != Some(crate::cur::BRIDGE_ID)
+    }
+    pub fn is_cur(&self) -> bool {
+        self.source().is_some_and(crate::cur::valid_id)
+    }
+}
+
 impl Hub {
+    pub fn local_targets(&self) -> std::collections::BTreeMap<PathBuf, LocalTarget> {
+        let mut targets = std::collections::BTreeMap::new();
+        let (Some((_, profile)), Ok(plugins)) = (self.active_profile(), self.plugins_dir()) else {
+            return targets;
+        };
+        let mut seen = std::collections::BTreeSet::new();
+        for entry in profile.entries {
+            let Some(path) = profiles::entry_target(&entry, &self.store, &plugins) else {
+                continue;
+            };
+            if !seen.insert(path.clone()) || protected_runtime_entry(&entry) {
+                targets.remove(&path);
+                continue;
+            }
+            targets.insert(
+                path.clone(),
+                LocalTarget {
+                    path,
+                    entry,
+                    profile_id: profile.id.clone(),
+                },
+            );
+        }
+        targets
+    }
+
+    pub(super) fn resolve_selection(
+        &self,
+        profile: &profiles::Profile,
+        plugins: &Path,
+        selected: &[LocalTarget],
+    ) -> Result<std::collections::BTreeSet<usize>, HubError> {
+        let mut indices = std::collections::BTreeSet::new();
+        if selected.is_empty() {
+            return Err(HubError::ManagedByProfile);
+        }
+        let paths: Vec<_> = profile
+            .entries
+            .iter()
+            .map(|e| profiles::entry_target(e, &self.store, plugins))
+            .collect();
+        for target in selected {
+            let mut matches = paths
+                .iter()
+                .enumerate()
+                .filter(|(_, path)| path.as_deref() == Some(target.path()));
+            let (index, _) = matches.next().ok_or(ProfileError::PlanChanged)?;
+            if matches.next().is_some() || !indices.insert(index) || !target.selectable() {
+                return Err(HubError::ManagedByProfile);
+            }
+            if profile.id != target.profile_id || profile.entries[index] != target.entry {
+                return Err(ProfileError::PlanChanged.into());
+            }
+        }
+        Ok(indices)
+    }
+
+    pub fn set_selected_mods_enabled(
+        &mut self,
+        selected: &[LocalTarget],
+        enabled: bool,
+    ) -> Result<usize, HubError> {
+        self.require_generation_deployment()?;
+        let (_, before) = self.active_profile().ok_or(HubError::ManagedByProfile)?;
+        let indices = self.resolve_selection(&before, &self.plugins_dir()?, selected)?;
+        let mut after = before.clone();
+        let mut count = 0;
+        for i in indices {
+            if after.entries[i].enabled != enabled {
+                after.entries[i].enabled = enabled;
+                count += 1;
+            }
+        }
+        if count > 0 {
+            self.toggle_entries(&before, &after)?;
+        }
+        Ok(count)
+    }
+
     pub fn plugins_dir(&self) -> Result<PathBuf, HubError> {
         let game = self.game_folder().ok_or(HubError::NoGameFolder)?;
         if let Some(plugins) = self.v2_plugins()? {

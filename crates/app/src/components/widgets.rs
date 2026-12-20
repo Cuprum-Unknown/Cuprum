@@ -80,6 +80,77 @@ pub fn pixel_icon(
     icon
 }
 
+/// Multi-select controls keep their hit area independent of the pixel glyph.
+pub fn check_cell(
+    z: &Signal<u8>,
+    label: impl IntoReactive<SharedString>,
+    checked: impl Fn() -> nsh_core::Checked + Copy + 'static,
+    press: impl Fn(bool) + 'static,
+) -> View {
+    use nsh_core::Checked;
+    let z = *z;
+    view()
+        .role(AccessibilityRole::Checkbox)
+        .label(label)
+        .accessibility_state(move || AccessibilityState {
+            checked: Some(checked()),
+            ..Default::default()
+        })
+        .focusable(true)
+        .focus_visible(focus_ring(&z))
+        .cursor(Cursor::Pointer)
+        .w(scaled(&z, 22.))
+        .h(scaled(&z, 22.))
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .hover(|s| s.bg(theme_color(ACCENT_PRESS)))
+        .on_press(move |event: &nsh_core::PressEvent| press(event.modifiers.shift))
+        .child(
+            view()
+                .w(scaled(&z, 14.))
+                .h(scaled(&z, 14.))
+                .items_center()
+                .justify_center()
+                .border(scaled(&z, 1.))
+                .border_color(theme_color_with(move || {
+                    if checked() == Checked::False {
+                        BORDER
+                    } else {
+                        ACCENT
+                    }
+                }))
+                .bg(theme_color(BG))
+                .child(dynamic(move || {
+                    let glyph = match checked() {
+                        Checked::True => [0, 1, 3, 6, 204, 120, 48, 0],
+                        Checked::Mixed => [0, 0, 0, 126, 126, 0, 0, 0],
+                        Checked::False => [0; 8],
+                    };
+                    pixel_icon(glyph, theme_color(ACCENT), &z)
+                })),
+        )
+}
+
+pub fn meter(z: &Signal<u8>, fraction: f32, color: ColorRole) -> View {
+    let mut bar = view()
+        .flex_row()
+        .w_full()
+        .h(scaled(z, 5.))
+        .gap(scaled(z, 1.));
+    for i in 0..16 {
+        let part = (fraction * 16. - i as f32).clamp(0., 1.);
+        bar = bar.child(
+            view()
+                .flex_1()
+                .h_full()
+                .bg(theme_color(BORDER_DIM))
+                .child(view().w(relative(part)).h_full().bg(theme_color(color))),
+        );
+    }
+    bar
+}
+
 pub fn panel(
     zoom: &Signal<u8>,
     title: impl IntoReactive<SharedString>,

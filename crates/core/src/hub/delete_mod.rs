@@ -1,7 +1,7 @@
-//! Confirmation-bound uninstall of one entry from a selected v2 runtime.
-use std::path::{Path, PathBuf};
+//! Confirmation-bound uninstall of one or more entries from a selected v2 runtime.
+use std::path::PathBuf;
 
-use super::{Hub, HubError, local_mods::protected_runtime_entry};
+use super::{Hub, HubError, LocalTarget, local_mods::protected_runtime_entry};
 use crate::mods::InstalledMod;
 use crate::profiles::{
     self, Profile, ProfileError,
@@ -29,14 +29,14 @@ struct DeleteSnapshot {
     runtime: String,
     generation: Generation,
     profile: Profile,
-    index: usize,
-    source_path: PathBuf,
+    indices: std::collections::BTreeSet<usize>,
+    paths: Vec<PathBuf>,
     changes: Vec<FileDrift>,
 }
 
 impl Hub {
     pub fn delete_mod(&mut self, item: &InstalledMod) -> Result<usize, HubError> {
-        self.delete_selected_mod(item, None)
+        self.remove_local(&[item.source_path.clone()], None, None)
     }
 
     pub fn delete_mod_with_drift(
@@ -44,12 +44,22 @@ impl Hub {
         item: &InstalledMod,
         confirmation: &DeleteDrift,
     ) -> Result<usize, HubError> {
-        self.delete_selected_mod(item, Some(confirmation))
+        self.remove_local(&[item.source_path.clone()], None, Some(confirmation))
     }
 
-    fn delete_selected_mod(
+    pub fn delete_selected_mods(
+        &mut self,
+        selected: &[LocalTarget],
+        confirmation: Option<&DeleteDrift>,
+    ) -> Result<usize, HubError> {
+        let paths: Vec<_> = selected.iter().map(|target| target.path.clone()).collect();
+        self.remove_local(&paths, Some(selected), confirmation)
+    }
+
+    fn remove_local(
         &self,
-        item: &InstalledMod,
+        paths: &[PathBuf],
+        selected: Option<&[LocalTarget]>,
         confirmation: Option<&DeleteDrift>,
     ) -> Result<usize, HubError> {
         let _lock = self.deployment_lock()?;
@@ -57,12 +67,21 @@ impl Hub {
         if self.game_running()? {
             return Err(HubError::GameRunning);
         }
-        let snapshot = self.delete_snapshot(&item.source_path)?;
+        let snapshot = self.delete_snapshot(paths)?;
+        if let Some(targets) = selected {
+            let indices =
+                self.resolve_selection(&snapshot.profile, &self.plugins_dir()?, targets)?;
+            if indices != snapshot.indices {
+                return Err(ProfileError::PlanChanged.into());
+            }
+        }
         if confirmation.is_some_and(|approved| approved.scope != snapshot) {
             return Err(ProfileError::PlanChanged.into());
         }
         let mut after = snapshot.profile.clone();
-        after.entries.remove(snapshot.index);
+        for &index in snapshot.indices.iter().rev() {
+            after.entries.remove(index);
+        }
         self.validate_generation_dependencies(&after)?;
         if confirmation.is_none() && !snapshot.changes.is_empty() {
             return Err(HubError::DeleteDrift(Box::new(DeleteDrift {
@@ -75,10 +94,10 @@ impl Hub {
             })));
         }
         self.publish_delete(&snapshot, &after)?;
-        Ok(1)
+        Ok(snapshot.indices.len())
     }
 
-    fn delete_snapshot(&self, path: &Path) -> Result<DeleteSnapshot, HubError> {
+    fn delete_snapshot(&self, paths: &[PathBuf]) -> Result<DeleteSnapshot, HubError> {
         let catalog = self.profile_catalog();
         let installation = self.v2_installation()?.ok_or(HubError::ManagedByProfile)?;
         let launch = catalog
@@ -91,23 +110,39 @@ impl Hub {
             .nth(2)
             .ok_or(ProfileError::PlanChanged)?
             .join("plugins");
-        let mut matches = profile.entries.iter().enumerate().filter(|(_, entry)| {
-            profiles::entry_target(entry, &self.store, &plugins)
-                .is_some_and(|target| crate::paths::same_target(&target, path))
-        });
-        let (index, entry) = matches.next().ok_or(HubError::ManagedByProfile)?;
-        if protected_runtime_entry(entry) || matches.next().is_some() {
+        if paths.is_empty() {
             return Err(HubError::ManagedByProfile);
         }
-        let changes = generation.verify_delete(&plugins, entry, &self.store, path)?;
+        let targets: Vec<_> = profile
+            .entries
+            .iter()
+            .map(|entry| profiles::entry_target(entry, &self.store, &plugins))
+            .collect();
+        let mut indices = std::collections::BTreeSet::new();
+        let mut selected = Vec::new();
+        for path in paths {
+            let mut matches = targets.iter().enumerate().filter(|(_, target)| {
+                target
+                    .as_ref()
+                    .is_some_and(|target| target == path || crate::paths::same_target(target, path))
+            });
+            let (index, _) = matches.next().ok_or(HubError::ManagedByProfile)?;
+            let entry = &profile.entries[index];
+            if protected_runtime_entry(entry) || matches.next().is_some() || !indices.insert(index)
+            {
+                return Err(HubError::ManagedByProfile);
+            }
+            selected.push((entry, path.as_path()));
+        }
+        let changes = generation.verify_delete(&plugins, &selected, &self.store)?;
         Ok(DeleteSnapshot {
             installation,
             launch,
             runtime,
             generation,
             profile,
-            index,
-            source_path: path.to_owned(),
+            indices,
+            paths: paths.to_vec(),
             changes,
         })
     }
@@ -126,12 +161,12 @@ impl Hub {
         )?;
         self.validate_runtime_payload(&staged.plugins())?;
         let recheck = || {
-            let current =
-                self.delete_snapshot(&before.source_path)
-                    .map_err(|error| match error {
-                        HubError::Profile(error) => error,
-                        _ => ProfileError::PlanChanged,
-                    })?;
+            let current = self
+                .delete_snapshot(&before.paths)
+                .map_err(|error| match error {
+                    HubError::Profile(error) => error,
+                    _ => ProfileError::PlanChanged,
+                })?;
             if current != *before {
                 return Err(ProfileError::PlanChanged);
             }

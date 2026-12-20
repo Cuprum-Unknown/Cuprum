@@ -50,6 +50,7 @@ mod local_import;
 mod localization;
 pub use localization::{LanguageInfo, Localization, LocalizationPlan, LocalizationStatus};
 mod local_mods;
+pub use local_mods::LocalTarget;
 mod multiplayer;
 mod nexus;
 mod package_plan;

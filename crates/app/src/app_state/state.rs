@@ -52,6 +52,8 @@ pub(crate) enum RemoteWork {
 pub struct Ui {
     pub page: Signal<&'static str>,
     pub nav_collapsed: Signal<bool>,
+    pub local_monitor: Signal<bool>,
+    pub local_detail: Signal<Option<String>>,
     pub open_multiplayer_settings: Signal<bool>,
     pub nav_closed_group: Signal<&'static str>,
     pub zoom: Signal<u8>,
@@ -228,6 +230,8 @@ impl Ui {
             nexus_error: signal(String::new()),
             local_rows: signal(local_rows),
             nav_collapsed: signal(false),
+            local_monitor: signal(true),
+            local_detail: signal(None),
             open_multiplayer_settings: signal(false),
             nav_closed_group: signal(""),
             thunderstore_packages: signal(thunderstore_packages),

@@ -34,7 +34,7 @@
 - **E5 (P0)** 状态文案（逐字复刻）：Disabled — re-enable… / placeholder 提示 / Up to date: X 1.2 matches Y 1.2 / installed newer than live metadata / modified date matches / No comparable update data was found. / Out of date: 1.0 is below 1.3。
 - **E6 (P0)** 禁用/启用：散装条目把该模组所有 DLL 在 `.dll` 与 `.dll.disabled` 间改名，目标已存在则报错 “Cannot rename 'X' because 'Y' already exists.”；活动档案条目更新目标的 `enabled` 及相关依赖状态。v2 在当前运行目录内只移动状态变化的单元，停用区位于 Plugins 外。没有停用副本时从 Store 校验补建。提交后在后台重扫一次。档案条目详情标注「档案内」。
 - **E7 (P0)** 禁用态视觉：显示「已禁用」，降低名称强调，动作按钮显示 Enable。
-- **E8 (P0)** 批量：Disable all / Enable all（递归匹配两种扩展名；活动档案条目同步改 `enabled` 并应用，v2 批量只提交一次，状态不变时跳过部署）；Delete all（删空 Plugins，破坏性确认，tooltip 写明不动受保护资源与设置；同时清空活动档案条目，Store 副本保留）。
+- **E8 (P0)** 已安装页可搜索并按状态、来源筛选。普通行均可勾选，Shift 连选、全选当前结果、反选和清空选择。筛选变化时移除不可见的勾选。按实际可操作数展示启用、禁用、更新、移除。启停只提交一次，未变化的条目不部署。更新沿用原批量队列。移除前列明所选档案条目与路径，发现部署文件变更须再次确认，保留 Store 副本。受保护条目和 Bridge 不参加所选操作。全部操作单独列出。
 - **E9 (P0)** 单项删除：散装条目按来源路径删除（目录或文件）；活动档案条目从档案移除并重新应用（解链，Store 副本保留）。
 - **E10 (P0)** 三列布局：每列可从 8 种视图任选 —— Enabled Mods / Disabled Mods / Sharecode Requested Mods / Missing Dependencies / Update Available / Incompatibility / Known Bugs / Needs Attention；默认 启用 / 禁用 / 分享码请求。
 - **E11 (P1)** 第三列（分享码）可手动隐藏/显示（开关持久化）；隐藏时网格第三列宽度归零。

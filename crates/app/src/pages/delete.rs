@@ -42,6 +42,7 @@ pub fn delete_overlay(ui: &Ui) -> impl IntoElement {
             let irreversible_color = if managed { TEXT_MUTED } else { DANGER };
             let files = prompt.scope.files;
             let root_count = prompt.scope.roots.len();
+            let labels = prompt.selected_labels();
             let roots = prompt.scope.roots;
             let has_drift = move || pending.with(|p| p.as_ref().is_some_and(|p| p.drift.is_some()));
             let cancel_ref = element_ref();
@@ -166,10 +167,26 @@ pub fn delete_overlay(ui: &Ui) -> impl IntoElement {
                                     .map(|d| d.files().to_vec())
                             });
                             let mut list = view().flex_col();
-                            for path in changed.as_deref().unwrap_or(&roots) {
+                            for (i, path) in roots.iter().enumerate() {
+                                if let Some(label) = labels.get(i) {
+                                    list = list.child(pix(label.clone(), 11.0, TEXT, &z));
+                                }
                                 list = list.child(
                                     pix(path.display().to_string(), 10.0, TEXT_MUTED, &z).w_full(),
                                 );
+                            }
+                            if let Some(changed) = changed {
+                                list = list.child(pix(
+                                    move || t!("delete.drift_summary"),
+                                    11.0,
+                                    DANGER,
+                                    &z,
+                                ));
+                                for path in changed {
+                                    list = list.child(
+                                        pix(path.display().to_string(), 10.0, WARN, &z).w_full(),
+                                    );
+                                }
                             }
                             list
                         })),

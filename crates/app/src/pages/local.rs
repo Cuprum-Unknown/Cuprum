@@ -2,12 +2,14 @@
 
 use super::bepinex::{bepinex_missing, bepinex_progress, start_bepinex};
 use crate::app_state::{LocalModRow, Ui};
-use crate::components::{button, focus_ring, panel, pix, rise_in, scaled};
+use crate::components::{button, focus_ring, pix, rise_in, scaled};
 use crate::i18n;
 use crate::palette::*;
 use crate::shell::keyboard::{Area, FocusItem, Keyboard};
 use crate::shell::nav;
-use actions::batch_checkbox;
+use selection::Selection;
+mod selection;
+mod tools;
 use cuprum_core::mods::ModStatus;
 use nsh_core::prelude::*;
 
@@ -16,128 +18,159 @@ mod bridge;
 use actions::{bulk_menu, row_actions};
 use bridge::{bridge_section, is_bridge_row};
 
-pub fn local_mods(ui: &Ui) -> impl IntoElement {
-    let z = ui.zoom;
+#[derive(Clone, Copy)]
+struct Detail {
+    key: Signal<String>,
+    current: Signal<Option<String>>,
+}
+impl Detail {
+    fn open(self) -> bool {
+        self.current.with(|v| v.as_ref() == Some(&self.key.get()))
+    }
+    fn toggle(self) {
+        self.current.set((!self.open()).then(|| self.key.get()));
+    }
+}
+
+pub fn local_mods(ui: &Ui) -> impl IntoElement + use<> {
     let keys = Keyboard::get();
     let area = element_ref();
     keys.track_area(area, Area::Local);
-    let empty_ui = ui.clone();
-    let empty_z = z;
-    let refresh = ui.clone();
-    let select_ui = ui.clone();
-    let refresh_watch = ui.clone();
-    let list_z = z;
-    let rows_ui = ui.clone();
-    let local_rows = ui.local_rows;
-    let bridge_install = ui.bridge_install;
-    let visible_rows = computed(move || {
-        let status = bridge_install.get();
-        local_rows
-            .get()
+    let z = ui.zoom;
+    let width = signal(0f32);
+    let height = signal(0f32);
+    let wide = computed(move || width.get() >= 480. * f32::from(z.get()));
+    let compact = computed(move || {
+        height.get() < 255. * f32::from(z.get()) || width.get() < 300. * f32::from(z.get())
+    });
+    let rows = ui.local_rows;
+    let bridge = ui.bridge_install;
+    let all = computed(move || {
+        let status = bridge.get();
+        rows.get()
             .into_iter()
-            .filter(|row| !is_bridge_row(row, status.as_ref()))
+            .filter(|r| !is_bridge_row(r, status.as_ref()))
             .collect::<Vec<_>>()
     });
-    effect(move || {
-        let order = visible_rows
-            .get()
-            .iter()
-            .map(LocalModRow::focus_key)
-            .collect();
-        keys.local.set_order(order, keys.active(Area::Local));
-    });
-    let rows = each(
-        move || visible_rows.get(),
-        |row| row.row_key(),
-        move |row, _| {
-            let row = row.get();
-            mod_row(&list_z, &row, &rows_ui)
-        },
-    );
+    let filters = tools::Filters::new();
+    let visible = computed(move || filters.apply(all.get()));
+    let selection = Selection::new(ui, visible);
+    let owner = ui.clone();
     view()
-        .element_ref(&area)
         .flex_col()
         .flex_1()
+        .min_h(px(0.))
+        .min_w(px(0.))
+        .p(scaled(&z, 7.))
         .bind_motion(&rise_in())
-        .child(
-            panel(
-                &z,
-                move || nav::title(nav::LOCAL),
-                view()
-                    .flex_col()
-                    .gap(scaled(&z, 8.0))
-                    .child(
-                        view()
-                            .element_ref(&keys.local.fallback)
-                            .focusable(true)
-                            .label(move || t!("nav.local_mods"))
-                            .focus_visible(focus_ring(&z))
-                            .flex_row()
-                            .flex_wrap()
-                            .items_center()
-                            .justify_between()
-                            .gap(scaled(&z, 8.0))
-                            .px(scaled(&z, 8.0))
-                            .py(scaled(&z, 4.0))
-                            .bg(theme_color(SURFACE_RAISED))
-                            .border_b(scaled(&z, 1.0))
-                            .border_b_color(theme_color(BORDER_DIM))
-                            .child(pix(
-                                move || t!("local.count", count = visible_rows.get().len()),
-                                11.0,
-                                TEXT_MUTED,
-                                &z,
-                            ))
+        .element_ref(&area)
+        .on_layout(move |b: &Bounds<Points>| {
+            if width.get_untracked() != b.size.width.0 {
+                width.set(b.size.width.0);
+            }
+            if height.get_untracked() != b.size.height.0 {
+                height.set(b.size.height.0);
+            }
+        })
+        .child(dynamic(move || {
+            let small = compact.get();
+            let desktop = wide.get() && !small;
+            let ui = &owner;
+            let toolbar = tools::toolbar(ui, filters, selection, visible);
+            let row_ui = ui.clone();
+            let entries = each(
+                move || visible.get(),
+                |r| r.row_key(),
+                move |r, _| mod_row(&z, &r.get(), &row_ui, selection, desktop),
+            );
+            let empty = ui.clone();
+            let monitor = ui.local_monitor;
+            let detail = ui.local_detail;
+            let mut list = view().flex_col().min_w(px(0.)).gap(scaled(&z, 2.));
+            let mut page = view().flex_col().min_h(px(0.)).flex_1();
+            if small {
+                list = list.child(toolbar);
+            } else {
+                page = page.child(toolbar);
+            }
+            if !desktop {
+                let sidebar = ui.clone();
+                list = list.child(when(
+                    move || monitor.get(),
+                    move || tools::monitor(&sidebar, all),
+                ));
+            }
+            list = list
+                .child(when(
+                    move || all.with(Vec::is_empty),
+                    move || empty_state(&z, &empty),
+                ))
+                .child(when(
+                    move || !all.with(Vec::is_empty) && visible.with(Vec::is_empty),
+                    move || pix(move || t!("local.no_matches"), 12., TEXT_MUTED, &z),
+                ))
+                .child(entries)
+                .child(bridge_section(&z, ui));
+            let mut work = view()
+                .flex_row()
+                .flex_1()
+                .min_h(px(0.))
+                .gap(scaled(&z, 6.))
+                .child(
+                    scroll()
+                        .element_ref(&keys.local.scroll)
+                        .on_scroll(move |event: &ScrollEvent| keys.local.on_scroll(event))
+                        .scrollbar(true)
+                        .flex_1()
+                        .min_w(px(0.))
+                        .child(list),
+                );
+            if desktop {
+                let sidebar = ui.clone();
+                work = work.child(when(
+                    move || monitor.get() || detail.with(Option::is_some),
+                    move || {
+                        let state = sidebar.clone();
+                        scroll()
+                            .w(scaled(&z, 154.))
+                            .flex_shrink_0()
+                            .scrollbar(true)
                             .child(
                                 view()
-                                    .flex_row()
-                                    .flex_wrap()
-                                    .items_center()
-                                    .gap(scaled(&z, 8.0))
-                                    .child(import_button(&z, ui))
-                                    .child(bulk_menu(&z, ui))
-                                    .child(batch_select_button(&z, &select_ui))
-                                    .child(
-                                        when(
-                                            move || refresh_watch.mod_files_busy(),
-                                            move || {
-                                                button(
-                                                    &z,
-                                                    move || t!("common.refresh"),
-                                                    false,
-                                                    || {},
-                                                )
-                                            },
-                                        )
-                                        .otherwise({
-                                            let refresh = refresh.clone();
-                                            move || {
-                                                let refresh = refresh.clone();
-                                                button(
-                                                    &z,
-                                                    move || t!("common.refresh"),
-                                                    true,
-                                                    move || {
-                                                        refresh.refresh_mods();
-                                                    },
-                                                )
-                                            }
-                                        }),
-                                    ),
-                            ),
-                    )
-                    .child(when(
-                        move || visible_rows.get().is_empty(),
-                        move || empty_state(&empty_z, &empty_ui),
-                    ))
-                    .child(view().flex_col().gap(scaled(&z, 6.0)).child(rows))
-                    .child(bridge_section(&z, ui)),
-            )
-            .flex_1(),
-        )
+                                    .flex_col()
+                                    .gap(scaled(&z, 5.))
+                                    .child(when(
+                                        move || monitor.get(),
+                                        move || tools::monitor(&state, all),
+                                    ))
+                                    .child(dynamic(move || {
+                                        let Some(id) = detail.get() else {
+                                            return view();
+                                        };
+                                        let Some(row) = visible.with(|rows| {
+                                            rows.iter().find(|r| r.focus_key() == id).cloned()
+                                        }) else {
+                                            return view();
+                                        };
+                                        view()
+                                            .flex_col()
+                                            .child(button(
+                                                &z,
+                                                move || t!("local.hide_details"),
+                                                true,
+                                                move || detail.set(None),
+                                            ))
+                                            .child(row_details(&z, &row))
+                                    })),
+                            )
+                    },
+                ));
+            }
+            page.child(work)
+        }))
 }
 
-fn import_button(z: &Signal<u8>, ui: &Ui) -> impl IntoElement {
+fn import_button(z: &Signal<u8>, ui: &Ui) -> impl IntoElement + use<> {
     let z = *z;
     let keys = Keyboard::get();
     let busy = ui.local_import_busy;
@@ -177,55 +210,6 @@ fn import_button(z: &Signal<u8>, ui: &Ui) -> impl IntoElement {
         },
     )
     .otherwise(move || button(&z, move || t!("local.import"), false, || {}))
-}
-
-fn batch_select_button(z: &Signal<u8>, ui: &Ui) -> impl IntoElement {
-    let z = *z;
-    let available = ui.clone();
-    let watch = ui.clone();
-    let clear = ui.clone();
-    let select = ui.clone();
-    when(
-        move || crate::app_state::batch::updatable_count(&available) == 0,
-        move || pix(move || t!("local.no_updates"), 10.0, TEXT_MUTED, &z),
-    )
-    .otherwise(move || {
-        let clear = clear.clone();
-        let select = select.clone();
-        let watch = watch.clone();
-        when(
-            move || crate::app_state::batch::all_updatable_selected(&watch),
-            move || {
-                let clear = clear.clone();
-                button(
-                    &z,
-                    move || t!("local.batch_clear"),
-                    true,
-                    move || {
-                        clear.clear_batch_selection();
-                    },
-                )
-            },
-        )
-        .otherwise({
-            let select = select.clone();
-            move || {
-                let select = select.clone();
-                let label = select.clone();
-                button(
-                    &z,
-                    move || {
-                        t!(
-                            "local.batch_select_all",
-                            count = crate::app_state::batch::updatable_count(&label)
-                        )
-                    },
-                    true,
-                    move || select.select_updatable(),
-                )
-            }
-        })
-    })
 }
 
 fn empty_state(z: &Signal<u8>, ui: &Ui) -> View {
@@ -271,8 +255,19 @@ fn empty_state(z: &Signal<u8>, ui: &Ui) -> View {
         .child(bepinex_progress(&z, &progress))
 }
 
-fn mod_row(z: &Signal<u8>, row: &LocalModRow, ui: &Ui) -> View {
-    let details = signal(false);
+fn mod_row(
+    z: &Signal<u8>,
+    row: &LocalModRow,
+    ui: &Ui,
+    selection: Selection,
+    desktop: bool,
+) -> View {
+    let details = Detail {
+        key: signal(row.focus_key()),
+        current: ui.local_detail,
+    };
+    let selected_key = row.focus_key();
+    let checked = computed(move || selection.keys.with(|keys| keys.contains(&selected_key)));
     let menu_open = signal(false);
     let open_from_row = signal(false);
     let keys = Keyboard::get();
@@ -285,10 +280,8 @@ fn mod_row(z: &Signal<u8>, row: &LocalModRow, ui: &Ui) -> View {
         .min_w(scaled(z, 120.0))
         .flex_row()
         .items_center()
-        .gap(scaled(z, 9.0));
-    if update_ready {
-        identity = identity.child(batch_checkbox(z, ui, row.source_key.clone(), true));
-    }
+        .gap(scaled(z, 5.0))
+        .child(selection.checkbox(z, row));
     let marker = if update_ready {
         WARN
     } else if item.disabled {
@@ -298,16 +291,26 @@ fn mod_row(z: &Signal<u8>, row: &LocalModRow, ui: &Ui) -> View {
     };
     identity = identity.child(mod_marker(z, marker));
     let name_color = if item.disabled { TEXT_MUTED } else { TEXT };
-    let version = visible_version(row);
+    let source = tools::source(row);
+    let enabled = !item.disabled;
+    let version = visible_version(row).unwrap_or_default();
     identity = identity.child(
         view()
             .flex_col()
             .min_w(px(0.0))
             .flex_1()
+            .cursor(Cursor::Pointer)
+            .on_press(move || details.toggle())
             .child(pix(item.name.clone(), 12.0, name_color, z).truncate())
             .child(
                 pix(
-                    move || version.clone().unwrap_or_default(),
+                    move || {
+                        if enabled {
+                            format!("{}  {}  {}", t!("local.enabled"), t!(source), version)
+                        } else {
+                            format!("{}  {}", t!(source), version)
+                        }
+                    },
                     10.0,
                     TEXT_MUTED,
                     z,
@@ -320,15 +323,14 @@ fn mod_row(z: &Signal<u8>, row: &LocalModRow, ui: &Ui) -> View {
     }
     let detail_row = row.clone();
     let name = item.name.clone();
-    let select = ui.clone();
-    let select_key = row.source_key.clone();
+    let select_key = row.focus_key();
     let action = move |key: &str| match key {
-        "Enter" => actions::toggle_details(details),
+        "Enter" => details.toggle(),
         "l" | "ArrowRight" => {
             open_from_row.set(true);
             menu_open.set(true);
         }
-        "s" if update_ready => select.toggle_batch_selection(select_key.clone()),
+        "s" => selection.toggle(&select_key, false),
         _ => {}
     };
 
@@ -338,12 +340,25 @@ fn mod_row(z: &Signal<u8>, row: &LocalModRow, ui: &Ui) -> View {
         .focus_within(|s| s.bg(theme_color(SURFACE_RAISED)))
         .focus_visible(focus_ring(z))
         .flex_col()
-        .gap(scaled(z, 4.0))
-        .bg(theme_color(SURFACE))
-        .border(scaled(z, 1.0))
-        .border_color(theme_color(BORDER_DIM))
-        .px(scaled(z, 10.0))
-        .py(scaled(z, 9.0))
+        .bg(theme_color_with(move || {
+            if checked.get() {
+                ACCENT_SURFACE
+            } else {
+                SURFACE
+            }
+        }))
+        .border_l(scaled(z, 2.))
+        .border_l_color(theme_color_with(move || {
+            if checked.get() {
+                ACCENT
+            } else if details.open() {
+                LINK
+            } else {
+                BORDER_DIM
+            }
+        }))
+        .px(scaled(z, 5.))
+        .py(scaled(z, 5.))
         .hover(|s| s.bg(theme_color(SURFACE_RAISED)))
         .child(
             view()
@@ -366,7 +381,7 @@ fn mod_row(z: &Signal<u8>, row: &LocalModRow, ui: &Ui) -> View {
         )
         .child(row_warnings(z, row))
         .child(when(
-            move || details.get(),
+            move || !desktop && details.open(),
             move || row_details(&zoom, &detail_row),
         ));
     keys.item(
@@ -374,11 +389,7 @@ fn mod_row(z: &Signal<u8>, row: &LocalModRow, ui: &Ui) -> View {
         FocusItem {
             area: Area::Local,
             id: row.focus_key(),
-            extra: if update_ready {
-                &["enter", "l", "right", "s"]
-            } else {
-                &["enter", "l", "right"]
-            },
+            extra: &["enter", "l", "right", "s"],
             action: Box::new(action),
             back: None,
         },
@@ -476,14 +487,52 @@ fn row_details(z: &Signal<u8>, row: &LocalModRow) -> View {
         .bg(theme_color(SURFACE_RAISED))
         .border_l(scaled(z, 2.0))
         .border_l_color(theme_color(ACCENT))
-        .child(pix(row.item.name.clone(), 11.0, TEXT, z))
+        .child(pix(row.item.name.clone(), 12.0, TEXT, z))
+        .child(pix(
+            row.item.source_path.display().to_string(),
+            10.0,
+            TEXT_MUTED,
+            z,
+        ))
         .child(pix(
             move || author.clone().unwrap_or_else(|| t!("nexus.unknown_author")),
             10.0,
             TEXT_MUTED,
             z,
         ))
-        .child(pix(row.item.evidence_label(), 10.0, TEXT_MUTED, z))
+        .child(pix(
+            {
+                let item = row.item.clone();
+                move || {
+                    let mut notes = Vec::new();
+                    if let Some(v) = &item.bepinex_version {
+                        notes.push(format!("BepInEx {v}"));
+                    }
+                    if let Some(v) = &item.assembly_version {
+                        notes.push(t!("local.assembly_version", version = v.clone()));
+                    }
+                    if notes.is_empty()
+                        && let Some(v) = &item.installed_version
+                    {
+                        notes.push(t!("browser.version", version = v.clone()));
+                    }
+                    if let Some(date) = item.modified_at {
+                        notes.push(t!(
+                            "local.modified_at",
+                            date = date.format("%Y-%m-%d %H:%M").to_string()
+                        ));
+                    }
+                    if notes.is_empty() {
+                        t!("local.no_version_info")
+                    } else {
+                        notes.join(" · ")
+                    }
+                }
+            },
+            10.0,
+            TEXT_MUTED,
+            z,
+        ))
         .child(pix(move || t!(detail_key), 10.0, TEXT_MUTED, z));
     if let Some(id) = &row.item.thunderstore_package {
         details = details.child(pix(format!("Thunderstore · {id}"), 10.0, TEXT_MUTED, z));

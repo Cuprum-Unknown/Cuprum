@@ -482,3 +482,89 @@ fn rollback_ignores_legacy_toggle_snapshots_and_keeps_distinct_packages() {
     assert_eq!(f.profile().name, "Renamed");
     assert_eq!(f.profile().entries[0].version, "1");
 }
+
+#[test]
+fn selected_mods_toggle_without_switching_and_reject_stale_targets() {
+    let mut f = Fixture::new("local-selection");
+    let initial = f.runtime();
+    let all: Vec<_> = f.hub.local_targets().into_values().collect();
+    assert_eq!(all.len(), 2);
+    let mut bridge = all[0].clone();
+    bridge.entry.source = Some(crate::cur::BRIDGE_ID.into());
+    assert!(!bridge.selectable());
+    assert!(f.hub.set_selected_mods_enabled(&[bridge], false).is_err());
+    assert!(f.hub.set_selected_mods_enabled(&[], false).is_err());
+    assert!(
+        f.hub
+            .set_selected_mods_enabled(&[all[0].clone(), all[0].clone()], false)
+            .is_err()
+    );
+    assert_eq!(
+        f.hub.set_selected_mods_enabled(&all[..1], false).unwrap(),
+        1
+    );
+    assert!(!f.profile().entries[0].enabled);
+    assert!(f.profile().entries[1].enabled);
+    assert!(f.hub.set_selected_mods_enabled(&all, false).is_err());
+    assert!(f.hub.delete_selected_mods(&all, None).is_err());
+    let updated: Vec<_> = f.hub.local_targets().into_values().collect();
+    assert_eq!(
+        f.hub
+            .set_selected_mods_enabled(&updated[..1], false)
+            .unwrap(),
+        0
+    );
+    assert_eq!(f.hub.set_selected_mods_enabled(&updated, false).unwrap(), 1);
+    let disabled: Vec<_> = f.hub.local_targets().into_values().collect();
+    assert_eq!(f.hub.set_selected_mods_enabled(&disabled, true).unwrap(), 2);
+    assert_eq!(f.runtime(), initial);
+}
+
+#[test]
+fn selected_mods_removal_is_bound_to_all_changed_files() {
+    let mut f = Fixture::new("selected-drift");
+    let all: Vec<_> = f.hub.local_targets().into_values().collect();
+    for id in ["one", "two"] {
+        fs::write(f.plugins().join(id).join(format!("{id}.dll")), b"changed").unwrap();
+    }
+    let Err(HubError::DeleteDrift(confirmation)) = f.hub.delete_selected_mods(&all, None) else {
+        panic!("expected a second confirmation")
+    };
+    assert_eq!(confirmation.files().len(), 2);
+    assert!(
+        f.hub
+            .delete_selected_mods(&all[..1], Some(&confirmation))
+            .is_err()
+    );
+    fs::write(f.plugins().join("one/one.dll"), b"different").unwrap();
+    assert!(
+        f.hub
+            .delete_selected_mods(&all, Some(&confirmation))
+            .is_err()
+    );
+    assert_eq!(f.profile().entries.len(), 2);
+    let Err(HubError::DeleteDrift(current)) = f.hub.delete_selected_mods(&all, None) else {
+        panic!("expected updated confirmation")
+    };
+    assert_eq!(f.hub.delete_selected_mods(&all, Some(&current)).unwrap(), 2);
+    assert!(f.profile().entries.is_empty());
+    assert!(f.hub.store.resolve("one", "1").is_some());
+    assert!(f.hub.store.resolve("two", "1").is_some());
+}
+
+#[test]
+fn selected_mods_remove_disabled_without_touching_other_entries() {
+    let mut f = Fixture::new("selected-disabled");
+    let all: Vec<_> = f.hub.local_targets().into_values().collect();
+    f.hub.set_selected_mods_enabled(&all[..1], false).unwrap();
+    let selected: Vec<_> = f
+        .hub
+        .local_targets()
+        .into_values()
+        .filter(|t| !t.enabled())
+        .collect();
+    assert_eq!(f.hub.delete_selected_mods(&selected, None).unwrap(), 1);
+    assert_eq!(f.profile().entries.len(), 1);
+    assert_eq!(f.profile().entries[0].mod_id, "two");
+    assert!(f.plugins().join("two/two.dll").is_file());
+}

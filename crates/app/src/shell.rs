@@ -49,8 +49,8 @@ pub fn content(ui: &Ui) -> impl IntoElement {
 fn content_view(ui: &Ui) -> View {
     let z = ui.zoom;
     let selected = ui.page;
-    let keys = keyboard::Keyboard::get();
     let browser = ui.clone();
+    let installed = ui.clone();
     let other = ui.clone();
     view().flex_col().flex_1().bg(theme_color(BG)).child(
         when(
@@ -58,20 +58,25 @@ fn content_view(ui: &Ui) -> View {
             move || crate::pages::mod_browser(&browser).into_element(),
         )
         .otherwise(move || {
-            let ui = &other;
-            let mut pages = view().flex_col().gap(scaled(&z, 12.0)).p(scaled(&z, 12.0));
-            for entry in nav::NAV.iter() {
-                if entry.id != nav::BROWSE
-                    && let nav::NavKind::Page(render) = &entry.kind
-                {
-                    pages = pages.child(page_region(ui, entry.id, *render));
+            let installed = installed.clone();
+            let other = other.clone();
+            when(
+                move || selected.get() == nav::LOCAL,
+                move || crate::pages::local_mods(&installed),
+            )
+            .otherwise(move || {
+                let ui = &other;
+                let mut pages = view().flex_col().gap(scaled(&z, 12.0)).p(scaled(&z, 12.0));
+                for entry in nav::NAV.iter() {
+                    if entry.id != nav::BROWSE
+                        && entry.id != nav::LOCAL
+                        && let nav::NavKind::Page(render) = &entry.kind
+                    {
+                        pages = pages.child(page_region(ui, entry.id, *render));
+                    }
                 }
-            }
-            scroll()
-                .element_ref(&keys.local.scroll)
-                .on_scroll(move |event: &ScrollEvent| keys.local.on_scroll(event))
-                .flex_1()
-                .child(pages)
+                scroll().flex_1().child(pages)
+            })
         }),
     )
 }

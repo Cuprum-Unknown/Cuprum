@@ -1,4 +1,4 @@
-//! Verify a v2 deletion while allowing only known file content to differ in one unit.
+//! Verify a v2 deletion while allowing only known file content to differ in selected units.
 use super::*;
 use crate::profiles::ProfileEntry;
 
@@ -13,32 +13,41 @@ impl Generation {
     pub(crate) fn verify_delete(
         &self,
         plugins: &Path,
-        entry: &ProfileEntry,
+        selected: &[(&ProfileEntry, &Path)],
         store: &Store,
-        target: &Path,
     ) -> Result<Vec<FileDrift>, ProfileError> {
         self.validate_layout(plugins)?;
         let mut drift = Vec::new();
-        if !entry.enabled {
-            verify_plugins_with(plugins, &self.units, &self.profile, runtime_data::verify)?;
-            return Ok(drift);
-        }
-        let (expected_unit, _) = deployment_unit(store, &entry.mod_id, &entry.version)?;
-        if !paths::same_target(&plugins.join(&expected_unit.target), target) {
-            return Err(ProfileError::PlanChanged);
+        let mut expected = std::collections::BTreeMap::new();
+        for &(entry, target) in selected {
+            if !entry.enabled {
+                continue;
+            }
+            let (unit, _) = deployment_unit(store, &entry.mod_id, &entry.version)?;
+            if !paths::same_target(&plugins.join(&unit.target), target)
+                || expected
+                    .insert((&entry.mod_id, &entry.version), unit)
+                    .is_some()
+            {
+                return Err(ProfileError::PlanChanged);
+            }
         }
         verify_plugins_with(plugins, &self.units, &self.profile, |path, unit| {
-            if unit.mod_id != entry.mod_id || unit.version != entry.version {
+            let Some(expected_unit) = expected.get(&(&unit.mod_id, &unit.version)) else {
                 return runtime_data::verify(path, unit);
-            }
-            if unit != &expected_unit {
+            };
+            if unit != expected_unit {
                 return Err(invalid(path, "deployment unit differs from Store manifest"));
             }
-            drift = verify_unit_drift(path, unit)?;
+            drift.extend(verify_unit_drift(path, unit)?);
             Ok(())
         })?;
         if !drift.is_empty() {
-            for retained in self.units.iter().filter(|unit| unit.mod_id != entry.mod_id) {
+            for retained in self
+                .units
+                .iter()
+                .filter(|unit| !expected.contains_key(&(&unit.mod_id, &unit.version)))
+            {
                 let (expected, _) = deployment_unit(store, &retained.mod_id, &retained.version)?;
                 let path = plugins.join(&expected.target);
                 if retained != &expected {

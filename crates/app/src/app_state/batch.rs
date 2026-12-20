@@ -74,28 +74,18 @@ pub fn updatable_count(ui: &Ui) -> usize {
     ui.local_rows
         .get()
         .iter()
-        .filter(|row| row.item.thunderstore_package.is_none() && row.can_update())
+        .filter(|row| row.can_batch_update())
         .count()
 }
 
 pub fn selected_count(ui: &Ui) -> usize {
-    ui.batch_selection.get().len()
-}
-
-pub fn all_updatable_selected(ui: &Ui) -> bool {
-    let rows = ui.local_rows.get();
-    let selection = ui.batch_selection.get();
-    let mut any = false;
-    for row in rows
-        .iter()
-        .filter(|row| row.item.thunderstore_package.is_none() && row.can_update())
-    {
-        any = true;
-        if !selection.contains(&row.source_key) {
-            return false;
-        }
-    }
-    any
+    ui.batch_selection.with(|selection| {
+        ui.local_rows.with(|rows| {
+            rows.iter()
+                .filter(|row| row.can_batch_update() && selection.contains(&row.focus_key()))
+                .count()
+        })
+    })
 }
 
 pub fn prune(selection: &BTreeSet<String>, valid: &BTreeSet<String>) -> BTreeSet<String> {
@@ -278,34 +268,7 @@ fn run_batch(ui: &Ui, hub: Arc<Mutex<Hub>>, targets: Vec<BatchTarget>) {
 }
 
 impl Ui {
-    pub fn toggle_batch_selection(&self, key: String) {
-        let mut selection = self.batch_selection.get();
-        if !selection.remove(&key) {
-            selection.insert(key);
-        }
-        self.batch_selection.set(selection);
-    }
-
-    pub fn select_updatable(&self) {
-        let selection: BTreeSet<String> = self
-            .local_rows
-            .get()
-            .iter()
-            .filter(|row| row.item.thunderstore_package.is_none() && row.can_update())
-            .map(|row| row.source_key.clone())
-            .collect();
-        self.batch_selection.set(selection);
-    }
-
-    pub fn clear_batch_selection(&self) {
-        self.batch_selection.set(BTreeSet::new());
-    }
-
     pub fn start_batch(&self, mode: BatchMode) {
-        if self.batch_progress.get().is_some() {
-            self.notice.set(t!("notice.busy"));
-            return;
-        }
         if self.pending_install.get().is_some() {
             self.notice.set(t!("notice.pending_first"));
             return;
@@ -314,11 +277,7 @@ impl Ui {
             self.notice.set(t!("dependency.blocked"));
             return;
         }
-        if self.update_busy.get().is_some()
-            || self.remote_busy.get().is_some()
-            || self.apply_running.get()
-            || self.profiles.is_busy()
-        {
+        if self.mod_files_busy() || self.profiles.is_busy() {
             self.notice.set(t!("notice.busy"));
             return;
         }
@@ -326,10 +285,10 @@ impl Ui {
         let selection = self.batch_selection.get();
         let mut targets = Vec::new();
         for row in &rows {
-            if row.item.thunderstore_package.is_some() || !row.can_update() {
+            if !row.can_batch_update() {
                 continue;
             }
-            if mode == BatchMode::Selected && !selection.contains(&row.source_key) {
+            if mode == BatchMode::Selected && !selection.contains(&row.focus_key()) {
                 continue;
             }
             let Some(nexus_id) = row.item.metadata_id.clone() else {

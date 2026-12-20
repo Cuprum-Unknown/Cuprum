@@ -21,8 +21,8 @@ impl Ui {
         };
         let valid: BTreeSet<String> = rows
             .iter()
-            .filter(|row| row.item.thunderstore_package.is_none() && row.can_update())
-            .map(|row| row.source_key.clone())
+            .filter(|r| r.selectable())
+            .map(|row| row.focus_key())
             .collect();
         let selection = self.batch_selection.get();
         let pruned = super::batch::prune(&selection, &valid);
@@ -49,7 +49,7 @@ impl Ui {
             .local_rows
             .get()
             .into_iter()
-            .find(|row| row.source_key == key);
+            .find(|row| row.focus_key() == key);
         let Some(row) = row else {
             self.notice.set(t!("notice.mod_gone"));
             return;
@@ -99,16 +99,26 @@ impl Ui {
     }
 
     pub fn set_all_mods_enabled(&self, enabled: bool) {
-        if self.pending_install.get().is_some() {
-            self.notice.set(t!("notice.pending_first"));
-            return;
+        self.change_mods_enabled(None, enabled);
+    }
+
+    pub fn set_selected_enabled(&self, targets: Vec<cuprum_core::hub::LocalTarget>, enabled: bool) {
+        if !targets.is_empty() {
+            self.change_mods_enabled(Some(targets), enabled);
         }
-        if self.install_preparing() {
+    }
+
+    fn change_mods_enabled(
+        &self,
+        targets: Option<Vec<cuprum_core::hub::LocalTarget>>,
+        enabled: bool,
+    ) {
+        let selected = targets.is_some();
+        if self.mod_files_busy()
+            || self.profiles.is_busy()
+            || self.dependency_prompt.get().is_some()
+        {
             self.notice.set(t!("notice.busy"));
-            return;
-        }
-        if self.toggle_busy.get().is_some() || self.bulk_busy.get() {
-            self.notice.set(t!("notice.change_busy"));
             return;
         }
         if self.mods.get().is_empty() {
@@ -116,7 +126,9 @@ impl Ui {
             return;
         }
         self.bulk_busy.set(true);
-        self.notice.set(if enabled {
+        self.notice.set(if selected {
+            t!("local.applying")
+        } else if enabled {
             t!("notice.enabling_all")
         } else {
             t!("notice.disabling_all")
@@ -126,22 +138,29 @@ impl Ui {
         self.spawn_worker(async move {
             let result = blocking(move || {
                 let mut hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                hub.set_all_mods_enabled(enabled)
-                    .map(|count| (count, hub.scan_mods(), hub.metadata().to_vec()))
+                match targets {
+                    Some(entries) => hub.set_selected_mods_enabled(&entries, enabled),
+                    None => hub.set_all_mods_enabled(enabled),
+                }
+                .map(|count| (count, hub.scan_mods(), hub.metadata().to_vec()))
             })
             .await;
             ui.bulk_busy.set(false);
             match result {
                 Ok(Ok((count, Ok(mods), metadata))) => {
                     ui.apply_scanned_mods(mods, &metadata);
-                    ui.notice.set(if enabled {
+                    ui.notice.set(if selected {
+                        t!("local.changed", count = count)
+                    } else if enabled {
                         t!("notice.enabled_all", count = count)
                     } else {
                         t!("notice.disabled_all", count = count)
                     });
                 }
                 Ok(Ok((_, Err(error), _))) => ui.notice.set(error.to_string()),
-                Ok(Err(error)) => ui.notice.set(if enabled {
+                Ok(Err(error)) => ui.notice.set(if selected {
+                    error.to_string()
+                } else if enabled {
                     t!("notice.enable_all_failed", error = error)
                 } else {
                     t!("notice.disable_all_failed", error = error)
@@ -192,7 +211,7 @@ impl Ui {
             .local_rows
             .get()
             .into_iter()
-            .find(|row| row.source_key == key);
+            .find(|row| row.focus_key() == key);
         let Some(row) = row else {
             self.notice.set(t!("notice.mod_gone"));
             return;

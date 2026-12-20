@@ -105,6 +105,30 @@ impl Keyboard {
         });
     }
 
+    pub(crate) fn local_shortcuts(
+        self,
+        all: impl Fn() + Copy + 'static,
+        clear: impl Fn() + Copy + 'static,
+    ) {
+        effect(move || {
+            if self.blocked.get()
+                || self.task_open.get()
+                || self.menu.get().is_some()
+                || self.prefix.get()
+                || self.area.get() == Some(Area::Sidebar)
+                || self.area.get() == Some(Area::TaskEntry)
+            {
+                return;
+            }
+            let options = || KeyOptions {
+                when: When::NotEditing,
+                ..Default::default()
+            };
+            on_key_with("ctrl+a", options(), move |_| all());
+            on_key_with("escape", options(), move |_| clear());
+        });
+    }
+
     pub(crate) fn menu_open(self, id: &str, open: bool) {
         if open {
             self.menu.try_set(Some(id.to_owned()));

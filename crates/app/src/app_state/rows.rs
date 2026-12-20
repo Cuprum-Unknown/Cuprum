@@ -43,9 +43,9 @@ impl NexusModRow {
 #[derive(Clone, PartialEq, Eq)]
 pub struct LocalModRow {
     pub key: String,
-    pub source_key: String,
     pub item: InstalledMod,
     pub managed: bool,
+    pub target: Option<cuprum_core::hub::LocalTarget>,
     pub legacy_github: bool,
     pub loaded: bool,
 }
@@ -56,16 +56,18 @@ impl LocalModRow {
     }
 
     pub fn focus_key(&self) -> String {
-        let path = &self.item.source_path;
-        if path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("disabled"))
-            && self.item.dll_paths.contains(path)
-        {
-            format!("{:?}", path.with_extension(""))
-        } else {
-            format!("{path:?}")
-        }
+        // An enabled DLL and its disabled sibling can coexist on disk.
+        format!("{:?}", self.item.source_path)
+    }
+
+    pub fn selectable(&self) -> bool {
+        self.target
+            .as_ref()
+            .map_or(!self.managed, |target| target.selectable())
+    }
+
+    pub fn can_batch_update(&self) -> bool {
+        self.selectable() && self.item.thunderstore_package.is_none() && self.can_update()
     }
 
     pub fn can_update(&self) -> bool {
@@ -85,6 +87,7 @@ pub(super) fn build_local_rows(
     loaded_guids: &BTreeSet<String>,
 ) -> Vec<LocalModRow> {
     let legacy_targets = hub.legacy_github_targets();
+    let targets = hub.local_targets();
     mods.iter()
         .zip(hub.managed_mod_status(mods))
         .map(|(item, managed)| {
@@ -94,14 +97,21 @@ pub(super) fn build_local_rows(
                 .guid
                 .as_deref()
                 .is_some_and(|guid| loaded_guids.contains(guid));
+            let target = targets.get(&item.source_path).cloned();
             LocalModRow {
+                target,
                 key: format!(
-                    "{key}|{}|{managed}|{loaded}|{legacy_github}|{:?}|{:?}",
+                    "{key}|{}|{managed}|{loaded}|{legacy_github}|{:?}|{:?}|{:?}",
                     item.row_key(),
+                    targets.get(&item.source_path).map(|t| (
+                        t.name(),
+                        t.version(),
+                        t.source(),
+                        t.enabled()
+                    )),
                     item.missing_dependencies,
                     item.incompatible_with,
                 ),
-                source_key: key,
                 item: item.clone(),
                 managed,
                 legacy_github,
