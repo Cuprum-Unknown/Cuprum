@@ -4,7 +4,7 @@ EasyTier 子进程与隧道门面。只负责「把内核拉起来、看懂它�
 
 ## 文件边界
 
-- `release.rs`：版本 pin `2.6.4`、各平台资产名/大小/sha256、下载缓存 `<appdata>/Tools/easytier/<version>/`。`ensure_archive_with_progress` / `ensure_installed_with_progress` 透传 `network` 的下载进度，旧的 `ensure_archive` / `ensure_installed` 以空回调委托。
+- `release.rs`：版本 pin `2.6.4`、各平台资产名/大小/sha256、下载缓存 `<appdata>/Tools/easytier/<version>/`。`ensure_archive_with_progress` / `ensure_installed_with_progress` 透传 `network` 的下载进度，旧的 `ensure_archive` / `ensure_installed` 以空回调委托。Hub 创建下载任务时读取[备用线路](../github/overview.md)开关，平台固定摘要校验不变。
 - `detect.rs`：探测托管目录或用户指定目录；Windows 必需 4 个文件（`easytier-core.exe`、`easytier-cli.exe`、`wintun.dll`、`Packet.dll`），其它平台 2 个。只读磁盘、不跑进程。
 - `ports.rs`：按「本地回环 + 指定协议」申请空闲端口，用于 RPC。
 - `argument.rs`：参数拼装；房间码只在这里派生成网络名/密钥，不落日志。

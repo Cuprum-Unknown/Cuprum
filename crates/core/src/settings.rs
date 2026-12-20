@@ -236,6 +236,7 @@ mod tests {
             ui_scale: 3,
             language: "zh-CN".to_owned(),
             theme: "tokyonight".to_owned(),
+            github_proxy_fallback: true,
             ignored_dependency_names: vec!["SomeDep".to_owned()],
             home_order: vec!["mods".to_owned(), "game".to_owned()],
             setup_completed: true,
@@ -244,6 +245,7 @@ mod tests {
         store.save(&settings).unwrap();
         let raw = fs::read_to_string(store.path()).unwrap();
         assert!(raw.contains("gamePath"));
+        assert!(raw.contains(r#""githubProxyFallback": true"#));
         assert!(raw.contains("ignoredDependencyNames"));
         assert!(raw.contains("homeOrder"));
         assert!(!raw.contains("home_order"));

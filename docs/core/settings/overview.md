@@ -12,7 +12,7 @@ Settings.json 的模型、默认值、容错加载与原子保存。UI 只读写
 
 ## 边界与失败模式
 
-- `githubProxyFallback` 作为旧设置字段保留，应用不再展示开关或通过它代理模组下载。
+- `githubProxyFallback` 控制公开 GitHub Release 的备用线路。缺省关闭，读取已有值，设置页保存成功后同步开关。
 - 文件缺失：写默认文件后返回，created=true；写失败只给 warning，不阻断启动。
 - 解析失败：返回默认值并保留原文件，绝不覆盖；warning 带路径与解析错误。
 - 未知字段（含上游 PascalCase 旧字段）读时忽略，保存时丢弃。

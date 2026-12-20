@@ -8,7 +8,7 @@ use std::time::Duration;
 use super::{Hub, HubError, registry, unique_download_dir};
 use crate::cur::{self, Index, Release};
 use crate::install;
-use crate::network::Network;
+use crate::network::{Network, ReleaseAsset};
 use crate::profiles::cupkg::Locked;
 use crate::store::Store;
 
@@ -32,13 +32,17 @@ impl Hub {
         if let Some(cancel) = cancel {
             super::check_cancel(cancel)?;
         }
-        let network = Network::cur_artifacts_direct()?;
+        let network =
+            Network::cur_artifacts_direct()?.with_github_proxy(self.settings.github_proxy_fallback);
         let directory = unique_download_dir(scratch)?;
         let result = (|| {
             let archive = directory.join("artifact.zip");
             network
-                .download_with_timeout_control(
-                    &release.publication.artifact,
+                .download_release(
+                    ReleaseAsset {
+                        url: &release.publication.artifact,
+                        sha256: &release.publication.sha256,
+                    },
                     &archive,
                     install::MAX_ARCHIVE_BYTES,
                     Duration::from_secs(180),

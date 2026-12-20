@@ -73,6 +73,6 @@ Nexus 自动安装使用 `<AppData>/Cache/Downloads/<stamp>-<pid>`，保留资�
 
 `apply_install` 先查游戏进程。BepInEx 确认执行若遇到 `GameRunning`，本次执行结束并提示游戏仍在运行，保留计划供再次确认。`apply_upgrade` 在写入前备份全部替换目标，逐文件提交，失败时按逆序尝试回滚，并报告回滚失败。备份保留在配置的备份目录。
 
-BepInEx 本体由 `Hub::prepare_bepinex` 下载并校验固定发行版的 SHA-256，解包后按本体白名单生成专用计划。确认后经 `apply_install` 执行，再由 `finish_bepinex` 确保 `BepInEx/plugins` 存在。取消时清理 staging。
+BepInEx 本体由 `Hub::prepare_bepinex` 下载并校验固定发行版的 SHA-256，解包后按本体白名单生成专用计划。仅 LTS 的 GitHub Release 可用[备用线路](../github/overview.md)，实验版保持直连。确认后经 `apply_install` 执行，再由 `finish_bepinex` 确保 `BepInEx/plugins` 存在。取消时清理 staging。
 
 不做：后台自动安装、把归档送进收件箱再确认。已禁用或没有可用更新来源的行不显示更新入口；Nexus Standard 的 403 仍按失败展示。

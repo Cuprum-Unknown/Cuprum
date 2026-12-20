@@ -225,14 +225,45 @@ fn remote_payload_cannot_be_embedded_and_tampering_invalidates_the_plan() {
 }
 
 #[test]
+fn github_proxy_requires_a_fresh_preview_for_missing_cur_only() {
+    let source = "cur:demo/example";
+    let mut p = Pair::new(source);
+    let mut profile = p.sender.desktop_profile("Example").unwrap();
+    profile.entries[0].cur = Some(Default::default());
+    activate_profile_fixture(&p.sender, &profile);
+    p.export(&[]);
+    let direct = p.receiver.plan_cupkg_import(&p.package, "").unwrap();
+    assert!(direct.requires_download(0));
+    assert!(!direct.hosts.iter().any(|host| host == "gh-proxy.org"));
+    p.receiver.settings.github_proxy_fallback = true;
+    assert!(matches!(
+        p.receiver.apply_cupkg(&direct),
+        Err(super::HubError::Profile(ProfileError::PlanChanged))
+    ));
+    let enabled = p.receiver.plan_cupkg_import(&p.package, "").unwrap();
+    assert!(enabled.hosts.iter().any(|host| host == "gh-proxy.org"));
+    p.provide(source);
+    assert!(
+        p.receiver
+            .plan_cupkg_import(&p.package, "")
+            .unwrap()
+            .hosts
+            .is_empty()
+    );
+    p.unchanged();
+}
+
+#[test]
 fn online_preview_lists_hosts_but_stale_or_cancelled_confirmation_does_not_fetch() {
-    let p = Pair::new("thunderstore:Example-TestMod");
+    let mut p = Pair::new("thunderstore:Example-TestMod");
+    p.receiver.settings.github_proxy_fallback = true;
     thunderstore::cache(&p, "1.2.3", &[]);
     p.export(&[]);
     let plan = p.receiver.plan_cupkg_import(&p.package, "").unwrap();
     assert!(plan.blockers.is_empty(), "{:?}", plan.blockers);
     assert!(plan.requires_download(0));
     assert!(plan.hosts.iter().any(|host| host == "thunderstore.io"));
+    assert!(!plan.hosts.iter().any(|host| host == "gh-proxy.org"));
     assert!(p.receiver.store.list().unwrap().is_empty());
     let cancel = std::sync::atomic::AtomicBool::new(true);
     assert!(matches!(

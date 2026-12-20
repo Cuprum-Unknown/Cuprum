@@ -12,7 +12,7 @@ Store CI 从这些源记录生成目录和分包索引。`cur-v2` 生成分支�
 
 ## `.cupkg` 锁定版本暂存
 
-Hub 的在线补齐适配器只接受精确的 `cur:<namespace>/<name>` 与版本。它在线读取官方 v2 目录和该修订的单包索引，校验分包摘要并排除已撤销的发布，且要求发布的依赖及 CUR 关系与锁定声明匹配；只采用该发布指定的 GitHub Release ZIP，不读整合包提供的 URL，也不求解依赖。目录和单包索引只访问 `raw.githubusercontent.com`（同域 HTTPS 重定向）；ZIP 首跳仅为 `github.com`，其重定向仅为 `release-assets.githubusercontent.com`。请求不携带凭据、不使用代理。
+Hub 的在线补齐适配器只接受精确的 `cur:<namespace>/<name>` 与版本。它在线读取官方 v2 目录和该修订的单包索引，校验分包摘要并排除已撤销的发布，且要求发布的依赖及 CUR 关系与锁定声明匹配；只采用该发布指定的 GitHub Release ZIP，不读整合包提供的 URL，也不求解依赖。目录和单包索引只访问 `raw.githubusercontent.com`（同域 HTTPS 重定向）；ZIP 首跳仅为 `github.com`，其重定向仅为 `release-assets.githubusercontent.com`。补齐请求不携带凭据，禁用系统代理。索引始终直连。常规安装和整合包补齐的 ZIP 直连失败时可使用[备用线路](../github/overview.md)，仍按索引验证 SHA-256。
 
 ZIP 遵守常规下载上限，先验证发布记录的 SHA-256，再用常规安全解包及插件载荷规则（含 Bridge 特检）。下载和解包只使用调用方提供的临时目录，不写浏览缓存；只向调用方的临时 Store 导入，返回 Store ID，不部署或改档案。
 

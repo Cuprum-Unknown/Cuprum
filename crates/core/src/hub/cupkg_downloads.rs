@@ -85,15 +85,19 @@ impl Hub {
     }
 }
 
-pub(super) fn download_hosts(source: &str) -> Option<&'static [&'static str]> {
+pub(super) fn download_hosts(source: &str, github_proxy: bool) -> Option<Vec<&'static str>> {
     if crate::cur::valid_id(source) {
-        Some(&[
+        let mut hosts = vec![
             "raw.githubusercontent.com",
             "github.com",
             "release-assets.githubusercontent.com",
-        ])
+        ];
+        if github_proxy {
+            hosts.push(crate::network::GH_PROXY);
+        }
+        Some(hosts)
     } else if source.starts_with(crate::thunderstore::SOURCE_PREFIX) {
-        Some(&[
+        Some(vec![
             "thunderstore.io",
             "old.thunderstore.io",
             "gcdn.thunderstore.io",

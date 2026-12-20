@@ -23,8 +23,9 @@ core 里唯一允许发起 HTTP 的模块。app 不联网，也不调用 nsh 的
 - 只允许 https；拒绝带用户名或密码的 URL；重定向同样只允许 https、无凭据、最多 3 次。
 - 连接超时 10 秒，单次请求总超时 15 秒。
 - 响应体有上限：调用方给 max_bytes；超过 Content-Length 或实际读取字节数都报 TooLarge。
-- 不保存 cookie，不自动重试，不跟随非 https 重定向，不把响应头写日志。
+- 不保存 cookie，普通请求不自动重试，不跟随非 https 重定向，不把响应头写日志。
 - 所有远端内容仍是不可信输入；本模块只负责传输，不解析、不执行。
+- `network/release.rs` 仅在调用方启用且提供 SHA-256 时为公开 GitHub Release ZIP 提供备用线路。连接失败后用独立客户端匿名请求原始地址，不转发签名重定向、参数或凭据。只允许 HTTPS 同域重定向至 `gh-proxy.org`，沿用大小、超时、进度和取消约束。HTTP 状态码、取消、本地错误和摘要错误均不触发重试。
 - GitHub API 请求只允许在 `api.github.com` 上重定向。
 
 ## 边界与失败模式

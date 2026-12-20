@@ -69,7 +69,7 @@ impl Hub {
         }
         let network = self.network.clone().ok_or(HubError::NetworkUnavailable)?;
         Ok(Some(EasyTierDownload {
-            network,
+            network: network.with_github_proxy(self.settings.github_proxy_fallback),
             app_data: self.app_data.clone(),
         }))
     }

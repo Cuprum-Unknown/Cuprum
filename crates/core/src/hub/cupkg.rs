@@ -378,8 +378,11 @@ impl Hub {
                         plan.pending.insert(id.clone());
                         id
                     }
-                    (Ok(None), None) if let Some(hosts) = download_hosts(&lock.source) => {
-                        plan.add_download(i, hosts);
+                    (Ok(None), None)
+                        if let Some(hosts) =
+                            download_hosts(&lock.source, self.settings.github_proxy_fallback) =>
+                    {
+                        plan.add_download(i, &hosts);
                         continue;
                     }
                     (other, _) => {

@@ -1,5 +1,8 @@
 //! The only module allowed to perform HTTP. UI code never calls it directly.
 
+mod release;
+pub(crate) use release::{GH_PROXY, ReleaseAsset};
+
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -25,6 +28,7 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 pub struct Network {
     client: Client,
     covers: Client,
+    github_proxy: bool,
 }
 
 impl Network {
@@ -132,6 +136,7 @@ impl Network {
         Ok(Self {
             client: build(policy)?,
             covers: build(Policy::none())?,
+            github_proxy: false,
         })
     }
 

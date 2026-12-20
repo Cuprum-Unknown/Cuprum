@@ -8,7 +8,7 @@ use std::time::Duration;
 use crate::install::{HashError, verify_sha256};
 
 use super::detect::{self, Detection};
-use crate::network::{DownloadProgress, Network, NetworkError};
+use crate::network::{DownloadProgress, Network, NetworkError, ReleaseAsset};
 
 pub const VERSION: &str = "2.6.4";
 
@@ -90,7 +90,17 @@ fn ensure_asset(
     }
     let url = asset.url();
     network
-        .download_with_timeout_progress(&url, &archive, asset.size, DOWNLOAD_TIMEOUT, progress)
+        .download_release(
+            ReleaseAsset {
+                url: &url,
+                sha256: asset.sha256,
+            },
+            &archive,
+            asset.size,
+            DOWNLOAD_TIMEOUT,
+            progress,
+            None,
+        )
         .map_err(|source| ReleaseError::Download {
             url: url.clone(),
             path: archive.clone(),

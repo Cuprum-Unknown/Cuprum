@@ -5,6 +5,7 @@
 | 范围 | 入口 | 前置条件 |
 | --- | --- | --- |
 | core 单元测试 | `cargo test -p cuprum-core --lib` | 端口分配与联机测试需要绑定本机回环端口。 |
+| GH-Proxy 备用线路 | `cargo test --locked -p cuprum-core --lib network::release`。联网验证另跑 `cargo test --locked -p cuprum-core --lib live_github_proxy_after_connection_refused -- --ignored` | 联网用例仅在测试客户端把 GitHub 指向拒绝连接的回环端口，通过 gh-proxy.org 下载公开的 BepInEx LTS ZIP，在临时目录校验摘要和进度后清理。 |
 | 档案 v2 存储与回滚 | `cargo test --locked -p cuprum-core --lib hub::runtime_tests`、`cargo test --locked -p cuprum --lib rollback` | 自动创建一次性目录。覆盖增量移动、运行数据、冲突、中断恢复、历史精简、回滚筛选和任务卡。 |
 | Bridge 宿主集成 | `cargo test -p cuprum-core --test bridge_server` | 需要允许回环 TCP，使用测试端口。 |
 | 桌面 app | `just check`、`just test` | NSH 和目标平台构建环境。界面变更用 `just dev` 走相关操作。 |

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use super::{Hub, HubError};
 use crate::install::{self, UpgradePlan};
-use crate::network::DownloadProgress;
+use crate::network::{DownloadProgress, ReleaseAsset};
 
 #[derive(Debug, Clone)]
 pub struct BepInExInstall {
@@ -66,12 +66,18 @@ impl Hub {
             let _ = fs::remove_file(&archive);
             let network = self.network.as_ref().ok_or(HubError::NetworkUnavailable)?;
             network
-                .download_with_timeout_progress(
-                    release.url,
+                .clone()
+                .with_github_proxy(self.settings.github_proxy_fallback)
+                .download_release(
+                    ReleaseAsset {
+                        url: release.url,
+                        sha256: release.sha256,
+                    },
                     &archive,
                     install::MAX_ARCHIVE_BYTES,
                     Duration::from_secs(300),
                     progress,
+                    None,
                 )
                 .map_err(HubError::Network)?;
             install::verify_sha256(&archive, release.sha256)

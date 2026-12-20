@@ -3,7 +3,7 @@
 use super::{Hub, HubError, unique_download_dir};
 use crate::cur::{BRIDGE_ID, Catalog, Index, PREFIX, Release};
 use crate::install::{self, PackageFile, StagedArchive};
-use crate::network::{DownloadProgress, Network};
+use crate::network::{DownloadProgress, Network, ReleaseAsset};
 use crate::packages::{self, PackagePlan};
 use crate::profiles::{Profile, ProfileError};
 use crate::store::Store;
@@ -162,12 +162,16 @@ impl Hub {
             registry.load_candidates(&catalog, id, version, before, || check_cancel(cancel))
         };
         self.apply_cur_with(confirmed, cancel, refresh, |release| {
-            let network = Network::cur_artifacts()?;
+            let network =
+                Network::cur_artifacts()?.with_github_proxy(self.settings.github_proxy_fallback);
             let dir = unique_download_dir(&self.download_cache())?;
             let result = (|| {
                 let file = dir.join("artifact.zip");
-                network.download_with_timeout_control(
-                    &release.publication.artifact,
+                network.download_release(
+                    ReleaseAsset {
+                        url: &release.publication.artifact,
+                        sha256: &release.publication.sha256,
+                    },
                     &file,
                     install::MAX_ARCHIVE_BYTES,
                     Duration::from_secs(180),

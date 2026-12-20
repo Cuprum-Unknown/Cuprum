@@ -11,6 +11,7 @@ pub(super) fn services(ui: &Ui) -> View {
         .flex_col()
         .gap(scaled(&ui.zoom, 16.0))
         .child(nexus(ui))
+        .child(github_proxy(ui))
         .child(github(ui))
 }
 
@@ -66,6 +67,35 @@ fn nexus(ui: &Ui) -> View {
                 TEXT_MUTED,
                 &z,
             )),
+    )
+}
+
+fn github_proxy(ui: &Ui) -> View {
+    let z = ui.zoom;
+    let proxy = ui.clone();
+    let settings = ui.settings;
+    panel(
+        &z,
+        move || t!("settings.github_proxy_title"),
+        section(&z)
+            .child(pix(
+                move || t!("settings.github_proxy_note"),
+                11.0,
+                TEXT_MUTED,
+                &z,
+            ))
+            .child(actions(&z).child(button(
+                &z,
+                move || {
+                    if settings.get().github_proxy_fallback {
+                        t!("settings.github_proxy_disable")
+                    } else {
+                        t!("settings.github_proxy_enable")
+                    }
+                },
+                true,
+                move || proxy.toggle_github_proxy_fallback(),
+            ))),
     )
 }
 
