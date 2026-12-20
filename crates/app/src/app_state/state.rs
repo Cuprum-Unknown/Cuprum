@@ -63,7 +63,8 @@ pub struct Ui {
     pub settings: Signal<Settings>,
     pub(crate) custom_theme: Option<Palette>,
     pub mods: Signal<Vec<InstalledMod>>,
-    pub(super) catalogue_covers: super::nexus::CatalogueCovers,
+    pub(super) catalogue_covers: super::covers::CatalogueCovers,
+    pub(crate) description_images: Signal<BTreeMap<String, String>>,
     pub nexus_rows: Signal<Vec<NexusModRow>>,
     pub nexus_total: Signal<usize>,
     pub nexus_refreshing: Signal<bool>,
@@ -216,10 +217,11 @@ impl Ui {
             mp: MultiplayerUi::new(&hub),
             profiles: ProfilesUi::new(),
             languages: super::localization::LocalizationUi::new(),
+            catalogue_covers: super::covers::CatalogueCovers::new(hub.catalogue_covers()),
             hub: Arc::new(Mutex::new(hub)),
             settings: signal(settings),
             mods: signal(mods),
-            catalogue_covers: super::nexus::CatalogueCovers::new(),
+            description_images: signal(BTreeMap::new()),
             nexus_rows: signal(nexus_rows),
             nexus_total: signal(nexus_total),
             nexus_refreshing: signal(false),
@@ -300,6 +302,7 @@ impl Ui {
     }
 
     pub fn start_background_tasks(&self) {
+        self.warm_catalogue_covers();
         let needs_refresh = {
             let hub = self.hub();
             hub.metadata_needs_refresh()

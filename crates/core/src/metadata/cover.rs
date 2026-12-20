@@ -34,6 +34,29 @@ pub struct CoverCache {
     network: Network,
 }
 
+const MAX_BYTES: u64 = 2 * 1024 * 1024;
+
+fn image_header(bytes: &[u8]) -> bool {
+    bytes.len() >= 12
+        && (bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+            || bytes.starts_with(b"\xff\xd8\xff")
+            || (bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP")))
+}
+
+fn cached_file(path: &Path) -> bool {
+    use std::io::Read;
+    if !std::fs::symlink_metadata(path)
+        .is_ok_and(|entry| entry.is_file() && (12..=MAX_BYTES).contains(&entry.len()))
+    {
+        return false;
+    }
+    let mut header = [0; 12];
+    std::fs::File::open(path)
+        .and_then(|mut f| f.read_exact(&mut header))
+        .is_ok()
+        && image_header(&header)
+}
+
 impl CoverCache {
     pub(crate) fn new(app_data: &Path, network: Network) -> Self {
         Self {
@@ -42,7 +65,7 @@ impl CoverCache {
         }
     }
 
-    pub fn fetch(&self, source: &str) -> Option<String> {
+    fn entry(&self, source: &str) -> Option<(reqwest::Url, PathBuf)> {
         use sha2::{Digest, Sha256};
 
         let url = reqwest::Url::parse(source).ok()?;
@@ -50,16 +73,25 @@ impl CoverCache {
             return None;
         }
         let digest = format!("{:x}", Sha256::digest(url.as_str()));
-        let path = self.root.join(format!("{}.img", &digest[..32]));
-        if !std::fs::symlink_metadata(&path).is_ok_and(|entry| entry.is_file()) {
-            let Fetch::Fetched { body, .. } = self.network.get_cover(url, 2 * 1024 * 1024).ok()?
-            else {
+        Some((url, self.root.join(format!("{}.img", &digest[..32]))))
+    }
+
+    /// Disk-only lookup. Warming the catalogue must never start a network request.
+    pub fn cached(&self, source: &str) -> Option<String> {
+        let (_, path) = self.entry(source)?;
+        if !cached_file(&path) {
+            return None;
+        }
+        reqwest::Url::from_file_path(path).ok().map(String::from)
+    }
+
+    pub fn fetch(&self, source: &str) -> Option<String> {
+        let (url, path) = self.entry(source)?;
+        if !cached_file(&path) {
+            let Fetch::Fetched { body, .. } = self.network.get_cover(url, MAX_BYTES).ok()? else {
                 return None;
             };
-            if !(body.starts_with(b"\x89PNG\r\n\x1a\n")
-                || body.starts_with(b"\xff\xd8\xff")
-                || (body.starts_with(b"RIFF") && body.get(8..12) == Some(b"WEBP")))
-            {
+            if !image_header(&body) {
                 return None;
             }
             std::fs::create_dir_all(&self.root).ok()?;
@@ -97,6 +129,33 @@ pub(crate) fn is_cover_url(url: &reqwest::Url) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disk_lookup_reuses_existing_files_and_rejects_invalid_entries() {
+        let root = crate::test_support::temp_dir("cover-cache");
+        let cache = CoverCache::new(&root, Network::new().unwrap());
+        let source = "https://ccdn.thunderstore.io/live/repository/icons/Test-Mod-1.0.0.png";
+        assert!(cache.cached(source).is_none());
+        assert!(!cache.root.exists());
+        std::fs::create_dir(&cache.root).unwrap();
+        let (_, path) = cache.entry(source).unwrap();
+        std::fs::write(&path, b"not an image").unwrap();
+        assert!(cache.cached(source).is_none());
+        std::fs::write(&path, b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR").unwrap();
+        let local = cache.cached(source).unwrap();
+        assert!(local.starts_with("file:"));
+        let reopened = CoverCache::new(&root, Network::new().unwrap());
+        assert_eq!(reopened.fetch(source), Some(local));
+        assert!(reopened.cached("https://example.org/image.png").is_none());
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(MAX_BYTES + 1)
+            .unwrap();
+        assert!(cache.cached(source).is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn accepts_only_expected_cover_origin() {

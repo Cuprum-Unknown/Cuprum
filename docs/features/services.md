@@ -14,7 +14,7 @@
 - **C8 (P0)** 详情：网格和列表共用详情，宽窗左侧临时使用紧凑列表，窄窗单独显示详情。返回按钮或 Esc 恢复原视图和当前项焦点。
 - **C9 (P0)** 右键菜单：模组动作（Download/Open Download/Update/…）、显示/隐藏详情、View mod page on Nexus、Copy Nexus link。
 - **C10 (P0)** 状态徽标：Installed / Update available / Disabled，用文字色区分（accent / warn / danger）+ 卡片左缘 2px 同色竖条，不铺底色。
-- **C11 (P0)** 封面图：异步抓取 + 磁盘缓存（按 URL 的 SHA-256 截断命名），并发上限 4，失败记一次本会话不再重试，只允许 http/https，解码在工作线程，缺失时显示 “No image”。
+- **C11 (P0)** 封面图：Thunderstore 和 Nexus 共用 `IconCache`（按 URL 的 SHA-256 截断命名）。启动时后台预读本地首页封面，不额外联网。进入页面先显示内存和磁盘命中，再按需补齐缺图。并发上限 4，每轮对同一 URL 最多尝试一次，重新进入可重试。仅请求允许的 HTTPS 封面，失败时保留占位。
 - **C12 (P1)** 描述渲染：去 BBCode（`[url=]…[/url]` 留文字、`[br]`/`<br>` 归一为换行、其余标签剥除、HTML 实体解码、3 行以上空行压成 1 行）；仅在作者留空行处出现段间距（单倍行距）。
 - **C13 (P1)** 动作语义：无 Premium key → “Open Download” 打开 Nexus Files 页（`?tab=files`）；有 key → “Download” 走直连；本地副本过期 → “Open Update”；本地已禁用 → “Re-enable in Local Mods”；模组被来源表指到 GitHub／自定义页时，按 U 的规则换成 “Open release” / “Open source page”（见 U1）。
 - **C14 (P1)** 外链按钮（↗）：打开普通模组页；复制链接进剪贴板。

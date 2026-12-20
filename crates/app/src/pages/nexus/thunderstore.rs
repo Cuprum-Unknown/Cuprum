@@ -219,14 +219,10 @@ fn catalogue_list(ui: &Ui, controls: Controls) -> View {
     effect(move || browse.detail.columns.set(columns.get()));
     let artwork = ui.clone();
     effect(move || {
-        let urls = if busy.get() {
-            Vec::new()
-        } else {
-            browse
-                .rows
-                .with(|rows| rows.iter().filter_map(cover_source).collect())
-        };
-        artwork.request_catalogue_covers(urls);
+        let urls = browse
+            .rows
+            .with(|rows| rows.iter().filter_map(cover_source).collect());
+        artwork.request_catalogue_covers(urls, !busy.get());
     });
     let cards = ui.clone();
     let results_view = view()

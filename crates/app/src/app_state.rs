@@ -4,6 +4,7 @@ pub mod batch;
 mod bepinex;
 mod bridge;
 mod bridge_install;
+mod covers;
 mod cupkg;
 mod cur;
 mod delete;

@@ -264,12 +264,12 @@ fn nexus_list(ui: &Ui, controls: Controls) -> View {
     let page = ui.page;
     let refreshing = ui.nexus_refreshing;
     effect(move || {
-        let urls = if page.get() == crate::shell::nav::BROWSE && !refreshing.get() {
+        let urls = if page.get() == crate::shell::nav::BROWSE {
             rows.with(|rows| rows.iter().filter_map(|row| row.cover.clone()).collect())
         } else {
             Vec::new()
         };
-        covers.request_catalogue_covers(urls);
+        covers.request_catalogue_covers(urls, !refreshing.get());
     });
     let total = ui.nexus_total;
     let notice = feedback::catalogue(z, move || error.get(), move || total.get() > 0);

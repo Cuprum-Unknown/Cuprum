@@ -29,7 +29,8 @@ pub(crate) fn markdown(ui: Ui, body: SharedString) -> impl IntoElement {
 
 fn render_image(ui: Ui, source: String, alt: String) -> View {
     let z = ui.zoom;
-    let result = signal(None::<Option<String>>);
+    let paths = ui.description_images;
+    let failed = signal(false);
     let loading = signal(false);
     let allowed = cuprum_core::cur::images::allowed(&source);
     view()
@@ -37,13 +38,19 @@ fn render_image(ui: Ui, source: String, alt: String) -> View {
         .gap(scaled(&z, 4.0))
         .child(pix(move || alt.clone(), 11.0, TEXT_MUTED, &z))
         .child(dynamic(move || {
-            if let Some(Some(path)) = result.get() {
+            if let Some(path) = paths.with(|entries| entries.get(&source).cloned()) {
+                let key = source.clone();
                 return view().child(
                     image(path)
                         .w(scaled(&z, 280.0))
                         .h(scaled(&z, 180.0))
                         .object_fit(ResizeMode::Contain)
-                        .on_error(move |_: &str| result.set(Some(None))),
+                        .on_error(move |_: &str| {
+                            paths.update(|entries| {
+                                entries.remove(&key);
+                            });
+                            failed.set(true);
+                        }),
                 );
             }
             let source = source.clone();
@@ -52,7 +59,7 @@ fn render_image(ui: Ui, source: String, alt: String) -> View {
             view().child(super::button(
                 &z,
                 move || {
-                    if !allowed || result.get() == Some(None) {
+                    if !allowed || failed.get() {
                         t!("cur.image_unavailable")
                     } else if loading.get() {
                         t!("browser.document_loading")
@@ -63,7 +70,8 @@ fn render_image(ui: Ui, source: String, alt: String) -> View {
                 enabled,
                 move || {
                     let source = source.clone();
-                    let root = ui.hub().app_data().to_owned();
+                    let root = std::path::PathBuf::from(&ui.app_data);
+                    let key = source.clone();
                     loading.set(true);
                     ui.spawn_worker(async move {
                         let loaded =
@@ -71,7 +79,13 @@ fn render_image(ui: Ui, source: String, alt: String) -> View {
                                 .await
                                 .ok()
                                 .flatten();
-                        result.try_set(Some(loaded));
+                        if let Some(path) = loaded {
+                            paths.update(|entries| {
+                                entries.insert(key, path);
+                            });
+                        } else {
+                            failed.try_set(true);
+                        }
                         loading.try_set(false);
                     });
                 },
