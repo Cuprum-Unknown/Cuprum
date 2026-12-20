@@ -12,6 +12,8 @@
 
 ## `.cupkg` 锁定版本暂存
 
+[整合包适配器](../../../crates/core/src/hub/thunderstore/cupkg.rs)按区分大小写的完整包名和精确版本查找发布记录。导出使用本机缓存，在线补齐使用本次请求的目录快照。两者按忽略顺序、保留重复次数的方式比较依赖。只有导出能补齐缺项，在线补齐遇到任何差异都在下载 ZIP 前拒绝，报告缺少和多出的声明。
+
 Hub 的在线补齐适配器从官方 Casualties: Unknown 社区目录匹配大小写一致的 `thunderstore:<namespace>-<name>` 和精确版本，并要求目录依赖与锁定声明匹配，不使用整合包 URL、不升级也不递归下载依赖。目录、分块及归档请求沿用 Thunderstore 的 HTTPS 域和逐跳检查：`thunderstore.io`、`old.thunderstore.io`、`gcdn.thunderstore.io`、`cdn.thunderstore.io`、`ccdn.thunderstore.io`。请求不携带凭据、不使用代理。
 
 ZIP 下载要求实际大小与目录一致，沿用安全解包、根清单与目录的名称、版本和依赖匹配，以及常规 Plugins 载荷选择。一次补齐复用同一份内存目录快照，不写浏览缓存。下载和解包只使用调用方提供的临时目录；只向调用方的临时 Store 导入，返回 Store ID，不部署或改档案。

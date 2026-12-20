@@ -325,6 +325,7 @@ impl Hub {
         }
         // Never shift authorization indices when a preceding entry failed validation.
         if plan.blockers.is_empty() {
+            self.complete_cupkg_thunderstore(&mut manifest.entries)?;
             for lock in &manifest.entries {
                 plan.item(lock);
             }

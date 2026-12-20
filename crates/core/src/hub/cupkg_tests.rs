@@ -15,6 +15,7 @@ use std::{
 };
 
 mod export;
+mod thunderstore;
 
 struct Pair {
     root: PathBuf,
@@ -226,6 +227,7 @@ fn remote_payload_cannot_be_embedded_and_tampering_invalidates_the_plan() {
 #[test]
 fn online_preview_lists_hosts_but_stale_or_cancelled_confirmation_does_not_fetch() {
     let p = Pair::new("thunderstore:Example-TestMod");
+    thunderstore::cache(&p, "1.2.3", &[]);
     p.export(&[]);
     let plan = p.receiver.plan_cupkg_import(&p.package, "").unwrap();
     assert!(plan.blockers.is_empty(), "{:?}", plan.blockers);
@@ -253,6 +255,7 @@ fn online_preview_lists_hosts_but_stale_or_cancelled_confirmation_does_not_fetch
 fn downloaded_content_must_match_before_it_can_publish() {
     let source = "thunderstore:Example-TestMod";
     let p = Pair::new(source);
+    thunderstore::cache(&p, "1.2.3", &[]);
     p.export(&[]);
     let plan = p.receiver.plan_cupkg_import(&p.package, "").unwrap();
     assert!(plan.blockers.is_empty());

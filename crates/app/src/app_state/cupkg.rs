@@ -77,6 +77,47 @@ enum Preview {
     Changed,
 }
 
+fn pack_error(error: HubError, export: bool) -> String {
+    match error {
+        HubError::CupkgReleaseUnavailable(release) if export => {
+            t!("cupkg.refresh_catalogue", release = release)
+        }
+        HubError::CupkgReleaseUnavailable(release) => {
+            t!("cupkg.unavailable", release = release)
+        }
+        HubError::CupkgDependencyMismatch {
+            release,
+            missing,
+            extra,
+        } => {
+            let mut details = Vec::new();
+            if !missing.is_empty() {
+                details.push(t!(
+                    "cupkg.missing_dependencies",
+                    dependencies = missing.join(", ")
+                ));
+            }
+            if !extra.is_empty() {
+                details.push(t!(
+                    "cupkg.extra_dependencies",
+                    dependencies = extra.join(", ")
+                ));
+            }
+            let key = if export {
+                "cupkg.profile_mismatch"
+            } else {
+                "cupkg.pack_mismatch"
+            };
+            format!("{}\n{}", t!(key, release = release), details.join("\n"))
+        }
+        HubError::Profile(cuprum_core::profiles::ProfileError::PlanChanged) => t!("cupkg.changed"),
+        HubError::Plan(reason) | HubError::Apply(reason) | HubError::Install(reason) => {
+            t!("cupkg.failed", error = reason)
+        }
+        other => t!("cupkg.failed", error = other),
+    }
+}
+
 fn toggle_embed(items: &[CupkgItem], index: usize) -> Option<Vec<usize>> {
     if items.get(index)?.source != "local" {
         return None;
@@ -256,6 +297,7 @@ impl Ui {
         draft.plan.set(None);
         draft.error.set(String::new());
         let name = draft.name.get().trim().to_owned();
+        let export = matches!(source, CupkgSource::Export(_));
         let hub = self.hub.clone();
         let ui = self.clone();
         self.spawn_worker(async move {
@@ -268,7 +310,7 @@ impl Ui {
                 Ok(Ok(Preview::Versions(keys))) => draft.versions.set(keys),
                 Ok(Ok(Preview::Pack(plan))) => draft.plan.set(Some(plan)),
                 Ok(Ok(Preview::Changed)) => draft.error.set(t!("cupkg.changed")),
-                Ok(Err(error)) => draft.error.set(t!("cupkg.failed", error = error)),
+                Ok(Err(error)) => draft.error.set(pack_error(error, export)),
                 Err(error) => draft.error.set(t!("cupkg.failed", error = error)),
             }
             ui.profiles.busy.set(ProfilesBusy::None);
@@ -332,7 +374,7 @@ impl Ui {
                     }
                     ui.profiles_refresh();
                 }
-                Ok(Err(error)) => draft.error.set(t!("cupkg.failed", error = error)),
+                Ok(Err(error)) => draft.error.set(pack_error(error, export)),
                 Err(error) => draft.error.set(t!("cupkg.failed", error = error)),
             }
         });

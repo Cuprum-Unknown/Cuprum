@@ -22,6 +22,8 @@
 
 导出计划保留原档案用于确认复核，通过 `excluded_resources` 向预览提供排除的迁移资源目录名；译本附件从筛选后的模组总数起编号，模组的授权序号保持不变。
 
+导出时仅对 Thunderstore 条目复核本机目录并补齐清单缺项。目录版本不可用或声明冲突时，Hub 向应用返回包名和版本，依赖冲突还包含两侧的差异。在线补齐保留严格匹配。
+
 cupkg 的[载荷暂存与入库](../../../crates/core/src/hub/cupkg/payload.rs)共用于本地模组与 JSON 翻译。v1 和 v2 只有通过模组校验的条目可进入档案创建和激活流程。第三方译本由用户另行确认后按安装部署。
 
 档案写入、部署与联机各有确认或状态入口。UI 通过后台任务执行网络与部署，现有档案页也会调用 `ProfileStore`，Thunderstore 刷新由 core 的目录服务提供。保持这些调用点与模块约束一致。 [档案](../profiles/overview.md) · [Thunderstore](../thunderstore/overview.md)

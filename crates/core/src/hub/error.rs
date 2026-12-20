@@ -63,6 +63,12 @@ pub enum HubError {
     Dependencies(Vec<DependencyIssue>),
     Install(String),
     Plan(String),
+    CupkgReleaseUnavailable(String),
+    CupkgDependencyMismatch {
+        release: String,
+        missing: Vec<String>,
+        extra: Vec<String>,
+    },
     CurRegistry(String),
     DependencyResolution(crate::transactions::solver::SolveError),
     Cancelled,
@@ -180,6 +186,22 @@ impl std::fmt::Display for HubError {
             }
             Self::Install(message) => write!(formatter, "Could not unpack the update: {message}"),
             Self::Plan(message) => write!(formatter, "The update cannot be installed: {message}"),
+            Self::CupkgReleaseUnavailable(release) => {
+                write!(
+                    formatter,
+                    "Thunderstore release unavailable for .cupkg: {release}"
+                )
+            }
+            Self::CupkgDependencyMismatch {
+                release,
+                missing,
+                extra,
+            } => write!(
+                formatter,
+                "Thunderstore dependency mismatch for {release} (missing: [{}], extra: [{}])",
+                missing.join(", "),
+                extra.join(", ")
+            ),
             Self::CurRegistry(message) => formatter.write_str(message),
             Self::DependencyResolution(error) => error.fmt(formatter),
             Self::Cancelled => formatter.write_str("Operation cancelled"),
@@ -232,6 +254,8 @@ impl std::error::Error for HubError {
             Self::Dependencies(_)
             | Self::Install(_)
             | Self::Plan(_)
+            | Self::CupkgReleaseUnavailable(_)
+            | Self::CupkgDependencyMismatch { .. }
             | Self::CurRegistry(_)
             | Self::Cancelled
             | Self::Apply(_)

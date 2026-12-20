@@ -234,7 +234,12 @@ fn the_pack_rejects_older_new_major_or_incomplete_runtime_installations() {
     assert!(fixture.hub.store.list().unwrap().is_empty());
 }
 
-fn catalogue_package(owner: &str, name: &str, version: &str, dependencies: &[&str]) -> Package {
+pub(super) fn catalogue_package(
+    owner: &str,
+    name: &str,
+    version: &str,
+    dependencies: &[&str],
+) -> Package {
     Package {
         name: name.to_owned(),
         full_name: format!("{owner}-{name}"),
