@@ -45,6 +45,9 @@ fn app_content() -> impl IntoElement {
     provide_context(keyboard);
     let window_width = signal(0.0);
 
+    let setup_open = ui.setup.open;
+    let shell_ui = ui.clone();
+    let setup_ui = ui.clone();
     let mut root = view()
         .flex_col()
         .size_full()
@@ -52,19 +55,21 @@ fn app_content() -> impl IntoElement {
         .bg(theme_color(BG))
         .child(shell::title_bar(&ui, window_width))
         .child(
-            view()
-                .flex_row()
-                .flex_1()
-                .child(shell::sidebar(&ui))
-                .child(view().flex_col().flex_1().child(shell::content(&ui))),
+            when(move || setup_open.get(), move || setup::wizard(&setup_ui)).otherwise(move || {
+                view()
+                    .flex_row()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .child(shell::sidebar(&shell_ui))
+                    .child(view().flex_col().flex_1().child(shell::content(&shell_ui)))
+                    .child(shell::notice_toast(&shell_ui))
+            }),
         )
-        .child(shell::notice_toast(&ui))
         .child(keyboard.hint(ui.zoom, false))
         .child(shell::task_drawer(&ui, window_width))
         .child(pages::delete_overlay(&ui))
         .child(pages::bepinex_overlay(&ui))
-        .child(shell::dev_overlay(&ui))
-        .child(setup::wizard(&ui));
+        .child(shell::dev_overlay(&ui));
     for edge in shell::frame_edges(&ui) {
         root = root.child(edge);
     }

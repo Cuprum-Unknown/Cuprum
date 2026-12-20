@@ -16,6 +16,7 @@ pub use frame_edges::frame_edges;
 pub use sidebar::sidebar;
 pub use statusline::notice_toast;
 pub use task_center::task_drawer;
+pub(crate) use title_bar::APP_ICON;
 pub use title_bar::title_bar;
 
 use nsh_core::prelude::*;

@@ -11,15 +11,18 @@ use crate::palette::*;
 const BAR_BASE: f32 = 40.0;
 const BUTTON_W: f32 = 34.0;
 const BUTTON_H: f32 = 26.0;
-const APP_ICON: ImageAsset = asset!("branding/cuprum.png");
+pub(crate) const APP_ICON: ImageAsset = asset!("branding/cuprum.png");
 
 pub fn title_bar(ui: &Ui, window_width: Signal<f32>) -> impl IntoElement {
     let z = ui.zoom;
+    let setup = ui.setup.open;
+    let tasks = ui.clone();
     let logical_width = move || window_width.get() / f32::from(z.get());
     view()
         .flex_row()
         .items_center()
         .h(scaled(&z, BAR_BASE))
+        .flex_shrink_0()
         .pl(scaled(&z, 10.0))
         .pr(scaled(&z, 10.0))
         .gap(scaled(&z, 8.0))
@@ -59,18 +62,24 @@ pub fn title_bar(ui: &Ui, window_width: Signal<f32>) -> impl IntoElement {
             },
         ))
         .child(view().flex_1())
-        .child(
-            view()
-                .window_drag(false)
-                .flex_shrink_0()
-                .child(super::task_center::task_center(ui)),
-        )
-        .child(
-            view()
-                .w(scaled(&z, 1.0))
-                .h(scaled(&z, 16.0))
-                .bg(theme_color(BORDER_DIM)),
-        )
+        .child(when(
+            move || !setup.get(),
+            move || {
+                view()
+                    .flex_row()
+                    .gap(scaled(&z, 8.0))
+                    .items_center()
+                    .window_drag(false)
+                    .flex_shrink_0()
+                    .child(super::task_center::task_center(&tasks))
+                    .child(
+                        view()
+                            .w(scaled(&z, 1.0))
+                            .h(scaled(&z, 16.0))
+                            .bg(theme_color(BORDER_DIM)),
+                    )
+            },
+        ))
         .child(window_button(
             &z,
             WindowControl::Minimize,
@@ -96,6 +105,7 @@ fn window_button(z: &Signal<u8>, control: WindowControl, icon: [u8; 8], danger: 
         .flex_row()
         .items_center()
         .justify_center()
+        .flex_shrink_0()
         .w(scaled(z, BUTTON_W))
         .h(scaled(z, BUTTON_H))
         .bg(theme_color_with(chrome))

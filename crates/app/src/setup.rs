@@ -1,10 +1,11 @@
 //! First-run setup wizard, mounted over the shell.
 
+mod navigation;
 mod profile;
 use self::profile::ProfileStep;
 
 use crate::app_state::Ui;
-use crate::components::{button, fade_in, panel, pix, pix_c, rise_in, scaled, text_input};
+use crate::components::{button, fade_in, panel, pix, pix_c, scaled, text_input};
 use crate::i18n;
 use crate::palette::{
     ACCENT, BG, BORDER, DANGER, TEXT, TEXT_DIM, TEXT_MUTED, WARN, theme_color, theme_color_with,
@@ -15,7 +16,6 @@ use nsh_core::prelude::*;
 
 const PROFILE_STEP: usize = 4;
 const LAST_STEP: usize = 6;
-const STEPS: usize = LAST_STEP + 1;
 
 #[derive(Clone)]
 pub struct Setup {
@@ -27,6 +27,7 @@ pub struct Setup {
     pub store_error: Signal<String>,
     pub error: Signal<String>,
     profile: Signal<ProfileStep>,
+    inspection: Signal<u64>,
 }
 
 impl Setup {
@@ -40,6 +41,7 @@ impl Setup {
             store_error: signal(String::new()),
             error: signal(String::new()),
             profile: signal(ProfileStep::Idle),
+            inspection: signal(0),
         }
     }
 }
@@ -52,6 +54,7 @@ pub fn open(ui: &Ui) {
     ui.setup.store_error.set(String::new());
     ui.setup.error.set(String::new());
     ui.setup.profile.set(ProfileStep::Idle);
+    ui.setup.inspection.update(|id| *id = id.wrapping_add(1));
     ui.setup.step.set(0);
     ui.setup.open.set(true);
 }
@@ -62,62 +65,77 @@ pub(crate) fn open_profiles(ui: &Ui) {
     profile::inspect(ui);
 }
 
-pub fn wizard(ui: &Ui) -> impl IntoElement {
-    let ui = ui.clone();
-    let open = ui.setup.open;
-    when(
-        move || open.get(),
-        move || {
-            let dismiss = ui.clone();
-            on_key("escape", move |_| skip(&dismiss));
-            let ui = ui.clone();
-            let z = ui.zoom;
-            let step = ui.setup.step;
-            let error = ui.setup.error;
-            let veil = fade_in();
-            let card = rise_in();
-            let body = view()
-                .flex_col()
-                .gap(scaled(&z, 10.0))
-                .child(pix(
-                    move || t!("wizard.step_label", step = step.get() + 1, total = STEPS),
-                    11.0,
-                    TEXT_MUTED,
-                    &z,
-                ))
-                .child(dynamic({
-                    let ui = ui.clone();
-                    move || {
-                        let fade = step_fade();
-                        view()
-                            .flex_col()
-                            .w_full()
-                            .bind_motion(&fade)
-                            .child(step_content(&ui))
-                    }
-                }))
-                .child(when(
-                    move || !error.get().is_empty(),
-                    move || pix(move || error.get(), 11.0, DANGER, &z),
-                ))
-                .child(footer(&ui));
+pub fn wizard(ui: &Ui) -> View {
+    let dismiss = ui.clone();
+    on_key("escape", move |_| skip(&dismiss));
+    let z = ui.zoom;
+    let step = ui.setup.step;
+    let error = ui.setup.error;
+    let body = ui.clone();
+    let controls = ui.clone();
+    let height = signal(0.0_f32);
+    view()
+        .flex_1()
+        .min_h(px(0.0))
+        .flex_col()
+        .bg(theme_color(BG))
+        .bind_motion(&fade_in())
+        .child(
             view()
-                .absolute()
-                .inset(px(0.0))
-                .w_full()
-                .h_full()
-                .bg(theme_color(BG))
-                .items_center()
-                .justify_center()
-                .bind_motion(&veil)
-                .child(
-                    panel(&z, move || t!("wizard.title"), body)
-                        .w(scaled(&z, 560.0))
-                        .max_w(percentage(0.9))
-                        .bind_motion(&card),
-                )
-        },
-    )
+                .flex_col()
+                .flex_1()
+                .min_h(px(0.0))
+                .on_layout(move |bounds: &Bounds<Points>| {
+                    if height.get_untracked() != bounds.size.height.0 {
+                        height.set(bounds.size.height.0);
+                    }
+                })
+                .child(dynamic(move || {
+                    let index = step.get();
+                    let mut content = view()
+                        .flex_col()
+                        .w_full()
+                        .min_h(move || px(height.get()))
+                        .p(scaled(&z, 16.0))
+                        .items_center()
+                        .justify_center()
+                        .gap(scaled(&z, 8.0))
+                        .bind_motion(&step_fade());
+                    content = if index == 0 {
+                        content.child(navigation::welcome(&body))
+                    } else {
+                        content.child(
+                            panel(&z, move || t!("wizard.title"), step_content(&body))
+                                .w_full()
+                                .max_w(scaled(&z, 480.0))
+                                .flex_shrink_0(),
+                        )
+                    };
+                    scroll().flex_1().scrollbar(true).child(content.child(when(
+                        move || !error.get().is_empty(),
+                        move || pix(move || error.get(), 11.0, DANGER, &z),
+                    )))
+                })),
+        )
+        .child(when(
+            move || step.get() != 0,
+            move || {
+                view()
+                    .flex_col()
+                    .flex_shrink_0()
+                    .items_center()
+                    .px(scaled(&z, 14.0))
+                    .pb(scaled(&z, 12.0))
+                    .child(pix(
+                        move || t!("wizard.step_label", step = step.get(), total = LAST_STEP),
+                        11.0,
+                        TEXT_MUTED,
+                        &z,
+                    ))
+                    .child(navigation::progress(&controls))
+                    .child(footer(&controls).max_w(scaled(&z, 480.0)))
+            },
+        ))
 }
 
 fn step_fade() -> Motion {
@@ -130,7 +148,6 @@ fn step_fade() -> Motion {
 
 fn step_content(ui: &Ui) -> View {
     match ui.setup.step.get() {
-        0 => welcome(ui),
         1 => game(ui),
         2 => bepinex(ui),
         3 => downloads(ui),
@@ -138,15 +155,6 @@ fn step_content(ui: &Ui) -> View {
         5 => appearance(ui),
         _ => done(ui),
     }
-}
-
-fn welcome(ui: &Ui) -> View {
-    let z = ui.zoom;
-    view()
-        .flex_col()
-        .gap(scaled(&z, 8.0))
-        .child(pix(move || t!("wizard.welcome.title"), 14.0, ACCENT, &z))
-        .child(pix(move || t!("wizard.welcome.body"), 12.0, TEXT, &z))
 }
 
 fn game(ui: &Ui) -> View {
@@ -361,7 +369,7 @@ fn done(ui: &Ui) -> View {
             path
         }
     };
-    let scale = move || t!("wizard.done.scale", scale = settings.get().ui_scale);
+    let scale = move || format!("{}×", settings.get().ui_scale);
     let language = move || i18n::language_label(&settings.get().language);
     let profile = ui.setup.profile;
     view()
@@ -375,6 +383,7 @@ fn done(ui: &Ui) -> View {
             move || t!("wizard.profile.title"),
             move || match profile.get() {
                 ProfileStep::Active(name) => name,
+                ProfileStep::Inspecting => t!("wizard.profile.inspecting"),
                 _ => t!("wizard.profile.later"),
             },
         ))
@@ -383,7 +392,11 @@ fn done(ui: &Ui) -> View {
             move || t!("wizard.done.downloads"),
             downloads,
         ))
-        .child(summary_row(&z, move || t!("wizard.done.scale"), scale))
+        .child(summary_row(
+            &z,
+            move || t!("settings.interface_scale"),
+            scale,
+        ))
         .child(summary_row(
             &z,
             move || t!("wizard.done.language"),
@@ -436,12 +449,19 @@ fn footer(ui: &Ui) -> View {
         .flex_row()
         .items_center()
         .justify_between()
+        .flex_wrap()
+        .gap(scaled(&z, 4.0))
         .w_full()
         .child(when(
             move || step.get() > 0 && !profile.with(ProfileStep::busy),
             move || {
                 let ui = back_ui.clone();
-                button(&z, move || t!("wizard.back"), true, move || back(&ui))
+                button(
+                    &z,
+                    move || t!("wizard.back"),
+                    true,
+                    move || go_to(&ui, step.get().saturating_sub(1)),
+                )
             },
         ))
         .child(
@@ -481,7 +501,7 @@ fn footer(ui: &Ui) -> View {
                                     }
                                 },
                                 !profile.with(ProfileStep::busy),
-                                move || next(&ui),
+                                move || go_to(&ui, step.get() + 1),
                             )
                         })
                     }),
@@ -489,52 +509,40 @@ fn footer(ui: &Ui) -> View {
         )
 }
 
-fn back(ui: &Ui) {
-    let step = ui.setup.step.get();
-    if ui.setup.profile.with(ProfileStep::busy) {
+fn go_to(ui: &Ui, target: usize) {
+    let step = ui.setup.step.get_untracked();
+    if target == step || target > LAST_STEP || ui.setup.profile.with(ProfileStep::busy) {
         return;
     }
-    ui.setup.step.set(step.saturating_sub(1));
     ui.setup.error.set(String::new());
-    if ui.setup.step.get() == PROFILE_STEP {
+    ui.setup.store_error.set(String::new());
+    if target > step {
+        let saved = match step {
+            1 => ui.save_setup_game(&ui.setup.game_draft.get()),
+            3 => {
+                if let Err(error) = ui.save_store(&ui.setup.store_draft.get()) {
+                    ui.setup.store_error.set(error);
+                    return;
+                }
+                ui.save_setup_download(&ui.setup.download_draft.get())
+            }
+            _ => Ok(()),
+        };
+        if let Err(error) = saved {
+            ui.setup.error.set(error);
+            return;
+        }
+        if step == 1 {
+            ui.setup.game_draft.set(ui.settings.get().game_path);
+        } else if step == 3 {
+            let settings = ui.settings.get();
+            ui.setup.store_draft.set(settings.store_path);
+            ui.setup.download_draft.set(settings.download_path);
+        }
+    }
+    ui.setup.step.set(target);
+    if target == PROFILE_STEP || target == LAST_STEP {
         profile::inspect(ui);
-    }
-}
-
-fn next(ui: &Ui) {
-    if ui.setup.profile.with(ProfileStep::busy) {
-        return;
-    }
-    let step = ui.setup.step.get();
-    let saved = match step {
-        1 => ui.save_setup_game(&ui.setup.game_draft.get()),
-        3 => {
-            if let Err(error) = ui.save_store(&ui.setup.store_draft.get()) {
-                ui.setup.store_error.set(error);
-                return;
-            }
-            ui.save_setup_download(&ui.setup.download_draft.get())
-        }
-        _ => Ok(()),
-    };
-    match saved {
-        Ok(()) => {
-            if step == 1 {
-                ui.setup.game_draft.set(ui.settings.get().game_path.clone());
-            }
-            if step == 3 {
-                ui.setup
-                    .store_draft
-                    .set(ui.settings.get().store_path.clone());
-            }
-            ui.setup.error.set(String::new());
-            ui.setup.store_error.set(String::new());
-            ui.setup.step.set((step + 1).min(LAST_STEP));
-            if ui.setup.step.get() == PROFILE_STEP {
-                profile::inspect(ui);
-            }
-        }
-        Err(error) => ui.setup.error.set(error),
     }
 }
 

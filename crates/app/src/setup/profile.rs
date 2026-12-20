@@ -25,7 +25,7 @@ pub(super) enum ProfileStep {
 
 impl ProfileStep {
     pub(super) fn busy(&self) -> bool {
-        matches!(self, Self::Inspecting | Self::Applying)
+        matches!(self, Self::Applying)
     }
 }
 
@@ -34,6 +34,8 @@ pub(super) fn inspect(ui: &Ui) {
     let ui = ui.clone();
     ui.setup.error.set(String::new());
     ui.clear_report(Operation::ProfileSetup);
+    let revision = ui.setup.inspection.get_untracked().wrapping_add(1);
+    ui.setup.inspection.set(revision);
     ui.setup.profile.set(ProfileStep::Inspecting);
     ui.spawn_worker({
         let ui = ui.clone();
@@ -43,6 +45,9 @@ pub(super) fn inspect(ui: &Ui) {
                 inspect_installation(&hub)
             })
             .await;
+            if !ui.setup.open.get_untracked() || ui.setup.inspection.get_untracked() != revision {
+                return;
+            }
             ui.setup.profile.set(match result {
                 Ok(Ok(step)) => step,
                 Ok(Err(error)) => {

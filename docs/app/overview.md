@@ -8,6 +8,7 @@
 | UI 布局、动效和主题 | [设计记录](../../DESIGN.md)、[共享组件](../../crates/app/src/components.rs)、[调色板](palette/overview.md) |
 | 页面共享状态与后台工作 | [Ui](../../crates/app/src/app_state/state.rs)、[app_state 模块表](../../crates/app/src/app_state.rs) |
 | GitHub 下载 | [服务与凭据](../../crates/app/src/pages/settings/services.rs) 提供独立的 GH-Proxy 开关，[设置操作](../../crates/app/src/app_state/github.rs) 保存成功后刷新界面。无需配置令牌。 |
+| 设置向导 | [欢迎页和进度条](../../crates/app/src/setup/navigation.rs)与[步骤切换](../../crates/app/src/setup.rs)共用当前步骤。欢迎页独立显示，后续六步的内容可滚动，底部保留导航。 |
 | 设置向导的档案步骤 | [档案初始化](../../crates/app/src/setup/profile.rs)显示活动档案或预览新空档案，确认后创建并启用，成功后刷新档案与模组。已保存档案的切换留在模组档案页。 |
 | 安装确认、依赖和任务卡 | [安装状态](../../crates/app/src/app_state/install.rs)、[任务卡数据](../../crates/app/src/app_state/tasks.rs)、[部署语义](../core/profiles/overview.md#部署与提交) |
 | 模组浏览、CUR 与详情 | [平台目录页](../../crates/app/src/pages/nexus.rs)、[CUR 页面约定](pages/remote/overview.md)、[Nexus 详情](../../crates/app/src/pages/nexus/card/detail.rs) |
