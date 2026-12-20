@@ -1,4 +1,4 @@
-//! The Win10-style cards inside the task drawer.
+//! Task cards and progress inside the task drawer.
 
 use super::keyboard::{Area, FocusItem, Keyboard};
 use crate::app_state::batch::BatchMode;
@@ -296,15 +296,15 @@ fn progress_bar(z: &Signal<u8>, progress: TaskProgress) -> View {
     view()
         .flex_col()
         .gap(scaled(&z, 3.0))
-        .child(
+        .child(if progress.total.is_some() {
+            crate::components::meter(&z, fraction, ACCENT)
+        } else {
             view()
                 .h(scaled(&z, BAR_HEIGHT))
                 .w_full()
                 .bg(theme_color(BORDER_DIM))
-                .border(scaled(&z, 1.0))
-                .border_color(theme_color(BORDER))
-                .child(fill),
-        )
+                .child(fill)
+        })
         .child(pix(label, 9.0, TEXT_MUTED, &z))
 }
 

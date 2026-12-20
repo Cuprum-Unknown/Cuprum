@@ -208,42 +208,45 @@ mod tests {
     #[test]
     fn built_in_palettes_have_distinct_backgrounds() {
         let backgrounds = Theme::BUILT_INS.map(|theme| theme.palette(None).colors[BG as usize]);
-        assert_eq!(backgrounds, [0x131415, 0xEEEFEA, 0, 0x282C34, 0x1A1B26]);
+        assert_eq!(backgrounds, [0x0C1011, 0xEEEFEA, 0, 0x282C34, 0x1A1B26]);
         for theme in Theme::BUILT_INS {
             assert!(Theme::selected(theme.id(), None) == theme);
         }
     }
 
     #[test]
-    fn patina_text_stays_legible_on_interactive_surfaces() {
-        let palette = Theme::Patina.palette(None);
-        let luminance = |role: ColorRole| {
-            let rgb = palette.colors[role as usize];
-            let linear = |shift: u32| {
-                let channel = f64::from((rgb >> shift) & 255) / 255.0;
-                if channel <= 0.04045 {
-                    channel / 12.92
-                } else {
-                    ((channel + 0.055) / 1.055).powf(2.4)
-                }
+    fn text_stays_legible_on_interactive_surfaces() {
+        for theme in [Theme::Patina, Theme::Copper] {
+            let palette = theme.palette(None);
+            let luminance = |role: ColorRole| {
+                let rgb = palette.colors[role as usize];
+                let linear = |shift: u32| {
+                    let channel = f64::from((rgb >> shift) & 255) / 255.0;
+                    if channel <= 0.04045 {
+                        channel / 12.92
+                    } else {
+                        ((channel + 0.055) / 1.055).powf(2.4)
+                    }
+                };
+                0.2126 * linear(16) + 0.7152 * linear(8) + 0.0722 * linear(0)
             };
-            0.2126 * linear(16) + 0.7152 * linear(8) + 0.0722 * linear(0)
-        };
-        for bg in [BG, SURFACE, SURFACE_RAISED, ACCENT_SURFACE, ACCENT_PRESS] {
-            for fg in [
-                TEXT, TEXT_MUTED, TEXT_DIM, ACCENT, WARN, DANGER, LINK, REQUEST,
-            ] {
-                let ratio = (luminance(bg) + 0.05) / (luminance(fg) + 0.05);
-                assert!(
-                    ratio >= 4.5,
-                    "{} on {} has contrast {ratio:.2}",
-                    COLOR_KEYS[fg as usize],
-                    COLOR_KEYS[bg as usize]
-                );
+            for bg in [BG, SURFACE, SURFACE_RAISED, ACCENT_SURFACE, ACCENT_PRESS] {
+                for fg in [
+                    TEXT, TEXT_MUTED, TEXT_DIM, ACCENT, WARN, DANGER, LINK, REQUEST,
+                ] {
+                    let a = luminance(bg) + 0.05;
+                    let b = luminance(fg) + 0.05;
+                    let ratio = a.max(b) / a.min(b);
+                    assert!(
+                        ratio >= 4.5,
+                        "{} on {} has contrast {ratio:.2}",
+                        COLOR_KEYS[fg as usize],
+                        COLOR_KEYS[bg as usize]
+                    );
+                }
             }
         }
     }
-
     #[test]
     fn custom_overrides_are_validated_and_inherit_copper() {
         let palette = Palette::custom("[colors]\naccent = \"#abcdef\"").unwrap();
@@ -264,7 +267,7 @@ mod tests {
         let background = theme_color(BG);
         let (_owner, selected) = nsh_core::element::reactive::create_root(|| signal(false));
         let control = theme_color_with(move || if selected.get() { ACCENT } else { TEXT });
-        assert_eq!(background(), AdaptiveColor::from(rgb(0x131415)));
+        assert_eq!(background(), AdaptiveColor::from(rgb(0x0C1011)));
         let shell = theme_color_with(chrome);
         apply_theme(Theme::Patina.palette(None));
         assert_eq!(shell(), AdaptiveColor::from(rgb(0xDFE2DA)));

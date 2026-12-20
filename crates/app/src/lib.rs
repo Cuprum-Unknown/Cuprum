@@ -40,6 +40,7 @@ pub fn App() -> impl IntoElement {
 
 fn app_content() -> impl IntoElement {
     let ui = Ui::new();
+    crate::components::install_scrollbars(ui.zoom);
     ui.start_background_tasks();
     let keyboard = shell::keyboard::Keyboard::new(&ui);
     provide_context(keyboard);

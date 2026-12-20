@@ -160,46 +160,27 @@ pub fn panel(
     view()
         .flex_col()
         .bg(theme_color(SURFACE))
-        .border_l(scaled(&z, 1.0))
-        .border_r(scaled(&z, 1.0))
-        .border_b(scaled(&z, 1.0))
+        .border(scaled(&z, 1.0))
         .border_color(theme_color(BORDER_DIM))
         .child(
             view()
                 .flex_row()
                 .items_center()
-                .justify_start()
-                .h(scaled(&z, 1.0))
+                .gap(scaled(&z, 6.))
+                .px(scaled(&z, 8.))
+                .py(scaled(&z, 4.))
+                .bg(theme_color(SURFACE_RAISED))
+                .border_b(scaled(&z, 1.))
+                .border_b_color(theme_color(BORDER_DIM))
                 .child(
                     view()
-                        .w(scaled(&z, 12.0))
-                        .h(scaled(&z, 1.0))
-                        .bg(theme_color(BORDER_DIM)),
+                        .w(scaled(&z, 3.))
+                        .h(scaled(&z, 10.))
+                        .bg(theme_color(ACCENT)),
                 )
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .px(scaled(&z, 8.0))
-                        .bg(theme_color(SURFACE))
-                        .child(pix(title, 12.0, TEXT, &z)),
-                )
-                .child(
-                    view()
-                        .flex_1()
-                        .h(scaled(&z, 1.0))
-                        .bg(theme_color(BORDER_DIM)),
-                ),
+                .child(pix(title, 12., TEXT, &z).flex_1()),
         )
-        .child(
-            view()
-                .flex_col()
-                .flex_1()
-                .pt(scaled(&z, 16.0))
-                .px(scaled(&z, 12.0))
-                .pb(scaled(&z, 12.0))
-                .child(body),
-        )
+        .child(view().flex_col().flex_1().p(scaled(&z, 9.0)).child(body))
 }
 
 pub fn confirmation_dialog(
@@ -235,7 +216,7 @@ pub fn text_input(zoom: &Signal<u8>) -> Input {
         .text_size(scaled(zoom, 12.0))
         .h(scaled(zoom, 24.0))
         .px(scaled(zoom, 6.0))
-        .bg(theme_color_with(control_surface))
+        .bg(theme_color_with(|| if is_patina() { SURFACE } else { BG }))
         .border(scaled(zoom, 1.0))
         .border_color(theme_color_with(control_edge))
         .text_color(theme_color(TEXT))
@@ -247,8 +228,8 @@ fn control_surface() -> ColorRole {
 
 fn button_frame(z: &Signal<u8>, label: Text) -> Text {
     label
-        .px(scaled(z, 10.0))
-        .py(scaled(z, 4.0))
+        .px(scaled(z, 7.0))
+        .py(scaled(z, 3.0))
         .bg(theme_color_with(control_surface))
         .border(scaled(z, 1.0))
         .flex_shrink_0()
@@ -410,15 +391,15 @@ pub fn primary_button(
     }
     control
         .bg(theme_color_with(|| {
-            if is_patina() { WARN } else { SURFACE_RAISED }
+            if is_patina() { WARN } else { ACCENT_SURFACE }
         }))
-        .border_color(theme_color_with(|| if is_patina() { WARN } else { BORDER }))
+        .border_color(theme_color_with(|| if is_patina() { WARN } else { ACCENT }))
         .text_color(theme_color_with(
-            || if is_patina() { SURFACE } else { TEXT },
+            || if is_patina() { SURFACE } else { ACCENT },
         ))
         .hover(|s| {
             s.bg(theme_color_with(|| {
-                if is_patina() { TEXT } else { ACCENT_SURFACE }
+                if is_patina() { TEXT } else { ACCENT_PRESS }
             }))
             .border_color(theme_color_with(|| if is_patina() { TEXT } else { ACCENT }))
         })
@@ -449,6 +430,7 @@ pub fn danger_button(
     );
     if enabled {
         button = button
+            .focus_visible(focus_ring(&z))
             .hover(|s| s.bg(theme_color(DANGER)).text_color(theme_color(BG)))
             .active(|s| {
                 s.bg(theme_color(DANGER))
