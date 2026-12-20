@@ -112,6 +112,14 @@ Found a bug? [Open an issue](https://github.com/Cuprum-Unknown/Cuprum/issues) wi
 
 [Feature index](docs/FEATURES.md) · [Roadmap](docs/ROADMAP.md) · [Test plan](docs/TEST-PLAN.md) · [Third-party notices](docs/third-party/)
 
+## Claude-Free Development
+
+Cuprum adopts a Claude-Free Development Policy in protest against Anthropic’s restrictions on open AI research and the growing concentration of technological power.
+
+Cuprum prohibits direct or indirect use of Anthropic’s Claude models in all official development and contribution activities. AI assistance from other models remains permitted.
+
+We strongly encourage downstream projects and forks to adopt the same policy. See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
+
 ## Credits
 
 **Casualties Unknown Hub** and **UCU Mod Manager** inspired Cuprum's mod tools. Our multiplayer implementation includes code adapted from [Terracotta](docs/third-party/terracotta.md). **Arch Linux** inspired CUR's community packaging model. **Nix** inspired the separation between stored packages and active profiles.

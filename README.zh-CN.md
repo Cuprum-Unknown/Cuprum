@@ -114,6 +114,14 @@ just dev
 
 [功能索引](docs/FEATURES.md) · [开发路线图](docs/ROADMAP.md) · [测试计划](docs/TEST-PLAN.md) · [第三方许可与署名](docs/third-party/)
 
+## 无 Claude 开发政策
+
+Cuprum 采取无 Claude 开发政策，以抗议 Anthropic 对开放人工智能研究施加的限制，以及技术权力日益集中的趋势。
+
+本项目禁止在任何官方开发及贡献活动中直接或间接使用 Anthropic 的 Claude 系列模型。允许使用其他人工智能模型辅助开发。
+
+我们强烈呼吁下游项目及独立 Fork 遵循相同原则。详见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
 ## 致谢
 
 **Casualties Unknown Hub** 和 **UCU Mod Manager** 为模组管理功能提供了灵感。联机功能移植了[陶瓦联机](docs/third-party/terracotta.md)的部分代码。**Arch Linux** 的社区包分发模式启发了 CUR，**Nix** 则启发了将内容库与实际运行环境分开的设计。
