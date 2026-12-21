@@ -808,6 +808,8 @@ dependency.thunderstore_confirm_local: "ローカルプラグインを使用し�
 browser.cards: "カード"
 browser.grid: "グリッド"
 browser.list: "リスト"
+browser.searching: "検索中…"
+browser.search_failed: "検索に失敗しました。もう一度お試しください。"
 browser.clear_search: "検索をクリア"
 browser.dependencies: "依存関係 (%{count})"
 browser.no_dependencies: "このバージョンに依存関係はありません。"

@@ -51,35 +51,41 @@ pub(super) struct Browse {
     filter: Signal<Filter>,
     sort: Signal<Sort>,
     pub page: ResultsPage,
-    pub results: Memo<Vec<NexusModRow>>,
+    pub results: Memo<Vec<usize>>,
     pub rows: Memo<Vec<NexusModRow>>,
     pub detail: DetailSelection,
 }
 
 impl Browse {
-    pub fn new(ui: &Ui, query: Signal<String>) -> Self {
+    pub fn new(ui: &Ui, search: super::search::Search) -> Self {
         let filter = signal(Filter::All);
         let sort = signal(Sort::Downloads);
         let all = ui.nexus_rows;
         let settings = ui.settings;
         let results = computed(move || {
-            select_rows(
-                all.get(),
-                &query.get(),
-                filter.get(),
-                sort.get(),
-                settings.get().dashboard_show_adult_mods,
-            )
+            search.with(|hits| {
+                all.with(|rows| {
+                    select_rows(
+                        rows,
+                        hits.map(|h| &h.nexus),
+                        filter.get(),
+                        sort.get(),
+                        settings.with(|s| s.dashboard_show_adult_mods),
+                    )
+                })
+            })
         });
         let page = ResultsPage::new(computed(move || results.with(Vec::len)));
         let current = page.current;
         let rows = computed(move || {
-            results.with(|rows| {
-                rows.iter()
-                    .skip(current.get() * CATALOGUE_PAGE_SIZE)
-                    .take(CATALOGUE_PAGE_SIZE)
-                    .cloned()
-                    .collect::<Vec<_>>()
+            all.with(|all| {
+                results.with(|rows| {
+                    rows.iter()
+                        .skip(current.get() * CATALOGUE_PAGE_SIZE)
+                        .take(CATALOGUE_PAGE_SIZE)
+                        .map(|&i| all[i].clone())
+                        .collect::<Vec<_>>()
+                })
             })
         });
         effect(move || {
@@ -113,33 +119,34 @@ impl Browse {
 }
 
 fn select_rows(
-    mut rows: Vec<NexusModRow>,
-    query: &str,
+    rows: &[NexusModRow],
+    hits: Option<&std::collections::HashSet<String>>,
     filter: Filter,
     sort: Sort,
     adult: bool,
-) -> Vec<NexusModRow> {
-    let query = query.trim().to_lowercase();
-    rows.retain(|row| {
-        (adult || !row.adult)
-            && match filter {
-                Filter::All => true,
-                Filter::Installed => row.status.is_some(),
-                Filter::Missing => row.status.is_none(),
-                Filter::Updates => row.status == Some(ModStatus::OutOfDate),
-            }
-            && (query.is_empty()
-                || [&row.name, &row.author, &row.description]
-                    .iter()
-                    .any(|value| value.to_lowercase().contains(&query)))
-    });
+) -> Vec<usize> {
+    let mut indices = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| {
+            (adult || !row.adult)
+                && match filter {
+                    Filter::All => true,
+                    Filter::Installed => row.status.is_some(),
+                    Filter::Missing => row.status.is_none(),
+                    Filter::Updates => row.status == Some(ModStatus::OutOfDate),
+                }
+                && hits.is_none_or(|ids| ids.contains(&row.id))
+        })
+        .map(|(i, _)| i)
+        .collect::<Vec<_>>();
     match sort {
-        Sort::Downloads => rows.sort_by_key(|row| std::cmp::Reverse(row.downloads_count)),
-        Sort::Endorsements => rows.sort_by_key(|row| std::cmp::Reverse(row.endorsements)),
-        Sort::Name => rows.sort_by_cached_key(|row| row.name.to_lowercase()),
-        Sort::Author => rows.sort_by_cached_key(|row| row.author.to_lowercase()),
+        Sort::Downloads => indices.sort_by_key(|&i| std::cmp::Reverse(rows[i].downloads_count)),
+        Sort::Endorsements => indices.sort_by_key(|&i| std::cmp::Reverse(rows[i].endorsements)),
+        Sort::Name => indices.sort_by_cached_key(|&i| rows[i].name.to_lowercase()),
+        Sort::Author => indices.sort_by_cached_key(|&i| rows[i].author.to_lowercase()),
     }
-    rows
+    indices
 }
 
 pub(super) fn toolbar(ui: &Ui, browse: Browse) -> View {
@@ -289,7 +296,11 @@ fn catalogue_list(ui: &Ui, controls: Controls) -> View {
             }
         })
         .child(when(
-            move || results.with(Vec::is_empty),
+            move || {
+                results.with(Vec::is_empty)
+                    && !controls.search.pending()
+                    && !controls.search.failed()
+            },
             move || {
                 feedback::empty(
                     z,
@@ -369,34 +380,28 @@ mod tests {
     }
 
     #[test]
-    fn filters_by_description_install_state_and_adult_preference() {
+    fn filters_by_search_ids_install_state_and_adult_preference() {
         let rows = vec![
             row("Zulu", false, Some(ModStatus::Disabled)),
             row("Alpha", false, Some(ModStatus::OutOfDate)),
             row("Hidden", true, Some(ModStatus::OutOfDate)),
             row("Uninstalled", false, None),
         ];
-        let installed = select_rows(
-            rows.clone(),
-            " DESCRIPTION ",
-            Filter::Installed,
-            Sort::Name,
-            false,
+        let ids = ["Hidden", "Alpha", "Zulu", "Uninstalled", "Removed"]
+            .map(String::from)
+            .into();
+        assert_eq!(
+            select_rows(&rows, Some(&ids), Filter::Installed, Sort::Name, false),
+            [1, 0]
         );
         assert_eq!(
-            installed
-                .iter()
-                .map(|row| row.name.as_str())
-                .collect::<Vec<_>>(),
-            ["Alpha", "Zulu"]
+            select_rows(&rows, None, Filter::Updates, Sort::Name, true),
+            [1, 2]
         );
-        let updated = select_rows(rows, "", Filter::Updates, Sort::Name, true);
+        let only_zulu = ["Zulu".to_owned()].into();
         assert_eq!(
-            updated
-                .iter()
-                .map(|row| row.name.as_str())
-                .collect::<Vec<_>>(),
-            ["Alpha", "Hidden"]
+            select_rows(&rows, Some(&only_zulu), Filter::All, Sort::Name, true),
+            [0]
         );
     }
 }

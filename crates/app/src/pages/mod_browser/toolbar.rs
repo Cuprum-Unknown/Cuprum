@@ -13,6 +13,7 @@ pub(super) struct Controls {
     pub compact: Memo<bool>,
     pub nexus_selected: Signal<bool>,
     pub query: Signal<String>,
+    pub search: super::search::Search,
     pub nexus: nexus::Browse,
     pub thunderstore: thunderstore::Browse,
 }
@@ -113,6 +114,13 @@ impl Controls {
                                     .label(move || t!("nexus.search"))
                                     .on_change(move |value: &str| self.search(value)),
                             )
+                            .child(when(
+                                move || self.search.pending(),
+                                move || {
+                                    crate::components::spinner(&z)
+                                        .label(move || t!("browser.searching"))
+                                },
+                            ))
                             .child(when(
                                 move || self.query.with(|q| !q.is_empty()),
                                 move || {

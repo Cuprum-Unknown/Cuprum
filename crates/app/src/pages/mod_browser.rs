@@ -4,6 +4,7 @@ mod cover;
 mod feedback;
 mod layout;
 mod nexus;
+mod search;
 mod thunderstore;
 mod toolbar;
 
@@ -151,12 +152,14 @@ pub fn page(ui: &Ui) -> impl IntoElement {
     });
     let wide = computed(move || !compact.get() && extent.get().0 >= 760.0 * f32::from(z.get()));
     let nexus_selected = signal(false);
-    let nexus_browse = nexus::Browse::new(ui, query);
-    let thunderstore_browse = thunderstore::Browse::new(ui, query);
+    let search = search::Search::new(query, ui.remote_all);
+    let nexus_browse = nexus::Browse::new(ui, search);
+    let thunderstore_browse = thunderstore::Browse::new(ui, search);
     let controls = Controls {
         compact,
         nexus_selected,
         query,
+        search,
         nexus: nexus_browse,
         thunderstore: thunderstore_browse,
     };
@@ -215,6 +218,7 @@ fn result_pane(ui: &Ui, controls: Controls, page: ResultsPage, notice: View, bod
             move || controls.header(&ui),
         ))
         .child(notice)
+        .child(controls.search.feedback(z))
         .child(body)
         .child(when(
             move || page.total.get() > 0 && !multiple(),

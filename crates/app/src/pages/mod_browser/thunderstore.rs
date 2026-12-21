@@ -42,43 +42,42 @@ pub(super) struct Browse {
 }
 
 impl Browse {
-    pub fn new(ui: &Ui, query: Signal<String>) -> Self {
+    pub fn new(ui: &Ui, search: super::search::Search) -> Self {
         let filter = signal(RemoteFilter::All);
         let sort = signal(Sort::Catalogue);
         let catalogue = ui.remote_all;
         let settings = ui.settings;
         let results = computed(move || {
-            let query = query.get().trim().to_lowercase();
             let filter = filter.get();
-            let adult = settings.get().dashboard_show_adult_mods;
-            catalogue.with(|rows| {
-                let mut matches = rows
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, row)| {
-                        row.thunderstore.as_ref().is_some_and(|package| {
-                            (adult || !package.has_nsfw_content)
-                                && filter.matches(row)
-                                && (query.is_empty()
-                                    || package.full_name.to_lowercase().contains(&query)
-                                    || package.versions.first().is_some_and(|version| {
-                                        version.description.to_lowercase().contains(&query)
-                                    }))
+            let adult = settings.with(|s| s.dashboard_show_adult_mods);
+            search.with(|hits| {
+                catalogue.with(|rows| {
+                    let mut matches = rows
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, row)| {
+                            row.thunderstore.as_ref().is_some_and(|package| {
+                                (adult || !package.has_nsfw_content)
+                                    && filter.matches(row)
+                                    && hits.is_none_or(|h| h.store.contains(&row.key))
+                            })
                         })
-                    })
-                    .map(|(i, _)| i)
-                    .collect::<Vec<_>>();
-                match sort.get() {
-                    Sort::Catalogue => {}
-                    Sort::Name => matches.sort_by_cached_key(|&i| rows[i].name().to_lowercase()),
-                    Sort::Author => matches.sort_by_cached_key(|&i| {
-                        rows[i]
-                            .thunderstore
-                            .as_ref()
-                            .map(|p| p.owner.to_lowercase())
-                    }),
-                }
-                matches
+                        .map(|(i, _)| i)
+                        .collect::<Vec<_>>();
+                    match sort.get() {
+                        Sort::Catalogue => {}
+                        Sort::Name => {
+                            matches.sort_by_cached_key(|&i| rows[i].name().to_lowercase())
+                        }
+                        Sort::Author => matches.sort_by_cached_key(|&i| {
+                            rows[i]
+                                .thunderstore
+                                .as_ref()
+                                .map(|p| p.owner.to_lowercase())
+                        }),
+                    }
+                    matches
+                })
             })
         });
         let total = computed(move || results.with(Vec::len));
@@ -234,7 +233,9 @@ fn catalogue_list(ui: &Ui, controls: Controls) -> View {
             }
         })
         .child(when(
-            move || browse.total.get() == 0,
+            move || {
+                browse.total.get() == 0 && !controls.search.pending() && !controls.search.failed()
+            },
             move || {
                 super::feedback::empty(
                     z,
