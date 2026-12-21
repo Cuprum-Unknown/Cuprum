@@ -1,10 +1,17 @@
 # Cuprum 路线图
 
-更新于 2026-12-16。新任务先从[功能索引](FEATURES.md)进入，具体约束随模块文档维护。旧方案和回归记录可从[归档索引](archive/README.md)查阅。
+更新于 2026-12-21。新任务先从[功能索引](FEATURES.md)进入，具体约束随模块文档维护。旧方案和回归记录可从[归档索引](archive/README.md)查阅。
+
+## 旧部署及废弃接口清理（已批准）
+
+- 原先存在逐项部署、独立世代和 v2 三条写入路径。统一由 v2 发布，新建档案不接管旧文件。
+- 历史来源仅供离线识别。仅恢复 v2 启停与翻译事务，Store 清理仅保护 v2 档案、运行副本和翻译引用。保留并行旧写入入口会继续承担多套校验和恢复成本。
+- 移除散装 DLL 直接操作、CUH1、旧 GitHub 来源选择及废弃 API。升级说明见[中文](releases/v0.2.0-pre.2.zh-CN.md)和[英文](releases/v0.2.0-pre.2.en.md)。
 
 ## 0.2.0 发布计划
 
-- 0.2.0-pre.1 重点验证 `.cupkg` 档案交换、切档恢复和模组浏览。发布说明见[中文](releases/v0.2.0-pre.1.zh-CN.md)和[英文](releases/v0.2.0-pre.1.en.md)。
+- 0.2.0-pre.1 重点验证 `.cupkg` 档案交换、切档恢复和模组浏览。
+- 0.2.0-pre.2 重点验证强制安装后的档案操作、旧部署升级和 Store 清理、Thunderstore 资源目录及批量启停。Windows 实机验收见[验证指南](TEST-PLAN.md)。
 - 0.2.0 正式版目标日期为 2027-01-01。跟踪 [cupkg](https://github.com/Cuprum-Unknown/Cuprum/issues/1) 和[翻译管理](https://github.com/Cuprum-Unknown/Cuprum/issues/2)。
 
 ## 档案 v2 增量启停（已实现，待实机验收）
@@ -40,13 +47,13 @@
 
 | 功能 | 现状与代码入口 |
 | --- | --- |
-| 模组管理 | 支持 CUR、Nexus、本地文件与 Thunderstore。常规单包经暂存、Store、Plugins、Links、活动档案落地。档案切换会复核已确认的操作。见[安装](core/install/overview.md)、[档案部署](core/profiles/overview.md)。 |
-| Thunderstore | 联合安装及更新通过世代事务提交，旧逐包写入及多包续装已移除。见[Thunderstore](core/thunderstore/overview.md)。 |
+| 模组管理 | 支持 CUR、Nexus、本地文件与 Thunderstore。常规单包经暂存和 Store 校验后发布到 v2 运行目录。档案切换会复核已确认的操作。见[安装](core/install/overview.md)、[档案部署](core/profiles/overview.md)。 |
+| Thunderstore | 联合安装及更新通过 v2 事务提交。默认隐藏已弃用包，已安装条目显示弃用警告。见[Thunderstore](core/thunderstore/overview.md)。 |
 | CUR | 社区 ZIP 通过静态索引、Resolvo 和档案 v2 提供插件安装预览及事务提交，首个真实发布与桌面验收待完成。见 [CUR](core/cur/overview.md)。 |
 | 首次设置 | 设置向导和模组档案页的设置入口可创建并启用空档案，保留原档案、插件及加载器配置。见[档案部署](core/profiles/overview.md)。 |
 | 联机 | EasyTier 2.6.4、C1 房间码、房主发现、客人回环转发和 Bridge 端口读数已接线。完整双机、实装插件与 QuickTest 的适用范围仍需验收。见[联机](core/multiplayer/overview.md)、[双机工单](bridge/w4-tickets/README.md)。 |
 | 游戏与加载器 | Steam 启动、游戏目录识别与 BepInEx 本体准备和安装各有入口。见[启动](core/launch/overview.md)、[BepInEx 安装](core/install/overview.md#bepinex-本体)。 |
-| 尚未接入 | 分享码有 core 格式与存储，app 尚未接线。皮肤与备份页、内容库删除入口、配置覆盖部署仍待排期。 |
+| 尚未接入 | 皮肤与备份页、内容库删除入口、配置覆盖部署仍待排期。 |
 
 ## 近期顺序
 

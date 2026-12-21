@@ -689,7 +689,7 @@ dependencies = [
 
 [[package]]
 name = "cuprum"
-version = "0.2.0-pre.1"
+version = "0.2.0-pre.2"
 dependencies = [
  "cuprum-core",
  "env_logger",
@@ -704,7 +704,7 @@ dependencies = [
 
 [[package]]
 name = "cuprum-core"
-version = "0.2.0-pre.1"
+version = "0.2.0-pre.2"
 dependencies = [
  "aes-gcm",
  "chrono",

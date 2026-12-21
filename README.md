@@ -9,7 +9,7 @@
 
 <p align="center">
   <a href="https://github.com/Cuprum-Unknown/Cuprum/releases/latest"><img alt="Latest regular release" src="https://img.shields.io/github/v/release/Cuprum-Unknown/Cuprum?style=for-the-badge&amp;logo=github&amp;label=Release&amp;labelColor=242629&amp;color=bc633d"></a>
-  <a href="https://github.com/Cuprum-Unknown/Cuprum/releases/tag/v0.2.0-pre.1"><img alt="Preview v0.2.0-pre.1" src="https://img.shields.io/badge/Preview-v0.2.0--pre.1-287665?style=for-the-badge&amp;labelColor=242629"></a>
+  <a href="https://github.com/Cuprum-Unknown/Cuprum/releases/tag/v0.2.0-pre.2"><img alt="Preview v0.2.0-pre.2" src="https://img.shields.io/badge/Preview-v0.2.0--pre.2-287665?style=for-the-badge&amp;labelColor=242629"></a>
   <a href="https://www.nexusmods.com/scavprototype/mods/1653"><img alt="Cuprum on Nexus Mods" src="https://img.shields.io/badge/Nexus_Mods-Cuprum-b95822?style=for-the-badge&amp;logo=nexusmods&amp;logoColor=white&amp;labelColor=242629"></a>
   <a href="https://aur.archlinux.org/packages/cuprum-bin"><img alt="cuprum-bin on the AUR" src="https://img.shields.io/badge/AUR-cuprum--bin-1673a7?style=for-the-badge&amp;logo=archlinux&amp;logoColor=white&amp;labelColor=242629"></a>
 </p>
@@ -35,11 +35,18 @@ Keep a solo profile, a co-op profile and a third one for that mod you just found
 | --- | --- |
 | **🔎 Browse** | Search Thunderstore and Nexus Mods, or explore the [Cuprum User Repository (CUR)](https://github.com/Cuprum-Unknown/Cuprum-Store). Some Nexus features require an authorized account. |
 | **📦 Install** | Import ZIP, 7z, RAR or DLL files. Review changes in the Task Center, including missing dependencies and conflicts. Cuprum resolves dependencies for supported packages. |
-| **🧰 Maintain** | Install or repair BepInEx 5 LTS, try experimental 6 Mono, and update, disable or remove individual mods. |
+| **🧰 Maintain** | Install or repair BepInEx 5 LTS, try experimental 6 Mono, update mods and enable, disable or remove multiple mods together. |
 | **🎮 Play together** | Create an EasyTier room and send a room code to your friends. Multiplayer is experimental and requires a compatible multiplayer mod. |
 | **🎨 Customize** | Choose English, 简体中文 or 日本語 for the pixel-art UI. Switch between Copper, Patina, Console, One Dark and Tokyo Night. |
 
-### New in [v0.2.0-pre.1](https://github.com/Cuprum-Unknown/Cuprum/releases/tag/v0.2.0-pre.1) · Experimental
+### New in [v0.2.0-pre.2](https://github.com/Cuprum-Unknown/Cuprum/releases/tag/v0.2.0-pre.2)
+
+> [!WARNING]
+> Finish pending deployments in your current version and back up your data. Import legacy mods into a v2 profile before cleaning the Store. Review the [upgrade notes](https://github.com/Cuprum-Unknown/Cuprum/releases/tag/v0.2.0-pre.2) first.
+
+**Manage mods in batches.** Filter installed mods and select several to enable, disable or remove. Your profile remembers accepted dependency version mismatches until the conflict changes. Thunderstore hides deprecated packages by default.
+
+### Also in the 0.2.0 previews
 
 **Share a modpack.** Export your co-op profile as a [`.cupkg`](docs/core/profiles/cupkg.md). Friends can preview the exact versions, approve missing CUR and Thunderstore downloads, and import everything into a new profile. Missing Nexus and manually installed files need to be supplied separately.
 
@@ -47,7 +54,7 @@ Keep a solo profile, a co-op profile and a third one for that mod you just found
 
 ## Get Cuprum
 
-Choose the [regular release](https://github.com/Cuprum-Unknown/Cuprum/releases/latest) for everyday use or the [preview](https://github.com/Cuprum-Unknown/Cuprum/releases/tag/v0.2.0-pre.1) for modpacks and translations. Both are Alpha builds.
+Choose the [regular release](https://github.com/Cuprum-Unknown/Cuprum/releases/latest) for everyday use or the [preview](https://github.com/Cuprum-Unknown/Cuprum/releases/tag/v0.2.0-pre.2) for modpacks and translations. Both are Alpha builds.
 
 | Platform | Installation |
 | --- | --- |

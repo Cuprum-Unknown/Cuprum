@@ -9,7 +9,7 @@
 
 <p align="center">
   <a href="https://github.com/Cuprum-Unknown/Cuprum/releases/latest"><img alt="最新正式版" src="https://img.shields.io/github/v/release/Cuprum-Unknown/Cuprum?style=for-the-badge&amp;logo=github&amp;label=Release&amp;labelColor=242629&amp;color=bc633d"></a>
-  <a href="https://github.com/Cuprum-Unknown/Cuprum/releases/tag/v0.2.0-pre.1"><img alt="预览版 v0.2.0-pre.1" src="https://img.shields.io/badge/Preview-v0.2.0--pre.1-287665?style=for-the-badge&amp;labelColor=242629"></a>
+  <a href="https://github.com/Cuprum-Unknown/Cuprum/releases/tag/v0.2.0-pre.2"><img alt="预览版 v0.2.0-pre.2" src="https://img.shields.io/badge/Preview-v0.2.0--pre.2-287665?style=for-the-badge&amp;labelColor=242629"></a>
   <a href="https://www.nexusmods.com/scavprototype/mods/1653"><img alt="Cuprum on Nexus Mods" src="https://img.shields.io/badge/Nexus_Mods-Cuprum-b95822?style=for-the-badge&amp;logo=nexusmods&amp;logoColor=white&amp;labelColor=242629"></a>
   <a href="https://aur.archlinux.org/packages/cuprum-bin"><img alt="cuprum-bin on the AUR" src="https://img.shields.io/badge/AUR-cuprum--bin-1673a7?style=for-the-badge&amp;logo=archlinux&amp;logoColor=white&amp;labelColor=242629"></a>
 </p>
@@ -35,11 +35,18 @@
 | --- | --- |
 | **🔎 找模组** | 在 Thunderstore 和 Nexus Mods 之间切换搜索，也可以逛逛 [Cuprum 用户仓库（CUR）](https://github.com/Cuprum-Unknown/Cuprum-Store)。部分 Nexus 功能需要账号授权。 |
 | **📦 装模组** | 直接导入 ZIP、7z、RAR 或 DLL。Cuprum 会为支持的包解析依赖，在任务中心列出要安装的内容、缺失的前置和已知冲突。 |
-| **🧰 管理环境** | 安装或修复 BepInEx 5 LTS，试用实验性的 6 Mono，单独更新、启停或卸载模组。 |
+| **🧰 管理环境** | 安装或修复 BepInEx 5 LTS，试用实验性的 6 Mono，更新模组，批量启停或移除模组。 |
 | **🎮 和朋友联机** | 通过 EasyTier 建房，把房间码发给队友。联机功能仍在实验阶段，需另装兼容的联机模组。 |
 | **🎨 换个风格** | 像素风界面支持简体中文、英语和日语，内置 Copper、Patina、Console、One Dark 和 Tokyo Night 五套主题。 |
 
-### [v0.2.0-pre.1](https://github.com/Cuprum-Unknown/Cuprum/releases/tag/v0.2.0-pre.1) 新增 · 实验性功能
+### [v0.2.0-pre.2](https://github.com/Cuprum-Unknown/Cuprum/releases/tag/v0.2.0-pre.2) 更新内容
+
+> [!WARNING]
+> 升级前请先用原版本完成待处理的部署并备份数据。清理 Store 前，请把旧部署中要保留的模组导入 v2 档案。详见[升级说明](https://github.com/Cuprum-Unknown/Cuprum/releases/tag/v0.2.0-pre.2)。
+
+**批量管理模组。** 筛选已安装的模组，勾选多项后一起启停或移除。档案会记住你已确认的依赖版本冲突，冲突未变时不再重复询问。Thunderstore 默认隐藏弃用包。
+
+### 0.2.0 预览版的其他功能
 
 **把联机档案发给队友。** 在「模组档案」导出 [`.cupkg` 整合包](docs/core/profiles/cupkg.md)。队友可以先预览每个模组的版本，确认后补齐缺失的 CUR 和 Thunderstore 包，再导入为新档案。缺少的 Nexus 模组和手动安装文件需要自行补齐。
 
@@ -47,7 +54,7 @@
 
 ## 下载与安装
 
-日常使用可以选[正式版](https://github.com/Cuprum-Unknown/Cuprum/releases/latest)，想试整合包和游戏翻译可以选[预览版](https://github.com/Cuprum-Unknown/Cuprum/releases/tag/v0.2.0-pre.1)。两个发行渠道目前都处于 Alpha 阶段。
+日常使用可以选[正式版](https://github.com/Cuprum-Unknown/Cuprum/releases/latest)，想试整合包和游戏翻译可以选[预览版](https://github.com/Cuprum-Unknown/Cuprum/releases/tag/v0.2.0-pre.2)。两个发行渠道目前都处于 Alpha 阶段。
 
 | 平台 | 安装方式 |
 | --- | --- |
