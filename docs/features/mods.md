@@ -20,7 +20,7 @@
 ### B. 游戏目录识别
 
 - **B1 (P0)** 设置里可选三种粒度：游戏根 / `BepInEx` / `BepInEx/Plugins`；内部统一解析出 Plugins 与应用根（Proton 常建小写 `plugins`，必须逐段大小写不敏感解析，但返回真实大小写路径）。
-- **B2 (P0)** 自动检测：Steam 库清单 → `steamapps/common/*` 中含 “Casualties” 的目录；超时/失败返回空（不阻塞启动）。
+- **B2 (P0)** 自动检测：读取 Steam 库清单，筛选 `steamapps/common/*` 中含 “Casualties” 的目录。唯一普通候选直接返回，多候选优先匹配安装清单；超时/失败返回空（不阻塞启动）。
 - **B3 (P1)** 检测对话框：说明“不知道游戏在哪就无法判断已安装什么”，提供 Detect automatically / Choose folder… / Open Settings；检测成功回写设置并提示。
 - **B4 (P1)** 路径安全：所有拼接都走“解析真实子项 + is_inside 校验”；比较规则 Windows 大小写不敏感、Linux 敏感（否则 Linux 上会把不同文件当同一个，涉及删除时是数据事故）。
 - **B5 (P1)** 下载目录默认值：读 XDG `user-dirs.dirs` 的 `XDG_DOWNLOAD_DIR`，成功解析且存在才用，否则 `~/Downloads`。
@@ -28,19 +28,18 @@
 ### E. 本地模组管理
 
 - **E1 (P0)** 扫描 `Plugins` 下一级：目录型模组、`.dll`，以及禁用态 `.dll.disabled`；按名称排序。
-- **E2 (P0)** 每项信息：名称、安装版本、期望版本、Assembly 版本、BepInEx 插件版本、文件修改时间、GUID、Nexus URL、DLL 路径列表、来源路径、是否禁用、是否过期、缺失依赖、冲突、已知 bug、是否被分享码请求。
+- **E2 (P0)** 每项信息：名称、安装版本、期望版本、Assembly 版本、BepInEx 插件版本、文件修改时间、GUID、Nexus URL、DLL 路径列表、来源路径、是否禁用、是否过期、缺失依赖、冲突、已知 bug、Thunderstore 弃用状态。
 - **E3 (P0)** 版本证据展示：“Assembly x | BepInEx y | Modified t”，没有证据时 “No version evidence found”。
 - **E4 (P0)** 更新判定（与元数据比对）：0.0.0.0 视为占位符不算过期；只要任一新于元数据即 “up to date”；文件修改时间 ≥ 元数据 `LatestFileModifiedUtc` 也算 up to date；全部新于全部期望值才算 out of date。被禁用的模组不报更新。
 - **E5 (P0)** 状态文案（逐字复刻）：Disabled — re-enable… / placeholder 提示 / Up to date: X 1.2 matches Y 1.2 / installed newer than live metadata / modified date matches / No comparable update data was found. / Out of date: 1.0 is below 1.3。
-- **E6 (P0)** 禁用/启用：散装条目把该模组所有 DLL 在 `.dll` 与 `.dll.disabled` 间改名，目标已存在则报错 “Cannot rename 'X' because 'Y' already exists.”；活动档案条目更新目标的 `enabled` 及相关依赖状态。v2 在当前运行目录内只移动状态变化的单元，停用区位于 Plugins 外。没有停用副本时从 Store 校验补建。提交后在后台重扫一次。档案条目详情标注「档案内」。
+- **E6 (P0)** 禁用/启用：散装条目只读。活动档案条目更新目标的 `enabled` 及相关依赖状态。v2 在当前运行目录内只移动状态变化的单元，停用区位于 Plugins 外。没有停用副本时从 Store 校验补建。启停事务只对变动单元做完整内容校验，保留整体结构、GUID、依赖和进程检查。提交后在后台重扫一次，Thunderstore 版本标注在本次扫描内共享一次部署校验。档案条目详情标注「档案内」。
 - **E7 (P0)** 禁用态视觉：显示「已禁用」，降低名称强调，动作按钮显示 Enable。
-- **E8 (P0)** 已安装页可搜索并按状态、来源筛选。普通行均可勾选，Shift 连选、全选当前结果、反选和清空选择。筛选变化时移除不可见的勾选。按实际可操作数展示启用、禁用、更新、移除。启停只提交一次，未变化的条目不部署。更新沿用原批量队列。移除前列明所选档案条目与路径，发现部署文件变更须再次确认，保留 Store 副本。受保护条目和 Bridge 不参加所选操作。全部操作单独列出。
-- **E9 (P0)** 单项删除：散装条目按来源路径删除（目录或文件）；活动档案条目从档案移除并重新应用（解链，Store 副本保留）。
-- **E10 (P0)** 三列布局：每列可从 8 种视图任选 —— Enabled Mods / Disabled Mods / Sharecode Requested Mods / Missing Dependencies / Update Available / Incompatibility / Known Bugs / Needs Attention；默认 启用 / 禁用 / 分享码请求。
-- **E11 (P1)** 第三列（分享码）可手动隐藏/显示（开关持久化）；隐藏时网格第三列宽度归零。
+- **E8 (P0)** 已安装页可搜索并按状态、来源筛选。可批量操作的档案条目可勾选，Shift 连选、全选当前结果、反选和清空选择。筛选变化时移除不可见的勾选。按实际可操作数展示启用、禁用、更新、移除。启停只提交一次，未变化的条目不部署。更新沿用原批量队列。移除前列明所选档案条目与路径，发现部署文件变更须再次确认，保留 Store 副本。受保护条目和 Bridge 不参加所选操作。全部操作单独列出。
+- **E9 (P0)** 仅移除活动档案中已确认的条目，保留 Store 副本。仅有单项和多选移除，没有删除全部入口。
+- **E10、E11（已移除）** 已安装页不再提供分享码分栏。
 - **E12 (P1)** 本地搜索框：匹配名称、GUID、依赖标签。
-- **E13 (P1)** 「导入模组」单选本地 ZIP、7z、RAR 或 DLL，任务中心显示版本、目标与警告。确认后入库并部署到活动档案，必要时沿用 `Default` 回退。已安装或目标冲突时拒绝，取消只清理临时副本。Refresh 重扫并重新比对元数据。
-- **E14 (P1)** 行内动作按上下文出现：Toggle（Enable/Disable）、DependencyActionLabel（Download / Open Download）、Ignore（依赖）、Out of date（打开 Nexus Files 页或来源页）、ShareCodeActionLabel（Open Download / Search Nexus）、Ignore（分享码）、Delete。
+- **E13 (P1)** 「导入模组」单选本地 ZIP、7z、RAR 或 DLL，任务中心显示版本、目标与警告。确认后入库并部署到活动档案。已安装或目标冲突时拒绝，取消只清理临时副本。Refresh 重扫并重新比对元数据。
+- **E14 (P1)** 行内按档案归属提供启停、更新和移除。散装模组可查看详情。
 - **E15 (P1)** 未匹配元数据的模组：名称用文件名去扩展，版本取第一个未禁用 DLL，“Not listed in the community catalogue, so update status is not checked.”。
 - **E16 (P2)** 版本证据缺失、GUID 缺失的模组仍要能显示与操作，不能因缺数据整页失败。
 - **E17 (P1)** 匹配算法：DLL 名与元数据 `DllNames` 先去掉 `.dll`/`.dll.disabled` 后缀，再忽略大小写求交；优先“归一化名 == DLL 茎名”，其次 `DllNames` 只有一项的，最后按 `DllNames` 数量升序（避免同名不同模组串台，例如自带 CUCoreLib.dll 的模组）。活动档案条目带 `github:` source 时，先用清单显示名匹配元数据，并要求该元数据仍包含条目的 `match.dll`，避免整包被更小的候选抢走。
@@ -72,6 +71,7 @@
 - **G5 (P1)** 数据文件覆盖顺序：可执行文件旁 `Data/Catalogs/` > 内嵌资源 > 旧路径；按“文件变了才重载”缓存。
 - **G6 (P2)** 社区兼容性规则解析器（`type|modA|modB|severity|message`，type ∈ conflict/bug/manual）：上游设置里仍保留缓存字段，但订阅源在 0.0.9 已移除。**建议不复刻**，除非要兼容旧配置。
 - **G7 (P0)** 安装前依赖门禁：首次安装合并清单条目 `depends`、依赖目录与 staging DLL 的 `BepInDependency`；更新合并依赖目录与 staging DLL。optional 跳过，缺依赖或版本低于 `minimumVersion` 时阻断，不下载（staging 复查失败则清 staging）。staging 复查时，包内自带的 DLL 按文件名或插件 GUID 视为已提供。已知缺失项给一键安装，未知项给 Nexus 搜索，过旧项要求手动更新；自动安装只对清单里明确列出的缺失项，且必须由用户点按钮确认。
+- **G8 (P0)** CUR 与 Thunderstore 联合安装先严格求解。无解时，可按已启用的同源依赖版本或用户明确指定的同源升级版本重试。对尚未确认的冲突，任务卡显示依赖方、原要求、目标版本与风险，点击「强制安装」才应用，保留原声明。未满足的缺失依赖、禁用依赖、身份冲突、宿主与协议限制以及实际 DLL 校验失败仍阻止安装。确认后计划变化则停止。按档案记住直接依赖双方的包身份、原始要求和提供版本。启停、切档、重启、无关变更和依赖声明未变的依赖方更新不重复提示。移除任一方或冲突消失时清除对应确认；要求或提供版本变化后仍冲突时重新确认。单项、多选、全部启用共用确认流程。整合包仍严格匹配。
 
 ### X. BepInEx 自动安装（P0）
 
@@ -98,8 +98,12 @@
 - **Y6 (P0)** 更新：官方来源使用各自的版本和部署计划。旧 GitHub 模组不再通过旧源检查或更新，不自动改标为 Nexus。
 - **Y7 (P1)** 空态：清单缺失、清单无条目、过滤后为空三种情况分开提示；只有清单缺失时显示路径小字。
 - **Y8 (P1)** 语言：新增文案全部走 `nav.mods` / `nav.mod_browser` / `nav.cur` / `nav.breadcrumb` / `cur.*` / `remote.*` / `dependency.*` / `panel.dependencies`；界面不出现 sha256、staging、plan、文件数等实现词。
+- Thunderstore 以完整的 `namespace-name` 标识包。同名不触发替换或迁移，部署检查插件 BepInEx GUID 冲突。浏览默认隐藏 `is_deprecated = true` 的包，可勾选显示。已安装页对弃用包独立显示警告，禁用和移除仍可用。弃用状态不影响依赖解析。
 - **Y9 (P0)** Thunderstore 单包：模组浏览默认展示 Thunderstore，Nexus 可通过平台切换打开。结果以响应式卡片显示名称、作者、最多两行简介、安装状态和最新版本图标；图标以 1:1 图位完整显示，无图、离线未缓存或加载失败时使用同尺寸占位。可浏览 CU 社区分块目录、选精确版本，任一分块刷新失败时保留最后一次完整目录。详情按所选版本读取说明和更新日志，可重试，失败时仍可使用缓存中的版本与依赖。普通 Plugins 包在任务中心确认后入库，部署并保存账本后提交档案。待安装依赖由 Y10 处理。版本冲突、已有包或插件冲突，以及包含 loader、patchers、config 的包均阻止整包安装。来源限定的包身份独立于 DLL 的 GUID 和版本。
   `BepInEx-BepInExPack-5.4.2305` 由已安装的完整 Mono BepInEx 5 运行时满足，最低版本为 5.4.23.5。普通模组依赖仍要求当前档案启用精确版本。
+  根 DLL 可带不同名的[纯数据子目录](../core/thunderstore/overview.md)，例如 `Structures/`。整个目录与 DLL 同步启停，保留包内相对路径。不同名目录含脚本、其他 DLL、未知类型或加载器保留目录时拒绝整包，强制安装也不能绕过此检查。
+  需要固定目录的模组按[独立映射表](../../crates/core/src/profiles/deployment/thunderstore_directories.json)部署。`Jimmyking-Custom_Structures` 的 DLL 和 `Structures/` 同置于 `Plugins/CustomStructures/`。遇到非托管同名目录时停止，其他作者的同名包仍使用默认目录。
+
 - **Y10 (P0)** Thunderstore 依赖预览：准备安装时递归展开精确版本，以依赖优先的顺序在任务中心显示已满足、待安装和阻塞项。相同依赖只列一次，检测循环、目录缺项、版本冲突与档案内禁用或部署失效的条目。依赖全部满足时可沿用单包确认流程。无阻塞的新增包可一次确认安装。整组先暂存、入库，再按依赖顺序部署，最后提交活动档案。中断后任务中心可离线继续。档案记录直接选择与自动安装原因，并提示失去引用的自动依赖。CUCoreLib 与缓存的 Thunderstore 包内容一致时可直接复用。本地或 GitHub 部署的 DLL 若只匹配 GUID 和插件版本，须明确确认复用，确认绑定文件 SHA-256。
 - **Y11 (P1)** CUR 进入页面时请求轻量目录；展开包才读取该包的版本索引，单个索引失败可就地重试，不影响浏览其他包。「刷新社区包」重新请求目录，失败时保留现有条目或读取上次成功的本地目录，各次快照的数据不混用。安装确认前必须在线复核。「帮助」可展开使用须知和贡献指南的简介，并在浏览器打开完整文档。 [CUR 页面](../app/pages/remote/overview.md)
 
@@ -111,18 +115,18 @@
 
 ### Z. 内容库与档案（P1）
 
-`Store` 保存各版本的不可变载荷，`Profiles/<name>.json` 记录部署清单。实际激活世代由 Plugins 入口决定。首次在「模组档案 → 接管现有模组」确认初始化，已有 Plugins 原目录保留。
-- **Z1 (P0)** 档案列表：读 `ProfileStore::list()` 与 `active()`，逐行显示名称、当前标记和 `load(name).entries.len()`；启动时（`Ui::new` 之后）在 worker 里读一次，操作成功后自动刷新，另有「刷新」兜底，不做轮询。没有档案时显示说明与新建入口。
-- **Z2 (P0)** 可以创建空白档案，或从已接管安装的活动档案复制条目。名称只允许 `[A-Za-z0-9._-]`，排除 `.` 和 `..`。同名覆盖需要确认，活动世代档案禁止覆盖。
-- **Z3 (P0)** 应用：先调用 `plan_profile(name)` 生成操作列表，内联确认显示操作数并说明会改动 Plugins、游戏必须关闭。确认后在 worker 调用 `apply_confirmed_profile`，重算并逐项比对已确认的操作列表。范围变化时需要重新预览。预览与确认后的复核都会检查未托管目标占用，发现冲突时显示路径并停止部署；Plugins 顶层不属于部署的其它条目列在预览里，不阻塞部署。部署中途失败时显示已完成数、总数和原因，同路径替换失败会尝试恢复旧目标。部署与账本保存成功后提交激活标记，提交失败单独报告。
-- **Z4 (P0)** 删除：二次确认；删除当前档案先 `set_active_profile(None)` 再 `profiles().remove(name)`。删除只删档案文件，不回滚已部署文件，确认文案写明这一点。
-- **Z5 (P0)** 扫描迁移：预览现有散装模组、保留路径和跳过原因，不通过旧 GitHub 源重装。
-- **Z6 (P0)** 执行迁移：游戏关闭后核对确认范围，保留现有文件与版本，构建独立运行快照。
-- **Z7 (P1)** 语言与实现词：新增文案全部走 `nav.profiles` / `profiles.*`（en / zh-CN / ja），界面不出现 plan、staging、manifest 等实现词；破坏性操作的范围写在确认框里。
-- **Z8 (P1)** 档案操作在 worker 中执行，UI 读取信号。档案切换验证完整快照并切换 Plugins 入口。BepInEx 本体和配置独立维护。Doorstop 切换前失败保留原选择，切换后历史标记清理失败仍报告成功并记录日志。下次切走前重试清理，仍失败则保留当前选择。
-- **Z9 (P1)** 重命名：档案行内「重命名」展开输入框，预填原名；提交时 core 校验名称字符集、目标不存在与原名不变，成功后就地刷新列表。重命名不改变激活状态：激活档案改名后 `active.txt` 跟随新名，已部署文件不受影响；不做同名覆盖确认，目标重名直接报错。
+Store 保存各版本的不可变载荷，`Profiles-v2.json` 保存档案与游戏安装。活动运行目录以 Doorstop 目标为准。
 
-当前接线：`crates/app/src/app_state/profiles.rs` 负责行模型、worker 与错误映射，`crates/app/src/pages/profiles.rs` 负责视图与内联确认。更新未迁移的散装模组时会备份旧件，再部署 Store 版本。整合包（CUPK1）、档案页的配置覆盖编辑及条目级编辑、迁移撤销和内容库删除入口仍未接入。 [档案与部署](../core/profiles/overview.md) · [迁移](../core/adopt/overview.md)
+- **Z1 (P0)** 展示 v2 档案列表、活动状态及模组数，操作成功后刷新。
+- **Z2 (P0)** 创建空档案或复制活动档案的条目。同名覆盖须确认，不允许覆盖活动档案。
+- **Z3 (P0)** 切换前展示操作范围，确认后重新核对档案、部署和进程，范围变化时要求重新预览。
+- **Z4 (P0)** 删除档案须确认，不删除当前使用的档案。
+- **Z5、Z6（已移除）** 不再提供旧部署接管与迁移。
+- **Z7 (P1)** 语言与实现词：新增文案全部走 `nav.profiles` / `profiles.*`（en / zh-CN / ja），界面不出现 plan、staging、manifest 等实现词；破坏性操作的范围写在确认框里。
+- **Z8 (P1)** 档案操作在 worker 中执行，UI 读取信号。档案切换验证完整快照并切换 Doorstop 目标。BepInEx 本体和配置独立维护。Doorstop 切换前失败保留原选择，切换后历史标记清理失败仍报告成功并记录日志。下次切走前重试清理，仍失败则保留当前选择。
+- **Z9 (P1)** 重命名：档案行内「重命名」展开输入框，预填原名；提交时 core 校验名称字符集、目标不存在与原名不变，成功后就地刷新列表。重命名不改变激活状态：档案 ID 和已部署文件不变；不做同名覆盖确认，目标重名直接报错。
+
+档案初始化使用[档案 v2](../core/profiles/overview.md)，不自动接管散装文件。
 
 迁移先预览完整 Plugins，并保留原目录。切档不触碰 BepInEx 配置。路径越界、游戏运行中或范围变化会阻止执行。
 

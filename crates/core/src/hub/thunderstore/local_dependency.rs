@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{DependencyState, Hub, Profile, dependencies::LocalDependency, profiles};
+use super::{DependencyState, Hub, Profile, profiles};
 use crate::{mods, paths, store};
 
 impl Hub {
@@ -66,7 +66,7 @@ impl Hub {
                 disabled,
             )),
             [(path, Some(installed))] if identity.provides(version, installed) => {
-                Some(self.identify_local_dependency(package, path, installed, version, plugins))
+                Some(self.identify_local_dependency(package, path, version, plugins))
             }
             [(path, Some(installed))] => self
                 .cached_provider(package, version, profile, plugins)
@@ -140,18 +140,14 @@ impl Hub {
                 }
                 root.join(&dll.path)
             };
-            found.push(LocalDependency {
-                path,
-                version: version.to_owned(),
-                sha256: dll.sha256.clone(),
-            });
+            found.push(path);
         }
         match found.as_slice() {
             [] => None,
             [local] => Some(DependencyState::VerifiedLocal(local.clone())),
             _ => Some(conflict(
                 "Multiple matching cached package providers",
-                found.into_iter().map(|local| local.path),
+                found,
             )),
         }
     }
@@ -160,7 +156,6 @@ impl Hub {
         &self,
         package: &str,
         path: &Path,
-        installed: &str,
         version: &str,
         plugins: &Path,
     ) -> DependencyState {
@@ -170,22 +165,18 @@ impl Hub {
                 [path.to_owned()],
             );
         };
-        let local = LocalDependency {
-            path: path.to_owned(),
-            version: installed.into(),
-            sha256,
-        };
-        if self.matches_cached_provider(package, &local, version, plugins) {
-            DependencyState::VerifiedLocal(local)
+        if self.matches_cached_provider(package, path, &sha256, version, plugins) {
+            DependencyState::VerifiedLocal(path.to_owned())
         } else {
-            DependencyState::LocalCandidate(local)
+            DependencyState::LocalCandidate(path.to_owned())
         }
     }
 
     fn matches_cached_provider(
         &self,
         package: &str,
-        local: &LocalDependency,
+        path: &Path,
+        sha256: &str,
         version: &str,
         plugins: &Path,
     ) -> bool {
@@ -202,25 +193,25 @@ impl Hub {
         {
             return false;
         }
-        let Ok(relative) = local.path.strip_prefix(plugins) else {
+        let Ok(relative) = path.strip_prefix(plugins) else {
             return false;
         };
         let Some(first) = relative.components().next() else {
             return false;
         };
         let root = plugins.join(first.as_os_str());
-        if root == local.path {
+        if root == path {
             return entry.files.len() == 1
                 && entry
                     .files
                     .iter()
-                    .any(|file| Path::new(&file.path) == relative && file.sha256 == local.sha256);
+                    .any(|file| Path::new(&file.path) == relative && file.sha256 == sha256);
         }
-        local.path.strip_prefix(&root).is_ok_and(|dll| {
+        path.strip_prefix(&root).is_ok_and(|dll| {
             entry
                 .files
                 .iter()
-                .any(|file| Path::new(&file.path) == dll && file.sha256 == local.sha256)
+                .any(|file| Path::new(&file.path) == dll && file.sha256 == sha256)
         }) && store::verify_payload(&root, &entry).is_ok()
     }
 }

@@ -68,10 +68,10 @@ fn only_explicit_newer_same_source_can_repair_a_host_mismatch() {
         (BRIDGE_ID, "0.1.2"),
         (EXAMPLE, "0.1.3"),
     ] {
-        assert!(hub.preview_cur_transaction(&index, id, version).is_err());
+        assert!(hub.preview_cur_with(id, version, |_| Ok(&index)).is_err());
     }
     let plan = hub
-        .preview_cur_transaction(&index, BRIDGE_ID, "0.1.3")
+        .preview_cur_with(BRIDGE_ID, "0.1.3", |_| Ok(&index))
         .unwrap();
     assert_eq!(plan.before, before.1);
     assert_eq!(plan.changes[0].action, PackageAction::Upgrade);
@@ -85,7 +85,7 @@ fn only_explicit_newer_same_source_can_repair_a_host_mismatch() {
         bad["package"]["dependencies"] = json!([dependency]);
         let changed = parse(&[bad]).unwrap();
         assert!(
-            hub.preview_cur_transaction(&changed, BRIDGE_ID, "0.1.3")
+            hub.preview_cur_with(BRIDGE_ID, "0.1.3", |_| Ok(&changed))
                 .is_err()
         );
         let result = hub.apply_cur_with(
@@ -115,7 +115,7 @@ fn upgrade_does_not_exempt_other_packages_or_missing_cur_dependencies() {
         activate_stubs(&fixture, entries);
         let result = fixture
             .hub
-            .preview_cur_transaction(&index, BRIDGE_ID, "0.1.3");
+            .preview_cur_with(BRIDGE_ID, "0.1.3", |_| Ok(&index));
         assert!(matches!(result, Err(HubError::Plan(_))));
     }
 }
@@ -139,7 +139,7 @@ fn confirmed_cur_upgrade_replaces_stale_protocol_dependency() {
         json!(format!("{:x}", Sha256::digest(fs::read(&zip).unwrap())));
     let index = parse(&[record]).unwrap();
     let plan = hub
-        .preview_cur_transaction(&index, EXAMPLE, "0.1.3")
+        .preview_cur_with(EXAMPLE, "0.1.3", |_| Ok(&index))
         .unwrap();
     let old = hub.active_runtime(true).unwrap().unwrap();
     let cancel = AtomicBool::new(false);
@@ -188,7 +188,7 @@ fn upgrades_published_bridge_with_stale_host_bound() {
         Some("0.1.2")
     );
     let plan = hub
-        .preview_cur_transaction(&index, BRIDGE_ID, "0.1.3")
+        .preview_cur_with(BRIDGE_ID, "0.1.3", |_| Ok(&index))
         .unwrap();
     assert_eq!(plan.changes[0].action, PackageAction::Upgrade);
     hub.apply_cur_with(
@@ -205,4 +205,112 @@ fn upgrades_published_bridge_with_stale_host_bound() {
     let (_, profile) = hub.active_runtime(true).unwrap().unwrap();
     assert_eq!(profile.entries, plan.after.entries);
     hub.validate_generation_dependencies(&profile).unwrap();
+}
+
+#[test]
+fn installed_library_outside_range_is_previewed_but_host_and_missing_stay_strict() {
+    let fixture = Fixture::new();
+    activate_stubs(
+        &fixture,
+        vec![ProfileEntry {
+            mod_id: "cur.test.library".into(),
+            source: Some("cur:test/library".into()),
+            version: "2.0.0".into(),
+            cur: Some(Default::default()),
+            ..Default::default()
+        }],
+    );
+    let mut root = release(EXAMPLE, "1.0.0");
+    root["package"]["dependencies"] = json!(["cur:test/library<2.0.0"]);
+    let index = parse(&[root.clone()]).unwrap();
+    let plan = fixture
+        .hub
+        .preview_cur_with(EXAMPLE, "1.0.0", |_| Ok(&index))
+        .unwrap();
+    assert!(plan.can_force_install());
+    assert_eq!(plan.dependencies[0].requirement, "cur:test/library<2.0.0");
+    assert_eq!(plan.pending_mismatches().count(), 1);
+    fixture
+        .hub
+        .validate_generation_dependencies(&plan.after)
+        .unwrap();
+    let mut unconfirmed = plan.after.clone();
+    unconfirmed.accepted_mismatches.clear();
+    assert!(
+        fixture
+            .hub
+            .validate_generation_dependencies(&unconfirmed)
+            .is_err()
+    );
+    for other in [
+        "cur:test/missing",
+        "cuprum>=99.0.0",
+        "cuprum-bridge-protocol>=99.0.0",
+    ] {
+        root["package"]["dependencies"] = json!(["cur:test/library<2.0.0", other]);
+        assert!(
+            fixture
+                .hub
+                .preview_cur_with(EXAMPLE, "1.0.0", |_| Ok(parse(&[root.clone()]).unwrap()))
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn enabling_a_changed_dependency_requires_a_fresh_scoped_confirmation() {
+    let mut fixture = Fixture::new();
+    let provider = ProfileEntry {
+        mod_id: "cur.test.library".into(),
+        source: Some("cur:test/library".into()),
+        version: "2.1.0".into(),
+        cur: Some(Default::default()),
+        ..Default::default()
+    };
+    let addon = ProfileEntry {
+        mod_id: "cur.test.example".into(),
+        source: Some(EXAMPLE.into()),
+        version: "1.0.0".into(),
+        dependencies: vec!["cur:test/library<2.0.0".into()],
+        cur: Some(Default::default()),
+        enabled: false,
+        ..Default::default()
+    };
+    activate_stubs(&fixture, vec![provider, addon]);
+    let hub = &mut fixture.hub;
+    let (_, before) = hub.active_runtime(true).unwrap().unwrap();
+    let Err(HubError::EnableConfirmation(plan)) = hub.set_all_mods_enabled(true) else {
+        panic!("expected a version confirmation");
+    };
+    assert_eq!(plan.pending_mismatches().count(), 1);
+    assert_eq!(before, hub.active_profile().unwrap().1);
+    let mut changed = plan.clone();
+    changed.dependencies.clear();
+    assert!(hub.confirm_enable(&changed).is_err());
+    assert_eq!(before, hub.active_profile().unwrap().1);
+    let targets: Vec<_> = hub
+        .local_targets()
+        .into_values()
+        .filter(|t| !t.enabled())
+        .collect();
+    let Err(HubError::EnableConfirmation(selected)) = hub.set_selected_mods_enabled(&targets, true)
+    else {
+        panic!("multiselect must request the same confirmation");
+    };
+    assert_eq!(selected, plan);
+    assert_eq!(hub.confirm_enable(&selected).unwrap(), 1);
+    assert!(hub.confirm_enable(&plan).is_err());
+    assert_eq!(hub.set_all_mods_enabled(false).unwrap(), 2);
+    assert_eq!(hub.set_all_mods_enabled(true).unwrap(), 2);
+    let mut active = hub.active_profile().unwrap().1;
+    assert_eq!(active.accepted_mismatches.len(), 1);
+    for hard_requirement in [
+        "cur:test/missing",
+        "cuprum>=99.0.0",
+        "cuprum-bridge-protocol>=99.0.0",
+    ] {
+        active.entries[1].dependencies.push(hard_requirement.into());
+        assert!(hub.validate_generation_dependencies(&active).is_err());
+        active.entries[1].dependencies.pop();
+    }
 }

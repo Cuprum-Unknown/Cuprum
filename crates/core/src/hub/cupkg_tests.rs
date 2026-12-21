@@ -70,12 +70,12 @@ impl Pair {
     fn export(&self, indices: &[usize]) {
         let plan = self
             .sender
-            .plan_cupkg_export("Example", &self.package, indices)
+            .plan_cupkg_with_translations("Example", &self.package, indices, &[])
             .unwrap();
         assert!(plan.blockers.is_empty(), "{:?}", plan.blockers);
         assert!(!self.package.exists());
-        self.sender.apply_cupkg(&plan).unwrap();
-        assert!(self.sender.apply_cupkg(&plan).is_err());
+        self.sender.apply_cupkg_controlled(&plan, None).unwrap();
+        assert!(self.sender.apply_cupkg_controlled(&plan, None).is_err());
     }
     fn provide(&self, source: &str) {
         let dll = self.root.join("sender/example.dll");
@@ -111,16 +111,16 @@ fn local_reference_needs_verified_content_not_sender_id() {
     assert_eq!(raw["entries"][0]["embedded"], false);
     let plan = p.receiver.plan_cupkg_import(&p.package, "").unwrap();
     assert!(!plan.blockers.is_empty());
-    assert!(p.receiver.apply_cupkg(&plan).is_err());
+    assert!(p.receiver.apply_cupkg_controlled(&plan, None).is_err());
     p.provide("local");
     let plan = p.receiver.plan_cupkg_import(&p.package, "").unwrap();
     assert!(plan.blockers.is_empty(), "{:?}", plan.blockers);
     p.unchanged();
-    p.receiver.apply_cupkg(&plan).unwrap();
+    p.receiver.apply_cupkg_controlled(&plan, None).unwrap();
     let profile = p.receiver.desktop_profile("Example").unwrap();
     assert!(profile.active);
     assert_eq!(profile.entries[0].mod_id, "receiver.id");
-    assert!(p.receiver.apply_cupkg(&plan).is_err());
+    assert!(p.receiver.apply_cupkg_controlled(&plan, None).is_err());
 }
 
 #[test]
@@ -133,14 +133,14 @@ fn import_rolls_back_only_the_new_profile_when_switching_is_blocked() {
     let marker = plugins.ancestors().nth(3).unwrap().join("unselected");
     fs::create_dir(&marker).unwrap();
     assert!(matches!(
-        p.receiver.apply_cupkg(&plan),
+        p.receiver.apply_cupkg_controlled(&plan, None),
         Err(super::HubError::Profile(ProfileError::Io { path, .. })) if path == marker
     ));
     p.unchanged();
     assert_eq!(p.receiver.plugins_dir().unwrap(), plugins);
     fs::remove_dir(&marker).unwrap();
     let retry = p.receiver.plan_cupkg_import(&p.package, "").unwrap();
-    p.receiver.apply_cupkg(&retry).unwrap();
+    p.receiver.apply_cupkg_controlled(&retry, None).unwrap();
     assert!(p.receiver.desktop_profile("Example").unwrap().active);
 }
 
@@ -153,13 +153,13 @@ fn import_respects_the_existing_deployment_lock_before_writing() {
     let lock = fs::File::create(p.receiver.app_data.join("Thunderstore.lock")).unwrap();
     lock.try_lock().unwrap();
     assert!(matches!(
-        p.receiver.apply_cupkg(&plan),
+        p.receiver.apply_cupkg_controlled(&plan, None),
         Err(super::HubError::Io(_))
     ));
     p.unchanged();
     assert!(p.receiver.store.list().unwrap().is_empty());
     drop(lock);
-    p.receiver.apply_cupkg(&plan).unwrap();
+    p.receiver.apply_cupkg_controlled(&plan, None).unwrap();
     assert!(p.receiver.desktop_profile("Example").unwrap().active);
 }
 
@@ -172,7 +172,7 @@ fn authorized_local_zip_is_private_until_confirmation() {
     assert!(plan.items[0].embedded && plan.hosts.is_empty());
     assert!(p.receiver.store.list().unwrap().is_empty());
     p.unchanged();
-    p.receiver.apply_cupkg(&plan).unwrap();
+    p.receiver.apply_cupkg_controlled(&plan, None).unwrap();
     assert!(p.receiver.desktop_profile("New").unwrap().active);
     assert_eq!(
         fs::read(p.receiver.plugins_dir().unwrap().join("example.dll")).unwrap(),
@@ -210,17 +210,21 @@ fn remote_payload_cannot_be_embedded_and_tampering_invalidates_the_plan() {
     let p = Pair::new("nexus:123");
     let unauthorized = p
         .sender
-        .plan_cupkg_export("Example", &p.package, &[0])
+        .plan_cupkg_with_translations("Example", &p.package, &[0], &[])
         .unwrap();
     assert!(!unauthorized.blockers.is_empty());
-    assert!(p.sender.apply_cupkg(&unauthorized).is_err());
+    assert!(
+        p.sender
+            .apply_cupkg_controlled(&unauthorized, None)
+            .is_err()
+    );
     p.export(&[]);
     p.provide("nexus:123");
     let plan = p.receiver.plan_cupkg_import(&p.package, "").unwrap();
     assert!(plan.blockers.is_empty());
     let root = p.receiver.store.resolve("receiver.id", "1.2.3").unwrap();
     fs::write(root.join("example.dll"), b"modified").unwrap();
-    assert!(p.receiver.apply_cupkg(&plan).is_err());
+    assert!(p.receiver.apply_cupkg_controlled(&plan, None).is_err());
     p.unchanged();
 }
 
@@ -237,7 +241,7 @@ fn github_proxy_requires_a_fresh_preview_for_missing_cur_only() {
     assert!(!direct.hosts.iter().any(|host| host == "gh-proxy.org"));
     p.receiver.settings.github_proxy_fallback = true;
     assert!(matches!(
-        p.receiver.apply_cupkg(&direct),
+        p.receiver.apply_cupkg_controlled(&direct, None),
         Err(super::HubError::Profile(ProfileError::PlanChanged))
     ));
     let enabled = p.receiver.plan_cupkg_import(&p.package, "").unwrap();
@@ -276,7 +280,7 @@ fn online_preview_lists_hosts_but_stale_or_cancelled_confirmation_does_not_fetch
     cupkg_archive::write(&changed, &bytes, &payloads).unwrap();
     fs::copy(&changed, &p.package).unwrap();
     assert!(matches!(
-        p.receiver.apply_cupkg(&plan),
+        p.receiver.apply_cupkg_controlled(&plan, None),
         Err(super::HubError::Profile(ProfileError::PlanChanged))
     ));
     p.unchanged();
@@ -365,15 +369,15 @@ fn metapack_rechecks_revocation_and_the_original_manifest() {
     let plan = p.receiver.plan_cupkg_meta(&index, key, "").unwrap();
     assert!(plan.blockers.is_empty());
     write_index(Some("2026-01-01T00:00:00Z"));
-    assert!(p.receiver.apply_cupkg(&plan).is_err());
+    assert!(p.receiver.apply_cupkg_controlled(&plan, None).is_err());
     let mut raw = fs::read(&p.package).unwrap();
     raw.push(b' ');
     fs::write(&p.package, raw).unwrap();
     write_index(None);
-    assert!(p.receiver.apply_cupkg(&plan).is_err());
+    assert!(p.receiver.apply_cupkg_controlled(&plan, None).is_err());
     p.unchanged();
     let fresh = p.receiver.plan_cupkg_meta(&index, key, "").unwrap();
-    p.receiver.apply_cupkg(&fresh).unwrap();
+    p.receiver.apply_cupkg_controlled(&fresh, None).unwrap();
     assert_eq!(p.receiver.store.list().unwrap().len(), 1);
 }
 
@@ -505,7 +509,7 @@ fn translations_require_separate_grants_and_separate_installation() {
     assert!(p.sender.preview_store_gc().unwrap().candidates.is_empty());
     let preview = p
         .sender
-        .plan_cupkg_export("Example", &p.package, &[0])
+        .plan_cupkg_with_translations("Example", &p.package, &[0], &[])
         .unwrap();
     assert!(!preview.translations()[0].included);
     let grants = vec![preview.translations()[0].sha256.clone()];
@@ -513,7 +517,7 @@ fn translations_require_separate_grants_and_separate_installation() {
         .sender
         .plan_cupkg_with_translations("Example", &p.package, &[0], &grants)
         .unwrap();
-    p.sender.apply_cupkg(&export).unwrap();
+    p.sender.apply_cupkg_controlled(&export, None).unwrap();
     let (raw, mut files) = cupkg_archive::read(&p.package).unwrap();
     let manifest: Value = serde_json::from_slice(&raw).unwrap();
     assert_eq!(manifest["format"], 2);
@@ -521,7 +525,7 @@ fn translations_require_separate_grants_and_separate_installation() {
     let import = p.receiver.plan_cupkg_import(&p.package, "").unwrap();
     assert_eq!(import.items.len(), 1);
     assert_eq!(import.translations().len(), 1);
-    p.receiver.apply_cupkg(&import).unwrap();
+    p.receiver.apply_cupkg_controlled(&import, None).unwrap();
     assert_eq!(fs::read_dir(&lang).unwrap().count(), 1);
     let translation = p.receiver.plan_cupkg_localization(&import, 0).unwrap();
     p.receiver.apply_localization(&translation).unwrap();

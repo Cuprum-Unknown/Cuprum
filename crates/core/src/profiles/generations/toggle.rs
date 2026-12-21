@@ -76,31 +76,77 @@ impl Toggle {
         let disabled = root.join("disabled");
         directory(&disabled)?;
         let plugins = root.join("game/BepInEx/plugins");
+        let enabled: BTreeSet<_> = profile
+            .entries
+            .iter()
+            .filter(|e| e.enabled)
+            .map(|e| &e.mod_id)
+            .collect();
+        // Reject drift before writing the journal. Unchanged units need structural
+        // checks (including unexpected executables), but no second content digest.
+        verify_plugins_with(&plugins, &before.units, &before.profile, |path, unit| {
+            if !enabled.contains(&unit.mod_id) {
+                return runtime_data::verify(path, unit);
+            }
+            if unit.directory {
+                return runtime_data::check_structure(path, unit);
+            }
+            let meta = at(path, path.symlink_metadata())?;
+            if paths::is_link(&meta) || !meta.is_file() || meta.len() != unit.files[0].len {
+                return Err(invalid(path, "deployment has changed"));
+            }
+            Ok(())
+        })?;
         let taken = before.check_unmanaged(&plugins)?;
+        let previous: BTreeMap<_, _> = before
+            .units
+            .iter()
+            .map(|unit| (&unit.mod_id, unit))
+            .collect();
         for entry in after.profile.entries.iter().filter(|e| e.enabled) {
-            let (unit, source) = deployment_unit(store, &entry.mod_id, &entry.version)?;
-            if entry.source.as_ref().is_some_and(|src| {
-                !store
-                    .read_entry(&entry.mod_id, &entry.version)
-                    .is_some_and(|m| &m.source == src)
-            }) {
+            let manifest = store
+                .read_entry(&entry.mod_id, &entry.version)
+                .ok_or(ProfileError::PlanChanged)?;
+            if entry
+                .source
+                .as_ref()
+                .is_some_and(|src| src != &manifest.source)
+            {
                 return Err(ProfileError::PlanChanged);
             }
+            if let Some(&old) = previous.get(&entry.mod_id) {
+                let payload = store
+                    .resolve(&entry.mod_id, &entry.version)
+                    .ok_or(ProfileError::PlanChanged)?;
+                if !paths::is_inside(&payload, store.root()) {
+                    return Err(invalid(
+                        &payload,
+                        "Store payload has escaped the content library",
+                    ));
+                }
+                let directory = matches!(
+                    crate::profiles::deployment::manifest_deployment(&manifest),
+                    Deployment::Directory
+                );
+                if directory != old.directory
+                    || manifest.files != old.files
+                    || manifest.directories != old.directories
+                {
+                    return Err(ProfileError::PlanChanged);
+                }
+                after.units.push(old.clone());
+                continue;
+            }
+            let (unit, source) = deployment_unit(store, &entry.mod_id, &entry.version)?;
             if taken.contains(&unit.target.to_lowercase()) {
                 return Err(ProfileError::OccupiedTarget(plugins.join(&unit.target)));
             }
-            if let Some(old) = before.units.iter().find(|u| u.mod_id == entry.mod_id) {
-                if old != &unit {
-                    return Err(ProfileError::PlanChanged);
-                }
-            } else {
-                let parked = disabled.join(key(entry));
-                if !exists(&parked)? {
-                    seed(root, entry, &unit, &source, &parked)?;
-                }
-                runtime_data::verify(&parked, &unit)?;
-                require_absent(&plugins.join(&unit.target))?;
+            let parked = disabled.join(key(entry));
+            if !exists(&parked)? {
+                seed(root, entry, &unit, &source, &parked)?;
             }
+            runtime_data::verify(&parked, &unit)?;
+            require_absent(&plugins.join(&unit.target))?;
             after.units.push(unit);
         }
         let value = Self {
@@ -136,6 +182,13 @@ impl Toggle {
                 return Err(ProfileError::PlanChanged);
             }
             old.enabled = new.enabled;
+        }
+        if expected.accepted_mismatches != self.after.profile.accepted_mismatches {
+            let mut before = self.before.profile.clone();
+            before.name.clone_from(&expected.name);
+            let plan = crate::transactions::TransactionPlan::for_toggle(&before, &expected)
+                .map_err(|_| ProfileError::PlanChanged)?;
+            expected.accepted_mismatches = plan.after.accepted_mismatches;
         }
         if expected != self.after.profile
             || self.before.id == self.after.id

@@ -3,7 +3,7 @@
 use super::{Hub, HubError};
 use crate::profiles::{
     Profile, ProfileError,
-    catalog::{ProfileCatalog, RuntimeSelection, SelectionCommit},
+    catalog::{RuntimeSelection, SelectionCommit},
     generations::history,
 };
 
@@ -35,6 +35,7 @@ impl Hub {
         if active.as_ref().map(|(_, profile)| profile) != expected {
             return Err(ProfileError::PlanChanged.into());
         }
+        // Rebuild the raw graph so external evidence is checked again.
         self.validate_generation_dependencies(profile)?;
         let profile_id = profile.id.as_deref().ok_or(ProfileError::PlanChanged)?;
         let previous =
@@ -65,7 +66,7 @@ impl Hub {
         if let Some((_, active)) = active.as_ref()
             && let Some(id) = active.id.as_deref()
         {
-            catalog.set_entries(id, ProfileCatalog::entries_from(active))?;
+            catalog.save_snapshot(id, active)?;
         }
         let runtime_id = staged.publish()?;
         let commit = catalog.select_if_current(

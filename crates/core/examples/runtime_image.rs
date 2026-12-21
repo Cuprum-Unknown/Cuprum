@@ -1,5 +1,5 @@
 use cuprum_core::{
-    profiles::{ProfileStore, generations::runtime_image},
+    profiles::{catalog::ProfileCatalog, generations::runtime_image},
     store::Store,
 };
 use std::{env, io, path::PathBuf};
@@ -19,13 +19,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ),
         _ => return Err(io::Error::other("expected --from-runtime <previous-runtime-id>").into()),
     };
-    let profiles = ProfileStore::new(PathBuf::from(app_data));
+    let profiles = ProfileCatalog::new(PathBuf::from(app_data));
     let name = profile
         .to_str()
         .ok_or_else(|| io::Error::other("invalid profile name"))?;
-    let profile = profiles
-        .load(name)
+    let (id, saved) = profiles
+        .load()?
+        .profiles
+        .into_iter()
+        .find(|(_, saved)| saved.name == name)
         .ok_or_else(|| io::Error::other(format!("profile {name:?} was not found")))?;
+    let profile = ProfileCatalog::snapshot_profile(&id, &saved);
     let executable = runtime_image::build(
         &PathBuf::from(game),
         &PathBuf::from(output),

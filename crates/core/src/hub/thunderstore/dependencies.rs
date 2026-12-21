@@ -1,52 +1,15 @@
-//! Read-only expansion of exact dependencies from the Thunderstore catalogue.
-
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
-
-use super::{
-    BEPINEX_PACK, BEPINEX_PACK_VERSION, Hub, HubError, Package, Profile, SOURCE_PREFIX, plan_error,
-    satisfies_bepinex_pack, thunderstore,
-};
+//! Exact installed-provider checks for Thunderstore package operations.
+use super::{Hub, Profile, SOURCE_PREFIX};
 use crate::profiles::ProfileEntry;
+use std::path::{Path, PathBuf};
 
-const MAX_DEPTH: usize = 128;
-const MAX_PACKAGES: usize = 4096;
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct DependencyPlan {
-    pub profile: String,
-    pub plugins: std::path::PathBuf,
-    pub entries: Vec<PlannedDependency>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct PlannedDependency {
-    pub package: String,
-    pub version: String,
-    pub state: DependencyState,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum DependencyState {
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum DependencyState {
     Satisfied,
-    ReuseLocal(std::path::PathBuf),
-    LocalCandidate(LocalDependency),
-    VerifiedLocal(LocalDependency),
+    LocalCandidate(PathBuf),
+    VerifiedLocal(PathBuf),
     LocalConflict(String),
-    Install,
-    Unavailable,
-    Cycle,
-    VersionConflict(String),
-    InstalledVersion(String),
     DeploymentUnavailable,
-    RuntimeRequired,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct LocalDependency {
-    pub path: std::path::PathBuf,
-    pub version: String,
-    pub sha256: String,
 }
 
 impl DependencyState {
@@ -55,71 +18,7 @@ impl DependencyState {
     }
 }
 
-impl DependencyPlan {
-    pub fn requires_local_confirmation(&self) -> bool {
-        self.entries
-            .iter()
-            .any(|entry| matches!(entry.state, DependencyState::LocalCandidate(_)))
-    }
-
-    pub fn installable(&self) -> bool {
-        self.entries
-            .last()
-            .is_some_and(|entry| entry.state == DependencyState::Install)
-            && self.entries.iter().all(|entry| {
-                entry.state == DependencyState::Install
-                    || entry.state.satisfied()
-                    || matches!(entry.state, DependencyState::LocalCandidate(_))
-            })
-    }
-
-    pub fn ready_for_single_install(&self) -> bool {
-        let Some((target, dependencies)) = self.entries.split_last() else {
-            return false;
-        };
-        target.state == DependencyState::Install
-            && dependencies
-                .iter()
-                .all(|entry| entry.state == DependencyState::Satisfied)
-    }
-}
-
 impl Hub {
-    pub fn plan_thunderstore_dependencies(
-        &self,
-        package: &str,
-        version: &str,
-    ) -> Result<DependencyPlan, HubError> {
-        let catalogue = self
-            .thunderstore_catalogue()
-            .cached()
-            .map_err(HubError::Io)?;
-        let plugins = self.plugins_dir()?;
-        let profile = self.profile_for_planning()?;
-        let runtime_ready = satisfies_bepinex_pack(&self.bepinex_status()?);
-        let mut resolver = Resolver {
-            catalogue: catalogue
-                .iter()
-                .map(|item| (item.full_name.to_ascii_lowercase(), item))
-                .collect(),
-            selected: BTreeMap::new(),
-            visiting: BTreeSet::new(),
-            reported_conflicts: BTreeSet::new(),
-            entries: Vec::new(),
-            hub: self,
-            profile: &profile,
-            plugins: &plugins,
-            runtime_ready,
-        };
-        resolver.visit(package, version)?;
-        let entries = resolver.entries;
-        Ok(DependencyPlan {
-            profile: profile.name,
-            plugins,
-            entries,
-        })
-    }
-
     pub(super) fn installed_thunderstore_dependency(
         &self,
         package: &str,
@@ -133,11 +32,9 @@ impl Hub {
                 || entry.mod_id.eq_ignore_ascii_case(&mod_id)
         });
         Some(match entry {
-            Some(entry) if entry.version != version => {
-                DependencyState::InstalledVersion(entry.version.clone())
-            }
             Some(entry)
-                if self.thunderstore_entry_matches(entry, package)
+                if entry.version == version
+                    && self.thunderstore_entry_matches(entry, package)
                     && self.thunderstore_entry_deployed(entry, plugins) =>
             {
                 DependencyState::Satisfied
@@ -163,92 +60,5 @@ impl Hub {
                     profile.entries.iter().any(|candidate| candidate == entry)
                 })
             })
-    }
-}
-
-struct Resolver<'a> {
-    catalogue: BTreeMap<String, &'a Package>,
-    selected: BTreeMap<String, String>,
-    visiting: BTreeSet<String>,
-    reported_conflicts: BTreeSet<(String, String)>,
-    entries: Vec<PlannedDependency>,
-    hub: &'a Hub,
-    profile: &'a Profile,
-    plugins: &'a Path,
-    runtime_ready: bool,
-}
-
-impl Resolver<'_> {
-    fn visit(&mut self, package: &str, version: &str) -> Result<(), HubError> {
-        let key = package.to_ascii_lowercase();
-        if let Some(previous) = self.selected.get(&key) {
-            let conflict = if previous != version {
-                Some(DependencyState::VersionConflict(previous.clone()))
-            } else if self.visiting.contains(&key) {
-                Some(DependencyState::Cycle)
-            } else {
-                None
-            };
-            if let Some(state) = conflict
-                && self.reported_conflicts.insert((key, version.to_owned()))
-            {
-                self.push(package, version, state);
-            }
-            return Ok(());
-        }
-        if self.visiting.len() >= MAX_DEPTH || self.selected.len() >= MAX_PACKAGES {
-            return Err(plan_error(format!(
-                "Thunderstore dependency graph limit exceeded at {package}@{version}"
-            )));
-        }
-        self.selected.insert(key.clone(), version.to_owned());
-        if package.eq_ignore_ascii_case(BEPINEX_PACK) && version == BEPINEX_PACK_VERSION {
-            self.push(
-                package,
-                version,
-                if self.runtime_ready {
-                    DependencyState::Satisfied
-                } else {
-                    DependencyState::RuntimeRequired
-                },
-            );
-            return Ok(());
-        }
-        let release = self.catalogue.get(&key).copied().and_then(|item| {
-            item.versions
-                .iter()
-                .find(|item| item.version_number == version)
-        });
-        let state = self.state(package, version, release.is_some());
-        if let Some(release) = release {
-            self.visiting.insert(key.clone());
-            for dependency in &release.dependencies {
-                let (id, number) = thunderstore::dependency(dependency).ok_or_else(|| {
-                    plan_error(format!("invalid Thunderstore dependency: {dependency}"))
-                })?;
-                self.visit(id, number)?;
-            }
-            self.visiting.remove(&key);
-        }
-        self.push(package, version, state);
-        Ok(())
-    }
-
-    fn state(&self, package: &str, version: &str, available: bool) -> DependencyState {
-        self.hub
-            .installed_thunderstore_dependency(package, version, self.profile, self.plugins)
-            .unwrap_or(if available {
-                DependencyState::Install
-            } else {
-                DependencyState::Unavailable
-            })
-    }
-
-    fn push(&mut self, package: &str, version: &str, state: DependencyState) {
-        self.entries.push(PlannedDependency {
-            package: package.to_owned(),
-            version: version.to_owned(),
-            state,
-        });
     }
 }

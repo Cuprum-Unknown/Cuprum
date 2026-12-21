@@ -304,12 +304,14 @@ impl Generation {
             return Err(invalid(path, "invalid runtime deployment manifest"));
         }
         seen.clear();
-        for unit in &self.units {
+        let enabled = self.profile.entries.iter().filter(|e| e.enabled);
+        for (unit, entry) in self.units.iter().zip(enabled) {
             if !is_valid_name(&unit.target)
                 || !crate::install::is_safe_component(&unit.target)
                 || !seen.insert(unit.target.to_lowercase())
                 || unit.mutable_link
-                || (unit.directory && unit.target != unit.mod_id)
+                || (unit.directory
+                    && unit.target != directory_name(&unit.mod_id, entry.source.as_deref()))
                 || (!unit.directory && !matches!(unit.files.as_slice(), [f] if f.path==unit.target))
             {
                 return Err(invalid(path, "invalid runtime unit"));

@@ -1,15 +1,14 @@
-//! Delete confirmation for a single mod, an explicit selection or all mods.
+//! Removal confirmation for a single mod or an explicit selection.
 
 use super::state::Ui;
 use cuprum_core::hub::{DeleteDrift, HubError};
-use cuprum_core::mods::{DeleteScope, InstalledMod};
+use cuprum_core::mods::InstalledMod;
 use nsh_core::prelude::*;
 
 #[derive(Clone, PartialEq, Eq)]
 pub enum DeleteTarget {
     Mod(Box<InstalledMod>),
     Selected(Vec<cuprum_core::hub::LocalTarget>),
-    All,
 }
 
 impl DeleteTarget {
@@ -17,7 +16,6 @@ impl DeleteTarget {
         match self {
             DeleteTarget::Mod(item) => item.name.clone(),
             DeleteTarget::Selected(items) => t!("local.selected", count = items.len()),
-            DeleteTarget::All => t!("delete.all_mods"),
         }
     }
 }
@@ -25,8 +23,6 @@ impl DeleteTarget {
 #[derive(Clone, PartialEq, Eq)]
 pub struct DeletePrompt {
     pub target: DeleteTarget,
-    pub scope: DeleteScope,
-    pub managed: bool,
     pub drift: Option<Box<DeleteDrift>>,
 }
 
@@ -45,44 +41,29 @@ impl DeletePrompt {
         match &self.target {
             DeleteTarget::Mod(_) => "panel.delete_mod",
             DeleteTarget::Selected(_) => "delete.selection_title",
-            DeleteTarget::All => "panel.delete_all",
         }
     }
 
-    pub fn action_key(&self) -> &'static str {
+    pub fn roots(&self) -> Vec<std::path::PathBuf> {
         match &self.target {
-            DeleteTarget::Mod(_) => "common.delete",
-            DeleteTarget::Selected(_) => "common.delete",
-            DeleteTarget::All => "common.delete_all",
+            DeleteTarget::Mod(item) => vec![item.source_path.clone()],
+            DeleteTarget::Selected(items) => {
+                items.iter().map(|item| item.path().to_owned()).collect()
+            }
         }
     }
 
     pub fn summary_key(&self) -> &'static str {
-        if matches!(&self.target, DeleteTarget::Selected(_)) {
-            "delete.selected_summary"
-        } else if self.managed {
-            "delete.summary_profile"
-        } else {
-            "delete.summary"
-        }
-    }
-
-    pub fn irreversible_key(&self) -> &'static str {
-        if self.managed {
-            "delete.profile_reversible"
-        } else {
-            "delete.irreversible"
+        match &self.target {
+            DeleteTarget::Mod(_) => "delete.summary_profile",
+            DeleteTarget::Selected(_) => "delete.selected_summary",
         }
     }
 
     pub fn scope_note_key(&self) -> &'static str {
-        if self.managed && !matches!(&self.target, DeleteTarget::Selected(_)) {
-            return "delete.scope_profile";
-        }
         match &self.target {
-            DeleteTarget::Mod(_) => "delete.scope_mod",
+            DeleteTarget::Mod(_) => "delete.scope_profile",
             DeleteTarget::Selected(_) => "delete.selected_scope",
-            DeleteTarget::All => "delete.scope_all",
         }
     }
 }
@@ -93,7 +74,7 @@ impl Ui {
             .local_rows
             .get()
             .into_iter()
-            .find(|row| row.focus_key() == key);
+            .find(|row| row.target.is_some() && row.focus_key() == key);
         let Some(row) = row else {
             self.notice.set(t!("notice.mod_gone"));
             return;
@@ -105,10 +86,6 @@ impl Ui {
         if !items.is_empty() {
             self.start_delete(DeleteTarget::Selected(items));
         }
-    }
-
-    pub fn request_delete_all(&self) {
-        self.start_delete(DeleteTarget::All);
     }
 
     fn start_delete(&self, target: DeleteTarget) {
@@ -130,65 +107,10 @@ impl Ui {
             self.notice.set(t!("notice.file_change_busy"));
             return;
         }
-        let label = target.label();
-        self.delete_busy.set(true);
-        self.notice
-            .set(t!("notice.collecting_delete", label = label));
-        let hub = self.hub.clone();
-        let ui = self.clone();
-        self.spawn_worker(async move {
-            let scope_target = target.clone();
-            let result = blocking(move || {
-                let hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                let managed = match &scope_target {
-                    DeleteTarget::Mod(item) => hub.is_managed_path(&item.source_path),
-                    DeleteTarget::Selected(_) => true,
-                    DeleteTarget::All => false,
-                };
-                let scope = match &scope_target {
-                    DeleteTarget::Mod(item) => hub.delete_scope(item),
-                    DeleteTarget::Selected(items) => Ok(DeleteScope {
-                        roots: items.iter().map(|t| t.path().to_owned()).collect(),
-                        files: 0,
-                    }),
-                    DeleteTarget::All => hub.delete_all_scope(),
-                }?;
-                Ok::<_, cuprum_core::hub::HubError>((managed, scope))
-            })
-            .await;
-            ui.delete_busy.set(false);
-            match result {
-                Ok(Ok((managed, scope))) => {
-                    if scope.roots.is_empty() {
-                        ui.notice.set(t!("notice.plugins_empty"));
-                        return;
-                    }
-                    if managed {
-                        ui.notice.set(t!("notice.profile_remove", label = label));
-                    } else {
-                        ui.notice.set(t!(
-                            "notice.delete_scope",
-                            label = label,
-                            files = scope.files,
-                            paths = scope.roots.len()
-                        ));
-                    }
-                    ui.delete_prompt.set(Some(DeletePrompt {
-                        target,
-                        scope,
-                        managed,
-                        drift: None,
-                    }));
-                }
-                Ok(Err(error)) => {
-                    ui.notice
-                        .set(t!("notice.list_failed", label = label, error = error))
-                }
-                Err(error) => ui
-                    .notice
-                    .set(t!("notice.delete_worker_stopped", error = error)),
-            }
-        });
+        self.delete_prompt.set(Some(DeletePrompt {
+            target,
+            drift: None,
+        }));
     }
 
     pub fn confirm_delete(&self) {
@@ -210,7 +132,6 @@ impl Ui {
             return;
         }
         let label = prompt.target.label();
-        let managed = prompt.managed;
         let failure = match &prompt.target {
             DeleteTarget::Mod(item) => t!(
                 "notice.delete_mod_failed",
@@ -218,7 +139,6 @@ impl Ui {
                 path = item.source_path.display().to_string()
             ),
             DeleteTarget::Selected(_) => t!("delete.selection_failed"),
-            DeleteTarget::All => t!("notice.delete_all_failed"),
         };
         self.delete_busy.set(true);
         self.notice.set(t!("notice.deleting", label = label));
@@ -237,7 +157,6 @@ impl Ui {
                     DeleteTarget::Selected(items) => {
                         hub.delete_selected_mods(items, drift.as_deref())
                     }
-                    DeleteTarget::All => hub.delete_all_mods(),
                 }
             })
             .await;
@@ -253,14 +172,10 @@ impl Ui {
             ui.delete_prompt.set(None);
             ui.delete_busy.set(false);
             match result {
-                Ok(Ok(count)) => {
+                Ok(Ok(_)) => {
                     ui.refresh_mods();
                     ui.refresh_bridge_install();
-                    ui.notice.set(if managed {
-                        t!("notice.profile_removed", label = label)
-                    } else {
-                        t!("notice.deleted", count = count)
-                    });
+                    ui.notice.set(t!("notice.profile_removed", label = label));
                 }
                 Ok(Err(error)) => {
                     ui.notice

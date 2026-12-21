@@ -450,6 +450,16 @@ fn update_status(row: &LocalModRow) -> (&'static str, ColorRole) {
 fn row_warnings(z: &Signal<u8>, row: &LocalModRow) -> View {
     let mut warnings = view().flex_col();
     let item = &row.item;
+    if item.thunderstore_deprecated
+        && let Some(id) = item.thunderstore_package.clone()
+    {
+        warnings = warnings.child(pix(
+            move || t!("remote.deprecated_installed", package = id.clone()),
+            10.0,
+            WARN,
+            z,
+        ));
+    }
     if !item.missing_dependencies.is_empty() {
         let list = item.missing_dependencies.join(", ");
         warnings = warnings.child(pix(

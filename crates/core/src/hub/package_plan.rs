@@ -36,7 +36,7 @@ impl Hub {
                 .iter()
                 .any(|(name, guid)| requirement.matches(name, guid.as_deref()))
         });
-        mods::check_requirements(&requirements, installed, None)
+        mods::check_requirements(&requirements, installed)
     }
 
     pub(super) fn stage_download(
@@ -93,7 +93,8 @@ impl Hub {
         let plugins = self.plugins_dir()?;
         let installed_mods = self.scan_mods()?;
         let (mod_id, previous) = self.package_identity(installed, name)?;
-        let provisional_target = package_deployment(&payload.files).target(&mod_id, &plugins);
+        let provisional_target =
+            package_deployment(&payload.files).target(&mod_id, source, &plugins);
         let mut warnings = Vec::new();
         let files = Self::package_files_without_duplicates(
             &payload,
@@ -109,7 +110,7 @@ impl Hub {
             )));
         }
         let deployment = package_deployment(&files);
-        let target = deployment.target(&mod_id, &plugins);
+        let target = deployment.target(&mod_id, source, &plugins);
         let managed_previous = installed
             .filter(|item| self.profile_entry_index(&item.source_path).is_some())
             .map(|item| item.source_path.clone());
@@ -247,17 +248,12 @@ impl Hub {
         installed: Option<&InstalledMod>,
         name: Option<&str>,
     ) -> Result<(String, Option<PathBuf>), HubError> {
-        let managed = if self.generation_active()? {
-            None
-        } else {
-            installed.and_then(|item| self.links.get(&item.source_path))
-        };
         let profile_id = installed.and_then(|item| {
             self.profile_entry_index(&item.source_path)
                 .map(|(_, profile, index)| profile.entries[index].mod_id.clone())
         });
-        let is_managed = managed.is_some() || profile_id.is_some();
-        let mod_id = if let Some(id) = managed.map(|entry| entry.mod_id.clone()).or(profile_id) {
+        let is_managed = profile_id.is_some();
+        let mod_id = if let Some(id) = profile_id {
             id
         } else if let Some(item) = installed {
             let raw = if item.source_path.is_dir() {
@@ -392,12 +388,12 @@ mod tests {
             })
             .to_vec();
         assert_eq!(
-            package_deployment(&files).target("mod", plugins),
+            package_deployment(&files).target("mod", "local", plugins),
             plugins.join("mod")
         );
         files.pop();
         assert_eq!(
-            package_deployment(&files).target("mod", plugins),
+            package_deployment(&files).target("mod", "local", plugins),
             plugins.join("main.dll")
         );
     }

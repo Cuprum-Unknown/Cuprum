@@ -328,7 +328,6 @@ mod tests {
             minimum_version: None,
             installed_version: None,
             kind,
-            entry: None,
         }
     }
 

@@ -21,7 +21,7 @@ mod local_dependency;
 mod migration;
 mod solve;
 mod update;
-pub use dependencies::{DependencyPlan, DependencyState, PlannedDependency};
+use dependencies::DependencyState;
 
 pub(super) const BEPINEX_PACK: &str = "BepInEx-BepInExPack";
 pub(super) const BEPINEX_PACK_VERSION: &str = "5.4.2305";
@@ -207,11 +207,12 @@ impl Hub {
         let mod_id = package.mod_id();
         let deployment =
             profiles::deployment_from_paths(files.iter().filter_map(|file| file.relative.to_str()));
-        let target = deployment.target(&mod_id, &target_root()?);
+        let source = package.source();
+        let target = deployment.target(&mod_id, &source, &target_root()?);
         let plan = PackagePlan {
             mod_id,
             version: version.version_number.clone(),
-            source: package.source(),
+            source,
             dependencies: version.dependencies.clone(),
             target_existed: target.exists(),
             target,
@@ -335,7 +336,7 @@ impl Hub {
         if let Some(previous) = &plan.managed_previous {
             self.check_reverse_plugin_dependencies(previous, &installed, &available)?;
         }
-        let issues = crate::mods::check_requirements(&requirements, &available, None);
+        let issues = crate::mods::check_requirements(&requirements, &available);
         if !issues.is_empty() {
             return Err(HubError::Dependencies(issues));
         }
@@ -523,6 +524,49 @@ fn is_root_plugin(path: &Path) -> bool {
             })
 }
 
+// Only extend the loose root-DLL layout to known data files. A single
+// unsupported member rejects the package instead of silently losing assets.
+fn is_sibling_data(path: &Path) -> bool {
+    let Some(ext) = path.extension().and_then(|ext| ext.to_str()) else {
+        return false;
+    };
+    const DATA: &[&str] = &[
+        "txt",
+        "json",
+        "csv",
+        "tsv",
+        "png",
+        "jpg",
+        "jpeg",
+        "webp",
+        "bmp",
+        "tga",
+        "dds",
+        "wav",
+        "ogg",
+        "mp3",
+        "flac",
+        "assetbundle",
+        "bundle",
+        "assets",
+        "unity3d",
+    ];
+    DATA.iter().any(|allowed| ext.eq_ignore_ascii_case(allowed))
+        && path.parent().is_some_and(|parent| {
+            parent.iter().all(|part| {
+                !part.eq_ignore_ascii_case("plugins")
+                    && !part.eq_ignore_ascii_case("BepInEx")
+                    && !reserved_directory(part)
+            })
+        })
+}
+
+fn reserved_directory(name: &std::ffi::OsStr) -> bool {
+    ["config", "patchers", "core", "monomod", "doorstop_libs"]
+        .iter()
+        .any(|reserved| name.eq_ignore_ascii_case(reserved))
+}
+
 fn plugin_relative(
     path: &Path,
     companions: &BTreeSet<String>,
@@ -535,19 +579,15 @@ fn plugin_relative(
         return Some(path.to_path_buf());
     } else if first.eq_ignore_ascii_case("plugins") {
         1
-    } else if first.eq_ignore_ascii_case("bepinex")
-        && parts
-            .next()?
-            .as_os_str()
-            .to_str()?
-            .eq_ignore_ascii_case("plugins")
-    {
+    } else if first.eq_ignore_ascii_case("bepinex") {
+        if !parts.next()?.as_os_str().eq_ignore_ascii_case("plugins") {
+            return None;
+        }
         2
     } else if !parts.as_path().as_os_str().is_empty()
-        && !["config", "patchers", "core", "monomod", "doorstop_libs"]
-            .iter()
-            .any(|reserved| first.eq_ignore_ascii_case(reserved))
-        && companions.contains(&first.to_lowercase())
+        && !companions.is_empty()
+        && !reserved_directory(first.as_ref())
+        && (companions.contains(&first.to_lowercase()) || is_sibling_data(path))
     {
         roots.insert(0);
         return Some(path.to_path_buf());

@@ -33,6 +33,7 @@ enum Sort {
 #[derive(Clone, Copy)]
 pub(super) struct Browse {
     filter: Signal<RemoteFilter>,
+    show_deprecated: Signal<bool>,
     sort: Signal<Sort>,
     mode: Signal<Mode>,
     page: ResultsPage,
@@ -43,12 +44,14 @@ pub(super) struct Browse {
 
 impl Browse {
     pub fn new(ui: &Ui, search: super::search::Search) -> Self {
+        let show_deprecated = signal(false);
         let filter = signal(RemoteFilter::All);
         let sort = signal(Sort::Catalogue);
         let catalogue = ui.remote_all;
         let settings = ui.settings;
         let results = computed(move || {
             let filter = filter.get();
+            let include_deprecated = show_deprecated.get();
             let adult = settings.with(|s| s.dashboard_show_adult_mods);
             search.with(|hits| {
                 catalogue.with(|rows| {
@@ -56,11 +59,9 @@ impl Browse {
                         .iter()
                         .enumerate()
                         .filter(|(_, row)| {
-                            row.thunderstore.as_ref().is_some_and(|package| {
-                                (adult || !package.has_nsfw_content)
-                                    && filter.matches(row)
-                                    && hits.is_none_or(|h| h.store.contains(&row.key))
-                            })
+                            row.visible_in_store(adult, include_deprecated)
+                                && filter.matches(row)
+                                && hits.is_none_or(|h| h.store.contains(&row.key))
                         })
                         .map(|(i, _)| i)
                         .collect::<Vec<_>>();
@@ -102,6 +103,7 @@ impl Browse {
         });
         Self {
             filter,
+            show_deprecated,
             mode: signal(Mode::Cards),
             sort,
             page,
@@ -122,10 +124,11 @@ pub(super) fn catalogue(ui: &Ui, controls: Controls, wide: Memo<bool>) -> View {
     let settings = ui.settings;
     let selected = computed(move || {
         let id = browse.detail.current()?;
+        let show_deprecated = browse.show_deprecated.get();
         let show_adult = settings.get().dashboard_show_adult_mods;
         all.with(|rows| {
             rows.iter()
-                .find(|row| row.key == id && (show_adult || !row.adult()))
+                .find(|row| row.key == id && row.visible_in_store(show_adult, show_deprecated))
                 .cloned()
         })
     });
@@ -315,6 +318,33 @@ pub(super) fn toolbar(ui: &Ui, browse: Browse) -> View {
                 browse.go_to(0);
             },
         ))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(scaled(&z, 4.0))
+                .child(crate::components::check_cell(
+                    &z,
+                    move || t!("remote.show_deprecated"),
+                    move || {
+                        if browse.show_deprecated.get() {
+                            nsh_core::Checked::True
+                        } else {
+                            nsh_core::Checked::False
+                        }
+                    },
+                    move |_| {
+                        browse.show_deprecated.update(|show| *show = !*show);
+                        browse.go_to(0);
+                    },
+                ))
+                .child(crate::components::pix(
+                    move || t!("remote.show_deprecated"),
+                    11.0,
+                    crate::palette::TEXT,
+                    &z,
+                )),
+        )
         .child(sort_and_view(
             &z,
             choice_items(

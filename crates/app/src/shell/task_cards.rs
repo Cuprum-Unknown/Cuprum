@@ -334,6 +334,11 @@ fn press_action(ui: &Ui, action: TaskAction) {
         TaskAction::CancelJointPreparation => ui
             .joint_cancel
             .store(true, std::sync::atomic::Ordering::Relaxed),
+        TaskAction::ConfirmEnable => ui.confirm_enable(),
+        TaskAction::DismissEnable => {
+            ui.enable_preview.set(None);
+            ui.task_focus.set(None);
+        }
         TaskAction::ApplyJointPreview => ui.apply_joint_upgrade(),
         TaskAction::ApplyJointRollback => ui.apply_joint_rollback(),
         TaskAction::SelectRollback(index) => ui.select_rollback(index),

@@ -14,6 +14,7 @@ fn pkg(name: &str, releases: &[(&str, &[&str])]) -> Package {
         full_name: format!("Test-{name}"),
         owner: "Test".into(),
         has_nsfw_content: false,
+        is_deprecated: false,
         versions: releases
             .iter()
             .map(|(version, deps)| Version {
@@ -231,4 +232,109 @@ fn resolvo_conflicting_identites_and_exact_pins_are_hard_constraints() {
             .version,
         "1.0.0"
     );
+}
+
+#[test]
+fn interactive_retry_requires_an_enabled_provider_and_prefers_a_strict_solution() {
+    let mut profile = base();
+    let root = pkg("Addon", &[("1.0.0", &["Test-B-0.9.0"])]);
+    let preview = |profile: &Profile, catalogue: &[Package]| {
+        solver::preview(universe(
+            profile,
+            catalogue,
+            vec![exact("Test-Addon-1.0.0")],
+            vec![],
+        ))
+    };
+    assert!(
+        preview(&profile, std::slice::from_ref(&root))
+            .unwrap()
+            .can_force_install()
+    );
+    profile.entries.remove(0);
+    profile.entries[0].enabled = false;
+    assert!(preview(&profile, std::slice::from_ref(&root)).is_err());
+    profile.entries.clear();
+    assert!(preview(&profile, &[root]).is_err());
+    let mut packages = catalogue();
+    packages.push(pkg("Addon", &[("1.0.0", &["Test-B-2.0.0"])]));
+    let plan = preview(&base(), &packages).unwrap();
+    assert!(!plan.can_force_install());
+    assert!(
+        plan.dependencies
+            .iter()
+            .all(|edge| matches!(edge.state, DependencyState::Matched { .. }))
+    );
+}
+
+#[test]
+fn consent_follows_only_the_direct_requirement_and_provider_version() {
+    let preview = |before: &Profile, name: &str, version: &str, dependencies: &[&str]| {
+        solver::preview(universe(
+            before,
+            &[pkg(name, &[(version, dependencies)])],
+            vec![exact(&format!("Test-{name}-{version}"))],
+            vec![],
+        ))
+        .unwrap()
+    };
+    let mut initial = Profile::new("Default");
+    let mut provider = installed("C", "2.0.0", &[]);
+    provider.automatic = true;
+    initial.entries.push(provider);
+    let install = preview(&initial, "B", "1.0.0", &["Test-C-1.0.0"]);
+    assert_eq!(install.pending_mismatches().count(), 1);
+    assert!(initial.accepted_mismatches.is_empty());
+    let accepted = install.after;
+    assert!(accepted.orphaned_dependencies().is_empty());
+    let upstream = preview(&accepted, "A", "1.0.0", &["Test-B-1.0.0"]);
+    assert_eq!(upstream.pending_mismatches().count(), 0);
+    let same = preview(&accepted, "B", "1.1.0", &["Test-C-1.0.0"]);
+    assert_eq!(same.pending_mismatches().count(), 0);
+    assert_eq!(same.after.accepted_mismatches, accepted.accepted_mismatches);
+
+    let extra = preview(&accepted, "D", "1.0.0", &["Test-C-1.0.0"]);
+    assert_eq!(extra.pending_mismatches().count(), 1);
+    assert_eq!(
+        extra.pending_mismatches().next().unwrap().dependent,
+        "thunderstore.test-d"
+    );
+    assert_eq!(extra.after.accepted_mismatches.len(), 2);
+    let changed = preview(&accepted, "B", "1.1.0", &["Test-C-1.1.0"]);
+    assert_eq!(changed.pending_mismatches().count(), 1);
+    assert_eq!(changed.after.accepted_mismatches.len(), 1);
+    assert_eq!(
+        changed
+            .after
+            .accepted_mismatches
+            .first()
+            .unwrap()
+            .requirement,
+        "Test-C-1.1.0"
+    );
+    let upgrade = preview(&accepted, "C", "2.1.0", &[]);
+    assert_eq!(upgrade.pending_mismatches().count(), 1);
+    assert_eq!(upgrade.after.accepted_mismatches.len(), 1);
+    assert_eq!(
+        upgrade.after.accepted_mismatches.first().unwrap().installed,
+        "2.1.0"
+    );
+
+    let resolved = preview(&accepted, "B", "1.1.0", &["Test-C-2.0.0"]);
+    assert!(resolved.after.accepted_mismatches.is_empty());
+    let again = preview(&resolved.after, "B", "1.2.0", &["Test-C-1.0.0"]);
+    assert_eq!(again.pending_mismatches().count(), 1);
+
+    let mut disabled = accepted.clone();
+    disabled
+        .entries
+        .iter_mut()
+        .for_each(|entry| entry.enabled = false);
+    disabled.prune_mismatches();
+    assert_eq!(disabled.accepted_mismatches, accepted.accepted_mismatches);
+    disabled
+        .entries
+        .retain(|e| e.source.as_deref() != Some("thunderstore:Test-C"));
+    disabled.prune_mismatches();
+    assert!(disabled.accepted_mismatches.is_empty());
 }

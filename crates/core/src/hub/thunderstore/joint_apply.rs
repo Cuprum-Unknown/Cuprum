@@ -3,18 +3,6 @@ use super::*;
 use crate::transactions::{PackageAction, TransactionPlan};
 
 impl Hub {
-    pub fn apply_thunderstore_transaction(
-        &mut self,
-        confirmed: &TransactionPlan,
-        progress: &mut dyn FnMut(DownloadProgress),
-    ) -> Result<(), HubError> {
-        self.apply_thunderstore_transaction_control(
-            confirmed,
-            progress,
-            &std::sync::atomic::AtomicBool::new(false),
-        )
-    }
-
     pub fn apply_thunderstore_transaction_control(
         &mut self,
         confirmed: &TransactionPlan,
@@ -65,10 +53,9 @@ impl Hub {
         stage(self)?;
         check_cancel(cancel)?;
         self.recheck_joint_plan(package, version, confirmed)?;
-        let mut after = confirmed.after.clone();
-        after.id = before.id.clone();
-        after.active = true;
-        self.publish_v2(Some(&before), &after, || check_cancel(cancel))
+        self.publish_v2(Some(&confirmed.before), &confirmed.after, || {
+            check_cancel(cancel)
+        })
     }
 
     fn recheck_joint_plan(

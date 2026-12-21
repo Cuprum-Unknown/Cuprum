@@ -41,7 +41,7 @@ impl Hub {
                     .as_ref()
                     .filter(|profile| profile.id.as_deref() == Some(id.as_str()))
                     .cloned()
-                    .unwrap_or_else(|| ProfileCatalog::old_profile(&id, &saved))
+                    .unwrap_or_else(|| ProfileCatalog::snapshot_profile(&id, &saved))
             })
             .collect();
         profiles.sort_by(|a, b| a.name.cmp(&b.name));
@@ -78,14 +78,14 @@ impl Hub {
                 ));
             }
         }
-        let entries = if snapshot {
+        let current = if snapshot {
             let current = profiles
                 .iter()
                 .find(|p| p.active)
                 .ok_or_else(|| Error::other("no active profile"))?;
-            ProfileCatalog::entries_from(current)
+            Some(current)
         } else {
-            Vec::new()
+            None
         };
         let id = match existing.and_then(|p| p.id.clone()) {
             Some(id) => id,
@@ -93,8 +93,10 @@ impl Hub {
                 .create_profile(name.to_owned())
                 .map_err(Error::other)?,
         };
-        if overwrite || snapshot {
-            catalog.set_entries(&id, entries).map_err(Error::other)?;
+        if let Some(current) = current {
+            catalog.save_snapshot(&id, current).map_err(Error::other)?;
+        } else if overwrite {
+            catalog.set_entries(&id, Vec::new()).map_err(Error::other)?;
         }
         Ok(())
     }
@@ -172,9 +174,7 @@ pub(super) fn activate_profile_fixture(hub: &Hub, profile: &Profile) {
         .find(|(_, saved)| saved.name == profile.name)
         .map(|(id, _)| id)
         .unwrap_or_else(|| catalog.create_profile(profile.name.clone()).unwrap());
-    catalog
-        .set_entries(&id, ProfileCatalog::entries_from(profile))
-        .unwrap();
+    catalog.save_snapshot(&id, profile).unwrap();
     let runtime_id = catalog
         .build_runtime(&install, &id, &hub.store, None)
         .unwrap();
@@ -243,14 +243,16 @@ fn profile_setup_leaves_existing_data_out_of_the_new_runtime() {
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(file, b"original").unwrap();
     }
-    hub.profiles.save(&Profile::new("Offline")).unwrap();
+    let offline = hub.app_data.join("Profiles/Offline.json");
+    fs::create_dir_all(offline.parent().unwrap()).unwrap();
+    fs::write(&offline, b"untouched").unwrap();
     let original = fs::read(game.join("doorstop_config.ini")).unwrap();
     let plan = hub.preview_profile_setup().unwrap();
     hub.apply_profile_setup(&plan).unwrap();
     let profiles = hub.desktop_profiles().unwrap();
     assert_eq!(profiles.len(), 1);
     assert!(profiles[0].active && profiles[0].entries.is_empty());
-    assert!(hub.profiles.load("Offline").is_some());
+    assert_eq!(fs::read(&offline).unwrap(), b"untouched");
     assert!(hub.store.list().unwrap().is_empty());
     let plugins = hub.plugins_dir().unwrap();
     let runtime = plugins.parent().unwrap();

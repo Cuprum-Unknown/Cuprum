@@ -9,7 +9,7 @@ Cuprum 是 Casualties Unknown 的桌面模组管理器与 Steam 启动器。修�
 | [Nexus、公告、启动与诊断](features/services.md) | C、L、M、N、Q | 社区目录、已授权的 Nexus 下载、主页公告、Steam 启动、日志与诊断。 |
 | [联机与 Bridge](features/multiplayer.md) | R、W | C1、EasyTier 和游戏桥已接线。完整双机、实装插件和 QuickTest 待验收。 |
 | [打包](features/packaging.md) | S | Linux、Windows、macOS 打包入口和发行验证目标。 |
-| [待接入与已移除功能](features/planned.md) | D、H、I、J、K、T、U、V | 收件箱导入、分享码界面、受保护资源、备份界面、皮肤预览，以及已移除的旧 GitHub 清单等功能。 |
+| [待接入与已移除功能](features/planned.md) | D、H、I、J、K、T、U、V | 收件箱导入、受保护资源、备份界面、皮肤预览，以及已移除的 CUH1 分享码与旧 GitHub 清单等功能。 |
 | [应用数据布局](features/data-layout.md) | — | Store、档案、账本、续装记录、缓存和日志的现行路径。 |
 
 ## 接手入口

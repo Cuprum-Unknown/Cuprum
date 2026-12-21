@@ -44,32 +44,6 @@ fn add_profile(used: &mut BTreeSet<(String, String)>, profile: &Profile) {
 }
 
 impl Hub {
-    fn gc_roots_path(&self) -> PathBuf {
-        self.app_data.join("Deployment-roots.json")
-    }
-
-    fn recorded_game_roots(&self) -> Result<BTreeSet<PathBuf>, HubError> {
-        let path = self.gc_roots_path();
-        match fs::symlink_metadata(&path) {
-            Ok(metadata) if !crate::paths::is_link(&metadata) && metadata.is_file() => Ok(
-                serde_json::from_slice(&fs::read(&path).map_err(HubError::Io)?)?,
-            ),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(BTreeSet::new()),
-            Err(e) => Err(HubError::Io(e)),
-            _ => Err(error("Invalid deployment roots registry")),
-        }
-    }
-
-    pub(super) fn remember_deployment_root(&self, game: &Path) -> Result<(), HubError> {
-        let mut roots = self.recorded_game_roots()?;
-        let game = game.canonicalize().map_err(HubError::Io)?;
-        if roots.insert(game) {
-            crate::atomic::replace(&self.gc_roots_path(), &serde_json::to_vec(&roots)?)
-                .map_err(HubError::Io)?;
-        }
-        Ok(())
-    }
-
     fn gc_references(&self) -> Result<GcReferences, HubError> {
         self.check_pending_install()?;
         if !self.settings.store_path.trim().is_empty() {
@@ -82,7 +56,7 @@ impl Hub {
         if self.game_running()? {
             return Err(HubError::GameRunning);
         }
-        let mut roots = self.recorded_game_roots()?;
+        let mut roots = BTreeSet::new();
         roots.insert(game.canonicalize().map_err(HubError::Io)?);
         let mut used = BTreeSet::new();
         for set in self.localization_ledger()?.values() {
@@ -92,66 +66,18 @@ impl Hub {
         }
         let catalog = self.profile_catalog();
         let state = catalog.load()?;
-        for (id, profile) in &state.profiles {
-            add_profile(
-                &mut used,
-                &crate::profiles::catalog::ProfileCatalog::old_profile(id, profile),
-            );
-        }
-        let legacy = self.app_data.join("Profiles");
-        match legacy.symlink_metadata() {
-            Ok(meta) if meta.is_dir() && !crate::paths::is_link(&meta) => {
-                for item in fs::read_dir(&legacy).map_err(HubError::Io)? {
-                    let path = item.map_err(HubError::Io)?.path();
-                    if path
-                        .extension()
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
-                    {
-                        let profile: Profile = crate::profiles::generations::read_json(&path)?;
-                        add_profile(&mut used, &profile);
-                    }
-                }
+        for profile in state.profiles.values() {
+            for entry in &profile.entries {
+                used.insert((
+                    entry.mod_id.to_ascii_lowercase(),
+                    entry.version.to_ascii_lowercase(),
+                ));
             }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
-            _ => return Err(error("Invalid legacy profiles directory")),
         }
         for (installation, record) in &state.installations {
             roots.insert(record.game_root.canonicalize().map_err(HubError::Io)?);
             for (_, runtime) in catalog.all_runtimes(installation)? {
                 add_profile(&mut used, runtime.profile());
-            }
-        }
-        let links = LinkIndex::load(&self.app_data);
-        links.check_loaded().map_err(HubError::Io)?;
-        for (path, entry) in links.entries() {
-            used.insert((
-                entry.mod_id.to_ascii_lowercase(),
-                entry.version.to_ascii_lowercase(),
-            ));
-            let plugin = Path::new(path)
-                .parent()
-                .ok_or_else(|| error("Invalid legacy link target"))?;
-            let loader = plugin
-                .parent()
-                .ok_or_else(|| error("Invalid legacy link target"))?;
-            if plugin
-                .file_name()
-                .is_none_or(|name| !name.eq_ignore_ascii_case("plugins"))
-                || loader
-                    .file_name()
-                    .is_none_or(|name| !name.eq_ignore_ascii_case("bepinex"))
-            {
-                return Err(error(format!("Unknown legacy deployment root: {path}")));
-            }
-            let root = loader
-                .parent()
-                .ok_or_else(|| error("Invalid legacy deployment root"))?;
-            roots.insert(root.canonicalize().map_err(HubError::Io)?);
-        }
-        for root in &roots {
-            let deployment = GenerationStore::open(root)?;
-            for generation in deployment.all_generations()? {
-                add_profile(&mut used, generation.profile());
             }
         }
         Ok((roots.into_iter().collect(), used))
@@ -289,7 +215,6 @@ mod tests {
             ..Default::default()
         });
         fs::write(plugins.join("Sample.dll"), b"content").unwrap();
-        hub.profiles.save(&profile).unwrap();
         crate::hub::profile_catalog::activate_profile_fixture(&hub, &profile);
         let before = hub.desktop_profile("Test").unwrap();
         let mut after = before.clone();
@@ -303,20 +228,20 @@ mod tests {
             enabled: false,
             ..Default::default()
         });
-        hub.profiles.save(&other).unwrap();
-        let second_game = root.join("other-game");
-        fs::create_dir_all(second_game.join("BepInEx/plugins")).unwrap();
-        let mut second_profile = hub.profiles.prepare_generation_profile("Other").unwrap();
-        second_profile.entries = vec![crate::profiles::ProfileEntry {
+        let catalog = hub.profile_catalog();
+        let other_id = catalog.create_imported_profile(&other).unwrap();
+        let mut second = Profile::new("Second");
+        second.entries.push(crate::profiles::ProfileEntry {
             mod_id: "other-game".into(),
             version: "1".into(),
             ..Default::default()
-        }];
-        GenerationStore::open(&second_game)
-            .unwrap()
-            .build(&second_profile, &hub.store)
-            .unwrap();
-        hub.remember_deployment_root(&second_game).unwrap();
+        });
+        let first_game = hub.settings.game_path.clone();
+        let second_game = root.join("second-game");
+        fs::create_dir(&second_game).unwrap();
+        hub.settings.game_path = second_game.to_string_lossy().into_owned();
+        crate::hub::profile_catalog::activate_profile_fixture(&hub, &second);
+        hub.settings.game_path = first_game;
         fs::write(
             hub.store
                 .resolve("modified", "1")
@@ -334,15 +259,42 @@ mod tests {
             enabled: false,
             ..Default::default()
         });
-        hub.profiles.save(&other).unwrap();
+        catalog
+            .set_entries(
+                &other_id,
+                crate::profiles::catalog::ProfileCatalog::entries_from(&other),
+            )
+            .unwrap();
         assert!(hub.apply_store_gc(&preview).is_err());
         let preview = hub.preview_store_gc().unwrap();
         assert_eq!(preview.candidates.len(), 1);
-        let corrupt = hub.app_data.join("Profiles/Corrupt.json");
+        let corrupt = hub.app_data.join("Profiles-v2.json");
+        let saved = fs::read(&corrupt).unwrap();
         fs::write(&corrupt, b"invalid").unwrap();
         assert!(hub.apply_store_gc(&preview).is_err());
-        fs::remove_file(corrupt).unwrap();
-        let receipt = hub.app_data.join("Joint-deployment.json");
+        fs::write(corrupt, saved).unwrap();
+        for name in [
+            "Joint-deployment.json",
+            "Links.json",
+            "Deployment-roots.json",
+        ] {
+            fs::write(hub.app_data.join(name), b"untouched").unwrap();
+        }
+        let old = hub.app_data.join("Profiles/Old.json");
+        fs::create_dir_all(old.parent().unwrap()).unwrap();
+        fs::write(
+            &old,
+            br#"{"name":"Old","entries":[{"modId":"unused","version":"1"}]}"#,
+        )
+        .unwrap();
+        assert!(!hub.joint_recovery_pending());
+        hub.recover_joint_transaction().unwrap();
+        assert_eq!(
+            fs::read(hub.app_data.join("Joint-deployment.json")).unwrap(),
+            b"untouched"
+        );
+        assert_eq!(hub.preview_store_gc().unwrap(), preview);
+        let receipt = hub.app_data.join("Toggle-v2.json");
         fs::write(&receipt, b"pending").unwrap();
         assert!(hub.apply_store_gc(&preview).is_err());
         fs::remove_file(receipt).unwrap();

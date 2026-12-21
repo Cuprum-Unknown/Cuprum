@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::generations::{
     at, history, invalid, lock_file, new_id, read_json, require_directory, runtime_image, valid_id,
 };
-use super::{Profile, ProfileEntry, ProfileError, is_valid_name};
+use super::{DependencyException, Profile, ProfileEntry, ProfileError, is_valid_name};
 use crate::{atomic, paths, store::Store};
 
 const VERSION: u32 = 2;
@@ -22,6 +22,8 @@ const FILE: &str = "Profiles-v2.json";
 pub struct ProfileV2 {
     pub name: String,
     pub entries: Vec<ModVersion>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub accepted_mismatches: BTreeSet<DependencyException>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -177,6 +179,7 @@ impl ProfileCatalog {
     pub fn create_profile(&self, name: String) -> Result<String, ProfileError> {
         self.update(|state| {
             let profile = ProfileV2 {
+                accepted_mismatches: BTreeSet::new(),
                 name,
                 entries: Vec::new(),
             };
@@ -190,6 +193,7 @@ impl ProfileCatalog {
     pub(crate) fn create_imported_profile(&self, input: &Profile) -> Result<String, ProfileError> {
         self.update(|state| {
             let profile = ProfileV2 {
+                accepted_mismatches: BTreeSet::new(),
                 name: input.name.clone(),
                 entries: Self::entries_from(input),
             };
@@ -220,12 +224,30 @@ impl ProfileCatalog {
     }
 
     pub fn set_entries(&self, id: &str, entries: Vec<ModVersion>) -> Result<(), ProfileError> {
+        self.save_entries(id, entries, BTreeSet::new())
+    }
+
+    pub(crate) fn save_snapshot(&self, id: &str, input: &Profile) -> Result<(), ProfileError> {
+        self.save_entries(
+            id,
+            Self::entries_from(input),
+            input.accepted_mismatches.clone(),
+        )
+    }
+
+    fn save_entries(
+        &self,
+        id: &str,
+        entries: Vec<ModVersion>,
+        exceptions: BTreeSet<DependencyException>,
+    ) -> Result<(), ProfileError> {
         self.update(|state| {
             let profile = state
                 .profiles
                 .get_mut(id)
                 .ok_or_else(|| unknown("profile", id))?;
             profile.entries = entries;
+            profile.accepted_mismatches = exceptions;
             validate_profile(profile)
         })
     }
@@ -279,9 +301,12 @@ impl ProfileCatalog {
             .collect()
     }
 
-    pub(crate) fn old_profile(id: &str, profile: &ProfileV2) -> Profile {
+    pub fn snapshot_profile(id: &str, profile: &ProfileV2) -> Profile {
         let mut input = Profile::new(&profile.name);
         input.id = Some(id.to_owned());
+        input
+            .accepted_mismatches
+            .clone_from(&profile.accepted_mismatches);
         input.entries = profile
             .entries
             .iter()
@@ -293,7 +318,6 @@ impl ProfileCatalog {
                 automatic: entry.automatic,
                 dependencies: entry.dependencies.clone(),
                 cur: entry.cur.clone(),
-                link: None,
             })
             .collect();
         input
@@ -460,7 +484,7 @@ impl ProfileCatalog {
             .profiles
             .get(profile_id)
             .ok_or_else(|| unknown("profile", profile_id))?;
-        let input = Self::old_profile(profile_id, profile);
+        let input = Self::snapshot_profile(profile_id, profile);
         self.build_snapshot(
             installation_id,
             &install.game_root,

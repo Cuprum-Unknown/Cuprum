@@ -35,15 +35,6 @@ impl Hub {
         })
     }
 
-    pub fn preview_cur_transaction(
-        &self,
-        index: &Index,
-        id: &str,
-        version: &str,
-    ) -> Result<TransactionPlan, HubError> {
-        self.preview_cur_with(id, version, |_| Ok(index))
-    }
-
     fn preview_cur_with<I: Borrow<Index>>(
         &self,
         id: &str,
@@ -103,6 +94,7 @@ impl Hub {
         let mut external = std::collections::BTreeMap::new();
         for edge in &current.dependencies {
             if edge.requirement.starts_with(PREFIX)
+                || matches!(edge.state, DependencyState::VersionMismatch { .. })
                 || matches!(
                     edge.state,
                     DependencyState::Matched { .. } | DependencyState::ExternalVerified { .. }
@@ -128,7 +120,7 @@ impl Hub {
             &self.catalogs.identities,
         )
         .map_err(HubError::Plan)?;
-        let mut plan = solver::solve(&universe).map_err(HubError::DependencyResolution)?;
+        let mut plan = solver::preview(universe).map_err(HubError::DependencyResolution)?;
         plan.request = Some((id.to_owned(), version.to_owned()));
         for change in &plan.changes {
             if !matches!(
@@ -253,7 +245,7 @@ impl Hub {
         );
         let mod_id = package.store_id();
         let plan = PackagePlan {
-            target: deployment.target(&mod_id, &target_root()?),
+            target: deployment.target(&mod_id, &package.id, &target_root()?),
             target_existed: false,
             previous: None,
             managed_previous: None,

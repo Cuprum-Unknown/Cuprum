@@ -48,7 +48,7 @@ fn missing_invalid_or_wrong_version_cache_stops_export() {
     let p = Pair::new(SOURCE);
     let check = || {
         assert!(matches!(
-            p.sender.plan_cupkg_export("Example", &p.package, &[]),
+            p.sender.plan_cupkg_with_translations("Example", &p.package, &[], &[]),
             Err(HubError::CupkgReleaseUnavailable(release)) if release == "Example-TestMod@1.2.3"
         ));
         assert!(!p.package.exists());
@@ -70,11 +70,11 @@ fn confirmation_rechecks_the_dependency_snapshot() {
     cache(&p, "1.2.3", &[]);
     let plan = p
         .sender
-        .plan_cupkg_export("Example", &p.package, &[])
+        .plan_cupkg_with_translations("Example", &p.package, &[], &[])
         .unwrap();
     cache(&p, "1.2.3", &[HOST]);
     assert!(matches!(
-        p.sender.apply_cupkg(&plan),
+        p.sender.apply_cupkg_controlled(&plan, None),
         Err(HubError::Profile(ProfileError::PlanChanged))
     ));
     assert!(!p.package.exists());
@@ -93,7 +93,7 @@ fn refuses_to_replace_conflicting_versions_and_reports_both_sides() {
         .unwrap();
     cache(&p, "1.2.3", &[HOST]);
     assert!(matches!(
-        p.sender.plan_cupkg_export("Conflict", &p.package, &[]),
+        p.sender.plan_cupkg_with_translations("Conflict", &p.package, &[], &[]),
         Err(HubError::CupkgDependencyMismatch { release, missing, extra })
             if release == "Example-TestMod@1.2.3" && missing == [HOST] && extra == [old]
     ));

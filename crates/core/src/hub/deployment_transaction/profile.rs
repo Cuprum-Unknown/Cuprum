@@ -6,6 +6,7 @@ impl Hub {
         Ok(self.active_runtime(false)?.is_some())
     }
 
+    #[cfg(test)]
     pub(in crate::hub) fn apply_generation_profile_change(
         &self,
         expected_before: &Profile,
@@ -101,6 +102,7 @@ impl Hub {
         } else {
             after.entries.push(entry);
         }
+        after.prune_mismatches();
         self.apply_generation_profile_change_locked(&before, &after)?;
         let plugins = self.plugins_dir()?;
         let target = profiles::entry_target(
@@ -229,7 +231,7 @@ impl Hub {
                 requirements
             })
             .collect::<Vec<_>>();
-        let issues = crate::mods::check_requirements(&requirements, &mods, None);
+        let issues = crate::mods::check_requirements(&requirements, &mods);
         if !issues.is_empty() {
             return Err(HubError::Dependencies(issues));
         }
@@ -266,6 +268,9 @@ impl Hub {
             }
         }
         for edge in &plan.dependencies {
+            if plan.accepts_mismatch(edge) {
+                continue;
+            }
             if matches!(
                 edge.state,
                 DependencyState::Matched { .. } | DependencyState::ExternalVerified { .. }

@@ -138,6 +138,20 @@ fn marker_failure_after_doorstop_commit_keeps_the_new_runtime_and_retries() {
 }
 
 #[test]
+fn toggle_defers_unrelated_hash_but_still_checks_structure() {
+    let mut f = Fixture::new("toggle-scope");
+    let plugins = f.plugins();
+    let item = mods::build_mod(&plugins.join("one"), &[]).unwrap();
+    let extra = plugins.join("two/extra.dll");
+    fs::write(&extra, b"extra").unwrap();
+    assert!(f.hub.set_mod_enabled(&item, false).is_err());
+    fs::remove_file(extra).unwrap();
+    fs::write(plugins.join("two/defaults/base.txt"), b"edit").unwrap();
+    assert_eq!(f.hub.set_mod_enabled(&item, false).unwrap(), 1);
+    assert!(f.hub.active_runtime(true).is_err());
+}
+
+#[test]
 fn toggles_reuse_files_and_carry_data_through_update_uninstall_and_rollback() {
     let mut f = Fixture::new("runtime-data");
     let first = f.plugins();

@@ -1,9 +1,7 @@
 //! Cuprum domain logic. No UI, no window state, no nsh dependency.
 
 mod atomic;
-mod legacy_package_deployment;
 
-pub mod adopt;
 pub mod bridge;
 pub mod catalogs;
 pub mod cur;
@@ -16,7 +14,6 @@ pub mod launch;
 pub mod links;
 pub mod logs;
 pub mod metadata;
-pub mod modlist;
 pub mod mods;
 pub mod multiplayer;
 pub mod network;

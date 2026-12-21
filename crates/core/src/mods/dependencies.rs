@@ -1,9 +1,8 @@
-//! Match declared dependencies against installed mods and the manifest.
+//! Match declared dependencies against installed mods.
 
 use std::collections::BTreeSet;
 
 use crate::catalogs::DependencyRequirement;
-use crate::sources::{SourceEntry, SourceManifest};
 use crate::version::HubVersion;
 
 use super::InstalledMod;
@@ -20,13 +19,11 @@ pub struct DependencyIssue {
     pub minimum_version: Option<String>,
     pub installed_version: Option<String>,
     pub kind: IssueKind,
-    pub entry: Option<SourceEntry>,
 }
 
 pub(crate) fn check_requirements(
     requirements: &[DependencyRequirement],
     installed: &[InstalledMod],
-    manifest: Option<&SourceManifest>,
 ) -> Vec<DependencyIssue> {
     let mut issues = Vec::new();
     let mut seen = BTreeSet::new();
@@ -69,7 +66,6 @@ pub(crate) fn check_requirements(
             minimum_version: requirement.minimum_version.clone(),
             installed_version,
             kind,
-            entry: source_for(requirement, manifest),
         });
     }
     issues
@@ -81,7 +77,7 @@ pub(crate) fn missing_labels(
     ignored: &[String],
 ) -> Vec<String> {
     let mut labels = Vec::new();
-    for issue in check_requirements(requirements, active, None) {
+    for issue in check_requirements(requirements, active) {
         if ignored
             .iter()
             .any(|name| crate::catalogs::names_match(name, &issue.name))
@@ -126,44 +122,6 @@ fn format_label(name: &str, minimum: Option<&str>) -> String {
     }
 }
 
-fn source_for(
-    requirement: &DependencyRequirement,
-    manifest: Option<&SourceManifest>,
-) -> Option<SourceEntry> {
-    let manifest = manifest?;
-    manifest
-        .entries
-        .iter()
-        .find(|entry| {
-            if let Some(guid) = requirement.guid.as_deref() {
-                if entry
-                    .matcher
-                    .guid
-                    .as_deref()
-                    .is_some_and(|value| crate::catalogs::names_match(value, guid))
-                {
-                    return true;
-                }
-                if crate::catalogs::names_match(&entry.name, guid)
-                    || entry
-                        .matcher
-                        .name
-                        .iter()
-                        .any(|value| crate::catalogs::names_match(value, guid))
-                {
-                    return true;
-                }
-            }
-            crate::catalogs::names_match(&entry.name, &requirement.name)
-                || entry
-                    .matcher
-                    .name
-                    .iter()
-                    .any(|value| crate::catalogs::names_match(value, &requirement.name))
-        })
-        .cloned()
-}
-
 fn version_less(installed: &str, minimum: &str) -> Option<bool> {
     let installed = parse_version(installed)?;
     let minimum = parse_version(minimum)?;
@@ -198,8 +156,6 @@ fn parse_version(value: &str) -> Option<HubVersion> {
 mod tests {
     use super::*;
     use crate::mods::ModStatus;
-    use crate::sources::{Matcher, Repo};
-    use chrono::Utc;
     use std::path::PathBuf;
 
     fn requirement(name: &str, minimum: Option<&str>) -> DependencyRequirement {
@@ -213,6 +169,7 @@ mod tests {
     fn installed(name: &str, version: Option<&str>, guid: Option<&str>) -> InstalledMod {
         InstalledMod {
             thunderstore_package: None,
+            thunderstore_deprecated: false,
             name: name.to_owned(),
             installed_version: version.map(str::to_owned),
             assembly_version: None,
@@ -235,43 +192,6 @@ mod tests {
         }
     }
 
-    fn manifest_entry(name: &str, guid: Option<&str>) -> SourceEntry {
-        SourceEntry {
-            nexus_id: None,
-            name: name.to_owned(),
-            repo: Repo::parse("owner/repo").expect("repo"),
-            matcher: Matcher {
-                guid: guid.map(str::to_owned),
-                ..Matcher::default()
-            },
-            asset: None,
-            notes: None,
-            depends: Vec::new(),
-        }
-    }
-
-    fn manifest(entry: SourceEntry) -> SourceManifest {
-        SourceManifest {
-            generated_at: Utc::now(),
-            entries: vec![entry],
-            skipped: Vec::new(),
-        }
-    }
-
-    #[test]
-    fn missing_requirement_reports_a_manifest_entry() {
-        let entry = manifest_entry("ScavLib", Some("Starfi5h.ScavLib"));
-        let source = manifest(entry);
-        let issues = check_requirements(&[requirement("ScavLib", None)], &[], Some(&source));
-        assert_eq!(issues.len(), 1);
-        assert_eq!(issues[0].kind, IssueKind::Missing);
-        assert_eq!(
-            issues[0].entry.as_ref().map(|item| item.name.as_str()),
-            Some("ScavLib")
-        );
-        assert!(issues[0].installed_version.is_none());
-    }
-
     #[test]
     fn optional_and_satisfied_requirements_are_ignored() {
         let mut optional = requirement("MissingOptional", None);
@@ -280,7 +200,6 @@ mod tests {
         let issues = check_requirements(
             &[optional, requirement("ScavLib", Some("1.0.0"))],
             &[present],
-            None,
         );
         assert!(issues.is_empty());
     }
@@ -290,7 +209,6 @@ mod tests {
         let issues = check_requirements(
             &[requirement("ScavLib", Some("1.2.0"))],
             &[installed("ScavLib", Some("1.0.0"), None)],
-            None,
         );
         assert_eq!(issues.len(), 1);
         assert_eq!(issues[0].kind, IssueKind::Outdated);
@@ -302,7 +220,7 @@ mod tests {
     fn disabled_dependency_counts_as_missing() {
         let mut disabled = installed("ScavLib", Some("1.0.0"), None);
         disabled.disabled = true;
-        let issues = check_requirements(&[requirement("ScavLib", None)], &[disabled], None);
+        let issues = check_requirements(&[requirement("ScavLib", None)], &[disabled]);
         assert_eq!(
             issues.first().map(|issue| issue.kind),
             Some(IssueKind::Missing)
@@ -317,7 +235,7 @@ mod tests {
             ..DependencyRequirement::default()
         };
         let installed = installed("Renamed ScavLib", Some("1.0.0"), Some("{starfi5h.scavlib}"));
-        assert!(check_requirements(&[requirement], &[installed], None).is_empty());
+        assert!(check_requirements(&[requirement], &[installed]).is_empty());
     }
 
     #[test]
@@ -329,13 +247,13 @@ mod tests {
         };
         let other = installed("ScavLib", Some("1.0.0"), Some("Someone.Else"));
         assert_eq!(
-            check_requirements(std::slice::from_ref(&requirement), &[other], None)
+            check_requirements(std::slice::from_ref(&requirement), &[other])
                 .first()
                 .map(|issue| issue.kind),
             Some(IssueKind::Missing)
         );
         let no_guid = installed("ScavLib", Some("1.0.0"), None);
-        assert!(check_requirements(&[requirement], &[no_guid], None).is_empty());
+        assert!(check_requirements(&[requirement], &[no_guid]).is_empty());
     }
 
     #[test]

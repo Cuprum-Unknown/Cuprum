@@ -1,8 +1,8 @@
 # 旧 GitHub 来源格式与离线兼容
 
-职责：把外部维护的清单（仓库列表）解析成可校验条目，判断它匹配哪个已安装模组，并保存清单缓存。解析与缓存不联网；HTTP 拉取只在 `Hub`（经 `core::network`）。
+仅离线解析和匹配历史清单。
 
-`sources/repo.rs` 校验仓库标识，`sources/manifest.rs` 校验清单并处理本地清单读取，`sources/matching.rs` 匹配单条模组身份，`sources/resolution.rs` 负责在候选条目和来源之间选优。
+`sources/repo.rs` 校验仓库标识，`sources/manifest.rs` 校验清单并处理本地清单读取，`sources/matching.rs` 匹配单条模组身份。
 
 输入：清单 JSON 文本。输出：`SourceManifest`（entries + skipped）。
 

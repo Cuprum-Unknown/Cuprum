@@ -9,37 +9,25 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use super::deployment::directory_name;
 use super::{Deployment, Profile, ProfileError, is_valid_name, verified_deployment_source};
 use crate::store::{self, Store, StoreEntry, StoreFile};
 use crate::{links, mods, paths};
 
-mod activation;
 mod delete_drift;
 pub(crate) use delete_drift::FileDrift;
 pub(crate) mod history;
-#[cfg(windows)]
-mod junction;
 mod mutable;
 pub(crate) use mutable::is_resource;
 mod runtime_data;
 pub mod runtime_image;
-pub(crate) mod toggle;
-pub use activation::MigrationPreview;
-pub(crate) use activation::{OriginalEntry, collect_original};
-
 #[cfg(test)]
 mod tests;
+pub(crate) mod toggle;
 
-const DIRECTORY: &str = ".cuprum-deployments";
-const PLUGINS: &str = "plugins";
 const MANIFEST: &str = "generation.json";
+const PLUGINS: &str = "plugins";
 const VERSION: u32 = 1;
-
-#[derive(Debug)]
-pub struct GenerationStore {
-    game: PathBuf,
-    loader: PathBuf,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -82,233 +70,62 @@ impl Generation {
     }
 }
 
-impl GenerationStore {
-    pub fn open(game: &Path) -> Result<Self, ProfileError> {
-        let game = at(game, game.canonicalize())?;
-        let loader = paths::resolve_child(&game, "BepInEx");
-        require_directory(&loader)?;
-        Ok(Self { game, loader })
-    }
+pub(crate) fn preview_plugins<'a>(
+    profile: &Profile,
+    store_for: impl Fn(&crate::profiles::ProfileEntry) -> &'a Store,
+    plugins: &Path,
+) -> Result<(), ProfileError> {
+    let generation = stage_plugins(profile, store_for, &new_id("generation"), plugins)?;
+    verify_plugins(plugins, &generation.units, profile)?;
+    Ok(())
+}
 
-    pub fn build(&self, profile: &Profile, store: &Store) -> Result<Generation, ProfileError> {
-        require_identity(profile)?;
-        let _lock = self.lock()?;
-        let active = self.active_id()?;
-        if let Some(id) = &active {
-            self.ensure_mutable_saved(id)?;
+fn stage_plugins<'a>(
+    profile: &Profile,
+    store_for: impl Fn(&crate::profiles::ProfileEntry) -> &'a Store,
+    id: &str,
+    plugins: &Path,
+) -> Result<Generation, ProfileError> {
+    at(plugins, fs::create_dir(plugins))?;
+    let mut targets = BTreeSet::new();
+    let mut mods = BTreeSet::new();
+    let mut units = Vec::new();
+    for entry in profile.entries.iter().filter(|entry| entry.enabled) {
+        if !mods.insert(entry.mod_id.to_ascii_lowercase()) {
+            return Err(ProfileError::DuplicateMod(entry.mod_id.clone()));
         }
-        let id = new_id("generation");
-        let staging = self.root().join(format!(".{id}.staging"));
-        at(&staging, fs::create_dir(&staging))?;
-        let result = self
-            .build_into(profile, store, &id, &staging, active.is_some())
-            .and_then(|generation| {
-                if let Some(active) = &active {
-                    self.reject_occupied_targets(active, &generation)?;
-                }
-                Ok(generation)
-            });
-        if result.is_err() {
-            let _ = fs::remove_dir_all(&staging);
-        }
-        result
-    }
-
-    /// A file the current deployment does not deploy may sit anywhere in Plugins, but it may
-    /// not occupy a target the new generation would take over.
-    fn reject_occupied_targets(&self, active: &str, next: &Generation) -> Result<(), ProfileError> {
-        let plugins = self.generation_path(active)?.join(PLUGINS);
-        let current = self.read_generation(active)?;
-        let ours: BTreeSet<String> = current
-            .units
-            .iter()
-            .map(|unit| unit.target.to_lowercase())
-            .collect();
-        for unit in &next.units {
-            let target = plugins.join(&unit.target);
-            if !ours.contains(&unit.target.to_lowercase()) && fs::symlink_metadata(&target).is_ok()
-            {
-                return Err(ProfileError::OccupiedTarget(target));
-            }
-        }
-        Ok(())
-    }
-
-    fn build_into(
-        &self,
-        profile: &Profile,
-        store: &Store,
-        id: &str,
-        staging: &Path,
-        shared_resources: bool,
-    ) -> Result<Generation, ProfileError> {
-        let plugins = staging.join(PLUGINS);
-        let generation = self.stage_plugins(profile, |_| store, id, &plugins, shared_resources)?;
-        verify_plugins(&plugins, &generation.units, &generation.profile)?;
-        generation.write_manifest(&staging.join(MANIFEST))?;
-        let ready = self.generation_path(id)?;
-        require_absent(&ready)?;
-        at(&ready, fs::rename(staging, &ready))?;
-        sync_directory(&self.root());
-        Ok(generation)
-    }
-
-    pub(crate) fn preview_plugins<'a>(
-        &self,
-        profile: &Profile,
-        store_for: impl Fn(&crate::profiles::ProfileEntry) -> &'a Store,
-        plugins: &Path,
-    ) -> Result<(), ProfileError> {
-        let generation =
-            self.stage_plugins(profile, store_for, &new_id("generation"), plugins, false)?;
-        verify_plugins(plugins, &generation.units, profile)?;
-        Ok(())
-    }
-
-    fn stage_plugins<'a>(
-        &self,
-        profile: &Profile,
-        store_for: impl Fn(&crate::profiles::ProfileEntry) -> &'a Store,
-        id: &str,
-        plugins: &Path,
-        shared_resources: bool,
-    ) -> Result<Generation, ProfileError> {
-        at(plugins, fs::create_dir(plugins))?;
-        let mut targets = BTreeSet::new();
-        let mut mods = BTreeSet::new();
-        let mut units = Vec::new();
-        for entry in profile.entries.iter().filter(|entry| entry.enabled) {
-            if !mods.insert(entry.mod_id.to_ascii_lowercase()) {
-                return Err(ProfileError::DuplicateMod(entry.mod_id.clone()));
-            }
-            let store = store_for(entry);
-            if let Some(source) = &entry.source
-                && !store
-                    .read_entry(&entry.mod_id, &entry.version)
-                    .is_some_and(|manifest| &manifest.source == source)
-            {
-                return Err(invalid(
-                    store.root(),
-                    "profile source differs from Store manifest",
-                ));
-            }
-            let (mut unit, source) = deployment_unit(store, &entry.mod_id, &entry.version)?;
-            let target = plugins.join(&unit.target);
-            if !targets.insert(unit.target.to_lowercase()) {
-                return Err(ProfileError::DuplicateTarget(target));
-            }
-            if mutable::is_resource(entry) && shared_resources {
-                self.link_mutable(profile, &mut unit, &source, &target)?;
-            } else if unit.directory {
-                links::copy_tree(&source, &target)?;
-            } else {
-                links::copy_file(&source, &target)?;
-            }
-            units.push(unit);
-        }
-
-        let mut profile = profile.clone();
-        profile.active = false;
-        Ok(Generation {
-            format_version: VERSION,
-            id: id.to_owned(),
-            profile,
-            units,
-        })
-    }
-
-    pub fn verify(&self, id: &str) -> Result<Generation, ProfileError> {
-        let value = self.read_generation(id)?;
-        verify_plugins(
-            &self.generation_path(id)?.join(PLUGINS),
-            &value.units,
-            &value.profile,
-        )?;
-        Ok(value)
-    }
-
-    pub fn history(&self, profile: &Profile) -> Result<Vec<Generation>, ProfileError> {
-        require_identity(profile)?;
-        Ok(self
-            .all_generations()?
-            .into_iter()
-            .filter(|generation| generation.profile.id == profile.id)
-            .collect())
-    }
-
-    pub(crate) fn all_generations(&self) -> Result<Vec<Generation>, ProfileError> {
-        let root = self.root();
-        match fs::symlink_metadata(&root) {
-            Ok(_) => require_directory(&root)?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(error) => return at(&root, Err(error)),
-        }
-        let mut generations = Vec::new();
-        for entry in at(&root, fs::read_dir(&root))? {
-            let entry = at(&root, entry)?;
-            if let Ok(id) = entry.file_name().into_string()
-                && valid_id(&id, "generation")
-            {
-                let generation = self.read_generation(&id)?;
-                generations.push(generation);
-            }
-        }
-        generations.sort_by(|left, right| right.id.cmp(&left.id));
-        Ok(generations)
-    }
-
-    fn read_generation(&self, id: &str) -> Result<Generation, ProfileError> {
-        require_directory(&self.root())?;
-        let directory = self.generation_path(id)?;
-        require_directory(&directory)?;
-        let manifest = directory.join(MANIFEST);
-        let value: Generation = read_json(&manifest)?;
-        if value.format_version != VERSION || value.id != id {
-            return Err(invalid(
-                &manifest,
-                "unsupported or mismatched deployment manifest",
-            ));
-        }
-        require_identity(&value.profile)?;
-        if !value
-            .profile
-            .entries
-            .iter()
-            .filter(|entry| entry.enabled)
-            .map(|entry| (&entry.mod_id, &entry.version))
-            .eq(value.units.iter().map(|unit| (&unit.mod_id, &unit.version)))
+        let store = store_for(entry);
+        if let Some(source) = &entry.source
+            && !store
+                .read_entry(&entry.mod_id, &entry.version)
+                .is_some_and(|manifest| &manifest.source == source)
         {
             return Err(invalid(
-                &manifest,
-                "deployment units do not match the profile",
+                store.root(),
+                "profile source differs from Store manifest",
             ));
         }
-        Ok(value)
-    }
-
-    fn root(&self) -> PathBuf {
-        self.loader.join(DIRECTORY)
-    }
-
-    fn generation_path(&self, id: &str) -> Result<PathBuf, ProfileError> {
-        if !valid_id(id, "generation") {
-            return Err(invalid(&self.root(), "invalid generation ID"));
+        let (unit, source) = deployment_unit(store, &entry.mod_id, &entry.version)?;
+        let target = plugins.join(&unit.target);
+        if !targets.insert(unit.target.to_lowercase()) {
+            return Err(ProfileError::DuplicateTarget(target));
         }
-        Ok(self.root().join(id))
+        if unit.directory {
+            links::copy_tree(&source, &target)?;
+        } else {
+            links::copy_file(&source, &target)?;
+        }
+        units.push(unit);
     }
 
-    fn lock(&self) -> Result<File, ProfileError> {
-        require_directory(&self.loader)?;
-        let root = self.root();
-        match fs::create_dir(&root) {
-            Ok(()) => (),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => (),
-            result => at(&root, result)?,
-        }
-        require_directory(&root)?;
-        let lock = root.join("deploy.lock");
-        at(&lock, lock_file(&lock))
-    }
+    let mut profile = profile.clone();
+    profile.active = false;
+    Ok(Generation {
+        format_version: VERSION,
+        id: id.to_owned(),
+        profile,
+        units,
+    })
 }
 
 fn deployment_unit(
@@ -333,7 +150,7 @@ fn deployment_unit(
         .map_err(|path| invalid(&path, "Store payload failed verification"))?;
     let (target, directory) = match layout {
         Deployment::File(name) => (name, false),
-        Deployment::Directory => (id.to_owned(), true),
+        Deployment::Directory => (directory_name(id, Some(&manifest.source)).to_owned(), true),
     };
     if !crate::install::is_safe_component(&target) {
         return Err(invalid(&source, "unsafe deployment target"));
@@ -424,7 +241,10 @@ fn verify_plugins_with(
             .find(|entry| entry.mod_id == unit.mod_id && entry.version == unit.version)
             .is_some_and(mutable::is_resource);
         if resource {
-            mutable::verify_resource(root, profile, unit, &target)?;
+            if unit.mutable_link || !unit.directory || unit.target != unit.mod_id {
+                return Err(invalid(&target, "invalid runtime resource layout"));
+            }
+            mutable::resource_inventory(&target)?;
             continue;
         }
         if unit.mutable_link {
@@ -564,7 +384,7 @@ fn require_identity(profile: &Profile) -> Result<(), ProfileError> {
     Ok(())
 }
 
-pub(super) fn require_directory(path: &Path) -> Result<(), ProfileError> {
+pub(crate) fn require_directory(path: &Path) -> Result<(), ProfileError> {
     let metadata = at(path, fs::symlink_metadata(path))?;
     if paths::is_link(&metadata) || !metadata.is_dir() {
         return Err(invalid(path, "expected an ordinary directory"));

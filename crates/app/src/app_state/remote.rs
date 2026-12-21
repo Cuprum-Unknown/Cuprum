@@ -41,6 +41,18 @@ pub struct RemoteRow {
 }
 
 impl RemoteRow {
+    pub fn deprecated(&self) -> bool {
+        self.thunderstore
+            .as_ref()
+            .is_some_and(|package| package.is_deprecated)
+    }
+
+    pub fn visible_in_store(&self, show_adult: bool, show_deprecated: bool) -> bool {
+        self.thunderstore.is_some()
+            && (show_adult || !self.adult())
+            && (show_deprecated || !self.deprecated())
+    }
+
     pub fn name(&self) -> &str {
         self.nexus
             .as_ref()
@@ -199,5 +211,41 @@ impl Ui {
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deprecated_filter_preserves_namespace_and_other_visibility_rules() {
+        let make = |owner: &str, deprecated: bool| {
+            let full = format!("{owner}-SaveManager");
+            let package = cuprum_core::thunderstore::Package {
+                name: "SaveManager".into(),
+                owner: owner.into(),
+                full_name: full.clone(),
+                versions: vec![],
+                has_nsfw_content: false,
+                is_deprecated: deprecated,
+            };
+            RemoteRow {
+                key: format!("thunderstore:{}", full.to_ascii_lowercase()),
+                nexus: None,
+                installed: None,
+                thunderstore: Some(package),
+                thunderstore_version: deprecated.then(|| "0.3.2".into()),
+            }
+        };
+        let mut old = make("1101", true);
+        let current = make("SuzuAy", false);
+        assert!(!old.visible_in_store(false, false));
+        assert!(old.visible_in_store(false, true));
+        assert!(RemoteFilter::Installed.matches(&old));
+        assert!(current.visible_in_store(false, false));
+        assert!(RemoteFilter::Missing.matches(&current));
+        old.thunderstore.as_mut().unwrap().has_nsfw_content = true;
+        assert!(!old.visible_in_store(false, true));
     }
 }

@@ -63,7 +63,7 @@ impl LocalModRow {
     pub fn selectable(&self) -> bool {
         self.target
             .as_ref()
-            .map_or(!self.managed, |target| target.selectable())
+            .is_some_and(|target| target.selectable())
     }
 
     pub fn can_batch_update(&self) -> bool {
@@ -71,7 +71,7 @@ impl LocalModRow {
     }
 
     pub fn can_update(&self) -> bool {
-        if self.item.disabled || self.legacy_github {
+        if self.target.is_none() || self.item.disabled || self.legacy_github {
             return false;
         }
         if self.item.thunderstore_package.is_some() {

@@ -25,7 +25,7 @@ app 已接线（W2/W3）：`Ui::watch_bridge` 每 2 秒通过 `Hub::poll_bridge`
 | `bridge/mp.rs` | `mp.state` 回包的 `MpState` 解析；`port` 宽容解析、`room_port()` 只在主机运行时给值 |
 | `bridge/server.rs` | 监听回环端口（生产固定 `41297`，测试可用 `start_at` 注入）、单会话、最近握手失败、事件、审计 |
 | `bridge/install.rs` | 固定目标 `Plugins/CuprumBridge`、`PLUGIN_FILE` / `CORE_FILE`、payload 校验 |
-| `hub/bridge_host.rs` | 启停状态机、`poll_bridge`、`invoke_bridge`、`take_events`、桥安装与只读状态 |
+| `hub/bridge_host.rs` | 启停状态机、`poll_bridge`、`invoke_bridge`、`take_events`、桥安装状态读取 |
 
 ## 职责
 
@@ -67,7 +67,6 @@ app 已接线（W2/W3）：`Ui::watch_bridge` 每 2 秒通过 `Hub::poll_bridge`
 
 - `start_bridge() -> Result<BridgeStatus, HubError>`：无参数，重复调用返回现有状态；端口被占为 `BridgeError::PortInUse`。
 - `stop_bridge()`：清会话、停监听；`bridge_status()` 返回 `running`、`endpoint`、`session`、`last_error`。
-- `bridge_snapshot(&mut self) -> BridgeSnapshot`：读 `game_running`，按需启停桥，会话存在时调用 `mp.state`，返回 `{ game_running, status, mp, control, start_error }`；同时排空事件通道，避免无消费者时无限增长。
 - `game_room_port() -> Option<u16>`：游戏进程在跑、桥在监听且有会话时，取一次 `mp.state` 的 `port` 并只认 `server == true && running`；客人侧、未开房、旧插件（无 `port`）或无会话一律 `None`。只读，不启停桥、不写设置；一次 `mp.state` 往返，上限 2 秒，供后台轮询调用。
 - `bridge_control_enabled() -> bool`：`bridge.permissions` 里 `dev.cuprum.bridge` 的 `mp.host` 与 `mp.join` 都为 `granted` 才算打开；只认这两条，其它 guid 与命令不参与判断。
 - `set_bridge_control(bool) -> Result<(), HubError>`：只改上述两条并写回 `Settings.json`；桥在运行时立刻 `BridgeServer::set_permissions`，已连会话的下一条命令即按新权限判定；写一条 `Bridge` 活动日志；状态未变时为空操作。
@@ -77,11 +76,10 @@ app 已接线（W2/W3）：`Ui::watch_bridge` 每 2 秒通过 `Hub::poll_bridge`
 
 ## 安装链路
 
-桥是内置目录型模组，固定安装在 `<Plugins>/CuprumBridge`，不写 Store、Links 或 profile；内容库迁移固定跳过该目录（`AdoptSkip::BuiltIn`），不会把桥收进 Store 或改链接。
+桥通过 [CUR](../cur/overview.md) 安装，发布到档案 v2 的 `<Plugins>/CuprumBridge`。保留旧来源身份用于显式迁移和冲突检查。
 
 - `bridge_install_status() -> Result<BridgeInstallStatus, HubError>`：由 `plugins_dir()` 算出目标目录；只有 `CuprumBridge.Plugin.dll` 与 `CuprumBridge.Core.dll` 同时存在且处于同一启用/禁用状态才算已安装（文件名大小写须精确），版本取 Plugin；不写盘，不要求游戏关闭。
-- `install_bridge(&Path) -> Result<BridgeInstallReport, HubError>`：先 `ensure_game_closed()`，`stage_archive` 解到 `<AppData>/Staging/<stamp>-<pid>`，`plan_package` 取 payload，只接受归档根或单一顶层目录下、名称精确匹配的 `CuprumBridge.Plugin.dll` 与 `CuprumBridge.Core.dll`（大小写不符、多层子目录或额外文件都报错）；用 `mods::read_identity` 校验 Plugin GUID 为 `dev.cuprum.bridge`，不符即报错且不写盘。目标路径被 `links.get` 命中时拒绝，避免破坏 profile。随后 `plan_payload` 以目标目录为 root（`owned_root` 也是它）生成计划，`apply_upgrade` 带备份执行，成功后写 `Bridge` 活动日志并返回版本、目标、文件数与备份；任何失败路径都清理 staging。
-- 安装与更新都在应用内完成，界面入口在 Local Mods 底部；安装后的桥仍是普通本地模组行，启用、禁用、删除走现有模组操作。
+- 安装和更新走 CUR 确认与部署流程，校验插件 GUID、双 DLL 载荷和宿主协议。
 
 ## 线程
 
@@ -132,6 +130,5 @@ app 已接线（W2/W3）：`Ui::watch_bridge` 每 2 秒通过 `Hub::poll_bridge`
 - 权限确认对话框与 W8 的设置界面。
 - C# 插件真机加载与命令语义验证；AF_UNIX 传输未采用，保持 TCP 回环。
 
-隔离部署模式下 Bridge 是来源 cuprum:bridge 的运行时包，固定目标 CuprumBridge。安装仍要求两 DLL 和匹配 GUID；部署前从 Core 程序集的 CuprumBridge.Protocol 常量读 Major/Minor，匹配宿主协议，运行时仍执行既有握手与能力校验。发行版本来自插件元数据而非协议版本；同版本异载荷拒绝覆盖，旧载荷保留供回滚。首次迁移保留现有 Bridge，不自动更新。
 
-游戏侧源码及发布独立维护于 [CuprumBridge](https://github.com/Cuprum-Unknown/CuprumBridge)。宿主继续维护协议契约，安装时读取 DLL 元数据检查协议；桌面构建不再依赖 C# 项目。旧手动安装 API 保留用于历史路径及回归测试，正常界面只走 CUR。
+游戏侧源码及发布独立维护于 [CuprumBridge](https://github.com/Cuprum-Unknown/CuprumBridge)。宿主继续维护协议契约，安装时读取 DLL 元数据检查协议；桌面构建不再依赖 C# 项目。旧手动安装 API 已移除。

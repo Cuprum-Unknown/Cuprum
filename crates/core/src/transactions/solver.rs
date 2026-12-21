@@ -247,6 +247,57 @@ impl DependencyProvider for Adapter<'_> {
     }
 }
 
+/// Only interactive previews may propose new version exceptions.
+/// Keep the original entries intact so confirmation, archive checks and the
+/// installed profile all see the publisher's actual declarations.
+pub(crate) fn preview(mut universe: CandidateUniverse) -> Result<TransactionPlan, SolveError> {
+    let conflict = match solve(&universe) {
+        Err(error @ SolveError::Conflict(_)) => error,
+        Ok(mut plan) => {
+            plan.after.prune_mismatches();
+            return Ok(plan);
+        }
+        Err(error) => return Err(error),
+    };
+    let mut installed: BTreeMap<_, _> = universe
+        .candidates
+        .iter()
+        .filter(|c| c.installed)
+        .filter_map(|c| c.provides.clone())
+        .filter(|p| !p.package.eq_ignore_ascii_case("BepInEx-BepInExPack"))
+        .map(|p| (p.package.clone(), p))
+        .collect();
+    // An explicitly requested upgrade must be previewed at the new version.
+    // Never substitute a missing or disabled package here.
+    for request in &universe.requested {
+        if let Some(pin) = installed.get_mut(&request.package) {
+            pin.clone_from(request);
+        }
+    }
+    let mut changed = false;
+    for candidate in &mut universe.candidates {
+        for requirement in &mut candidate.requirements {
+            if let Some(provider) = installed.get(requirement.package())
+                && !requirement.matches_provider(provider)
+            {
+                *requirement = DependencyRequirement::Exact(provider.clone());
+                changed = true;
+            }
+        }
+    }
+    if !changed {
+        return Err(conflict);
+    }
+    match solve(&universe) {
+        Ok(mut plan) if plan.can_force_install() => {
+            plan.propose_mismatches();
+            Ok(plan)
+        }
+        Ok(_) | Err(SolveError::Conflict(_)) => Err(conflict),
+        Err(error) => Err(error),
+    }
+}
+
 pub fn solve(universe: &CandidateUniverse) -> Result<TransactionPlan, SolveError> {
     solve_with_cancel(universe, None)
 }

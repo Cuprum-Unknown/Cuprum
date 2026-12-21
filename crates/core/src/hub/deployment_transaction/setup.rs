@@ -1,5 +1,5 @@
 //! First selection in the wizard always starts with an independent, empty profile.
-use super::{GenerationStore, Hub, HubError, Profile, changed, plan_error};
+use super::{Hub, HubError, Profile, changed, plan_error};
 use crate::profiles::catalog::setup_digest;
 use std::{
     collections::BTreeSet,
@@ -46,9 +46,9 @@ impl Hub {
                 game.display()
             )));
         }
-        GenerationStore::open(&game)?;
-        // Check for interrupted adoption without importing its plugins or settings.
-        GenerationStore::managed_installation(&game)?;
+        crate::profiles::generations::require_directory(&crate::paths::resolve_child(
+            &game, "BepInEx",
+        ))?;
         let names: BTreeSet<_> = self
             .profile_catalog()
             .load()?

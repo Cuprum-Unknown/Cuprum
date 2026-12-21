@@ -24,6 +24,7 @@ fn caches_exact_package_versions_and_sorts_numerically() {
     let catalogue = Catalogue::new(&dir);
     crate::atomic::replace(&catalogue.path, INDEX_FIXTURE.as_bytes()).unwrap();
     let packages = catalogue.cached().unwrap();
+    assert!(!packages[0].is_deprecated);
     assert_eq!(packages[0].mod_id(), "thunderstore.example-testmod");
     assert_eq!(packages[0].versions[0].version_number, "1.10.0");
     assert!(

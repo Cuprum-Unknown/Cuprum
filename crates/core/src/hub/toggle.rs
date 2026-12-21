@@ -1,9 +1,37 @@
 //! Keep the selected Doorstop target fixed during a recoverable enable/disable operation.
 use super::*;
 use crate::profiles::{Profile, ProfileError, generations::toggle};
+use crate::transactions::TransactionPlan;
 
 impl Hub {
     pub(super) fn toggle_entries(&self, before: &Profile, after: &Profile) -> Result<(), HubError> {
+        self.toggle_checked(before, after, None)
+    }
+
+    /// Only replay the enabled flags. Rebuild all other fields from the locked snapshot.
+    pub fn confirm_enable(&mut self, plan: &TransactionPlan) -> Result<usize, HubError> {
+        self.require_generation_deployment()?;
+        let mut after = plan.before.clone();
+        let mut count = 0;
+        for (entry, target) in after.entries.iter_mut().zip(&plan.after.entries) {
+            if !entry.enabled && target.enabled && !local_mods::protected_runtime_entry(entry) {
+                entry.enabled = true;
+                count += 1;
+            }
+        }
+        if count == 0 {
+            return Err(ProfileError::PlanChanged.into());
+        }
+        self.toggle_checked(&plan.before, &after, Some(plan))?;
+        Ok(count)
+    }
+
+    fn toggle_checked(
+        &self,
+        before: &Profile,
+        after: &Profile,
+        confirmed: Option<&TransactionPlan>,
+    ) -> Result<(), HubError> {
         let _lock = self.deployment_lock()?;
         self.check_pending_install()?;
         let game = self.game_folder().ok_or(HubError::NoGameFolder)?;
@@ -16,18 +44,31 @@ impl Hub {
         let launch = catalog
             .selected_launch(&install)?
             .ok_or(ProfileError::PlanChanged)?;
-        let (runtime, snapshot, profile) = catalog.snapshot_for_launch(&launch, true)?;
+        let (runtime, snapshot, profile) = catalog.snapshot_for_launch(&launch, false)?;
         if &profile != before {
             return Err(ProfileError::PlanChanged.into());
         }
-        self.validate_generation_dependencies(after)?;
         let root = catalog.runtime_root(&install, &runtime);
+        let mut target = TransactionPlan::for_toggle(before, after).map_err(HubError::Plan)?;
+        self.validate_generation_plan(&target)?;
+        if target.pending_mismatches().next().is_some() {
+            target.generation_active = true;
+            target.deployment_context = Some((root.clone(), self.store.root().to_owned()));
+            if confirmed.is_none() {
+                return Err(HubError::EnableConfirmation(Box::new(target)));
+            }
+            if confirmed != Some(&target) {
+                return Err(ProfileError::PlanChanged.into());
+            }
+        } else if confirmed.is_some() {
+            return Err(ProfileError::PlanChanged.into());
+        }
         let transaction = toggle::Toggle::prepare(
             install.clone(),
             runtime,
             &root,
             snapshot,
-            after,
+            &target.after,
             &self.store,
         )?;
         let recheck = || -> Result<(), HubError> {

@@ -144,11 +144,7 @@ impl Hub {
         plan: &PackagePlan,
         plugins: &Path,
     ) -> Result<(), HubError> {
-        if self.generation_active()? {
-            self.check_pending_install()?;
-        } else {
-            self.check_link_index()?;
-        }
+        self.require_generation_deployment()?;
         let profile = self.profile_for_planning()?;
         let mut expected = plan.clone();
         expected.replacement = None;

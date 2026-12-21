@@ -18,7 +18,7 @@ impl Hub {
             .map_err(HubError::Io)?;
         let plugins = self.plugins_dir()?;
         let profile = self.profile_for_planning()?;
-        self.check_transaction_deployment(&profile, &plugins)?;
+        self.check_transaction_deployment(&profile)?;
         self.solve_thunderstore_snapshot(package, version, &catalogue, &plugins, &profile)
     }
 
@@ -35,7 +35,7 @@ impl Hub {
             .map_err(HubError::Io)?;
         let plugins = self.plugins_dir()?;
         let profile = self.profile_for_planning()?;
-        self.check_transaction_deployment(&profile, &plugins)?;
+        self.check_transaction_deployment(&profile)?;
         let mut alternatives = catalogue
             .iter()
             .find(|candidate| candidate.full_name.eq_ignore_ascii_case(package))
@@ -60,9 +60,10 @@ impl Hub {
                 .solve_thunderstore_snapshot(package, candidate, &catalogue, &plugins, &profile)
             {
                 Ok(plan)
-                    if plan.changes.iter().any(|change| {
-                        change.action != crate::transactions::PackageAction::Keep
-                    }) =>
+                    if plan.pending_mismatches().next().is_none()
+                        && plan.changes.iter().any(|change| {
+                            change.action != crate::transactions::PackageAction::Keep
+                        }) =>
                 {
                     return Ok(Some(plan));
                 }
@@ -73,24 +74,20 @@ impl Hub {
         Ok(None)
     }
 
-    fn check_transaction_deployment(
-        &self,
-        profile: &Profile,
-        plugins: &Path,
-    ) -> Result<(), HubError> {
-        for entry in &profile.entries {
-            if entry.enabled
+    fn check_transaction_deployment(&self, profile: &Profile) -> Result<(), HubError> {
+        if profile.entries.iter().any(|entry| {
+            entry.enabled
                 && entry
                     .source
                     .as_deref()
                     .is_some_and(|source| source.starts_with(SOURCE_PREFIX))
-                && !self.thunderstore_entry_deployed(entry, plugins)
-            {
-                return Err(plan_error(format!(
-                    "Cannot verify existing deployment {}",
-                    entry.mod_id
-                )));
-            }
+        }) && self
+            .active_runtime(true)?
+            .as_ref()
+            .map(|(_, current)| current)
+            != Some(profile)
+        {
+            return Err(profiles::ProfileError::PlanChanged.into());
         }
         Ok(())
     }
@@ -116,7 +113,7 @@ impl Hub {
             &self.catalogs.identities,
         )
         .map_err(plan_error)?;
-        let mut plan = solver::solve(&universe).map_err(HubError::DependencyResolution)?;
+        let mut plan = solver::preview(universe).map_err(HubError::DependencyResolution)?;
         plan.request = Some((package.to_owned(), version.to_owned()));
         plan.unmanaged = self.unmanaged_plugins()?;
         plan.deployment_context = Some((plugins.to_owned(), self.store.root().to_owned()));
@@ -219,7 +216,7 @@ impl Hub {
                         requirement.package.clone(),
                         VerifiedProvider {
                             requirement,
-                            evidence: local.path.display().to_string(),
+                            evidence: local.display().to_string(),
                         },
                     );
                 }

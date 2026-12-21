@@ -37,10 +37,6 @@ impl Hub {
         Ok(self.nexus()?.validate_key()?)
     }
 
-    pub fn download_nexus_latest(&self, mod_id: &str) -> Result<NexusDownload, HubError> {
-        self.download_nexus_latest_with_progress(mod_id, &mut |_| {})
-    }
-
     pub fn download_nexus_latest_with_progress(
         &self,
         mod_id: &str,

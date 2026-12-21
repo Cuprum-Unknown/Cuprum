@@ -34,16 +34,11 @@ pub fn delete_overlay(ui: &Ui) -> impl IntoElement {
             };
             let title_key = prompt.title_key();
             let title_name = prompt.target.label();
-            let action_key = prompt.action_key();
+            let action_key = "common.delete";
             let note_key = prompt.scope_note_key();
             let summary_key = prompt.summary_key();
-            let irreversible_key = prompt.irreversible_key();
-            let managed = prompt.managed;
-            let irreversible_color = if managed { TEXT_MUTED } else { DANGER };
-            let files = prompt.scope.files;
-            let root_count = prompt.scope.roots.len();
             let labels = prompt.selected_labels();
-            let roots = prompt.scope.roots;
+            let roots = prompt.roots();
             let has_drift = move || pending.with(|p| p.as_ref().is_some_and(|p| p.drift.is_some()));
             let cancel_ref = element_ref();
             let busy_ref = element_ref();
@@ -118,18 +113,7 @@ pub fn delete_overlay(ui: &Ui) -> impl IntoElement {
                 })
                 .flex_col()
                 .gap(scaled(&z, 8.0))
-                .child(pix(
-                    move || {
-                        if managed {
-                            t!(summary_key)
-                        } else {
-                            t!(summary_key, files = files, paths = root_count)
-                        }
-                    },
-                    12.0,
-                    TEXT,
-                    &z,
-                ))
+                .child(pix(move || t!(summary_key), 12.0, TEXT, &z))
                 .child(
                     when(has_drift, move || {
                         view()
@@ -149,9 +133,9 @@ pub fn delete_overlay(ui: &Ui) -> impl IntoElement {
                             .gap(scaled(&z, 8.0))
                             .child(pix(move || t!(note_key), 10.0, TEXT_MUTED, &z))
                             .child(pix(
-                                move || t!(irreversible_key),
+                                move || t!("delete.profile_reversible"),
                                 10.0,
-                                irreversible_color,
+                                TEXT_MUTED,
                                 &z,
                             ))
                     }),

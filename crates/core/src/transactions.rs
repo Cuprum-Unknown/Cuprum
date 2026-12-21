@@ -4,6 +4,7 @@ use crate::thunderstore::{self, SOURCE_PREFIX};
 use crate::version::HubVersion;
 use std::collections::BTreeMap;
 
+mod exceptions;
 mod requirement;
 pub mod solver;
 pub mod universe;

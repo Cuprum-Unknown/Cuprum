@@ -29,6 +29,8 @@ pub struct Package {
     pub versions: Vec<Version>,
     #[serde(default)]
     pub has_nsfw_content: bool,
+    #[serde(default)]
+    pub is_deprecated: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]

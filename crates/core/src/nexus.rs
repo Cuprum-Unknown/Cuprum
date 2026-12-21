@@ -172,14 +172,6 @@ impl Nexus {
         parse_files(&body)
     }
 
-    pub fn download_latest(
-        &self,
-        mod_id: &str,
-        destination_dir: &Path,
-    ) -> Result<NexusDownload, NexusError> {
-        self.download_latest_with_progress(mod_id, destination_dir, &mut |_| {})
-    }
-
     pub fn download_latest_with_progress(
         &self,
         mod_id: &str,

@@ -124,7 +124,7 @@ fn cur_ranges_intersect_across_the_dependency_graph() {
     )
     .unwrap();
     let plan = hub
-        .preview_cur_transaction(&index, "cur:test/root", "1.0.0")
+        .preview_cur_with("cur:test/root", "1.0.0", |_| Ok(&index))
         .unwrap();
     assert_eq!(
         plan.after
@@ -161,7 +161,7 @@ fn cur_ranges_intersect_across_the_dependency_graph() {
     ])
     .unwrap();
     let error = hub
-        .preview_cur_transaction(&exhausted, "cur:test/root", "1.0.0")
+        .preview_cur_with("cur:test/root", "1.0.0", |_| Ok(&exhausted))
         .unwrap_err();
     let HubError::DependencyResolution(SolveError::Conflict(report)) = error else {
         panic!("expected solver conflict");
@@ -183,7 +183,7 @@ fn virtual_version_mismatch_cannot_be_satisfied_by_an_index_package() {
     root["package"]["dependencies"] = json!(["cuprum-bridge-protocol<0.0.0"]);
     let index = parse(&[root, release("cur:test/cuprum-bridge-protocol", "1.0.0")]).unwrap();
     let error = hub
-        .preview_cur_transaction(&index, "cur:test/root", "1.0.0")
+        .preview_cur_with("cur:test/root", "1.0.0", |_| Ok(&index))
         .unwrap_err();
     let HubError::DependencyResolution(SolveError::Conflict(report)) = error else {
         panic!("expected solver conflict");
@@ -269,7 +269,7 @@ fn cur_confirmation_rechecks_revocation_and_preserves_registry_error() {
     let id = "cur:test/example";
     let mut record = release(id, "1.0.0");
     let index = parse(&[record.clone()]).unwrap();
-    let plan = hub.preview_cur_transaction(&index, id, "1.0.0").unwrap();
+    let plan = hub.preview_cur_with(id, "1.0.0", |_| Ok(&index)).unwrap();
     let cancel = AtomicBool::new(false);
     let failure = hub.apply_cur_with(
         &plan,
@@ -322,7 +322,7 @@ fn verified_zip_installs_transactionally_and_retains_user_config() {
     ));
     let index = parse(&[record.clone()]).unwrap();
     let plan = hub
-        .preview_cur_transaction(&index, "cur:test/example", "1.0.0")
+        .preview_cur_with("cur:test/example", "1.0.0", |_| Ok(&index))
         .unwrap();
     assert_eq!(plan.after.entries.len(), 1);
     assert_eq!(plan.cur_releases.len(), 1);
@@ -430,7 +430,7 @@ fn installs_the_published_bridge_as_the_only_test_package() {
     assert_eq!(bridge.id, BRIDGE_ID);
     let version = bridge.version.clone();
     let plan = hub
-        .preview_cur_transaction(&index, BRIDGE_ID, &version)
+        .preview_cur_with(BRIDGE_ID, &version, |_| Ok(&index))
         .unwrap();
     let stage = fixture.root.join("stage");
     hub.apply_cur_with(
@@ -484,16 +484,38 @@ fn explicit_bridge_request_can_migrate_only_the_legacy_source_to_newer_version()
 #[test]
 #[ignore = "requires local old and new CuprumBridge ZIPs"]
 fn migrates_legacy_bridge_through_confirmed_cur_transaction() {
-    let mut fixture = Fixture::new();
+    let fixture = Fixture::new();
     let old = PathBuf::from(std::env::var_os("CUPRUM_CUR_TEST_OLD_ZIP").unwrap());
     let new = PathBuf::from(std::env::var_os("CUPRUM_CUR_TEST_ZIP").unwrap());
     let index_path = std::env::var_os("CUPRUM_CUR_TEST_INDEX").unwrap();
     let index = Index::parse(&fs::read(index_path).unwrap()).unwrap();
     let version = index.available().next().unwrap().package.version.clone();
-    fixture.hub.install_bridge(&old).unwrap();
+    let staged = crate::install::stage_archive(&old, &fixture.root.join("old")).unwrap();
+    let payload = crate::install::plan_package(&staged).unwrap();
+    let checked = crate::bridge::install::validate_payload(&payload).unwrap();
+    let old_version = crate::mods::read_mod_version(&checked.plugin).unwrap();
+    let id = crate::bridge::install::BRIDGE_DIR;
+    fixture
+        .hub
+        .store
+        .import_dir(
+            checked.plugin.parent().unwrap(),
+            id,
+            &old_version,
+            "cuprum:bridge",
+        )
+        .unwrap();
+    let mut profile = Profile::new("Default");
+    profile.entries.push(crate::profiles::ProfileEntry {
+        mod_id: id.into(),
+        version: old_version,
+        source: Some("cuprum:bridge".into()),
+        ..Default::default()
+    });
+    crate::hub::profile_catalog::activate_profile_fixture(&fixture.hub, &profile);
     let hub = &fixture.hub;
     let plan = hub
-        .preview_cur_transaction(&index, BRIDGE_ID, &version)
+        .preview_cur_with(BRIDGE_ID, &version, |_| Ok(&index))
         .unwrap();
     assert_eq!(plan.changes[0].action, PackageAction::Replace);
     let stage = fixture.root.join("stage");

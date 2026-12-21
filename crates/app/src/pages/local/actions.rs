@@ -11,14 +11,18 @@ pub(super) fn bulk_menu(z: &Signal<u8>, ui: &Ui) -> impl IntoElement + use<> {
     let watch = ui.clone();
     let ui = ui.clone();
     when(
-        move || watch.mod_files_busy() || watch.local_rows.get().is_empty(),
+        move || {
+            watch.mod_files_busy()
+                || !watch
+                    .local_rows
+                    .with(|rows| rows.iter().any(|row| row.target.is_some()))
+        },
         move || button(&z, move || t!("local.bulk_actions"), false, || {}),
     )
     .otherwise(move || {
         cleanup(move || keys.menu_open("bulk", false));
         let enable = ui.clone();
         let disable = ui.clone();
-        let delete = ui.clone();
         actions_menu(&z, "local.bulk_actions")
             .on_open_change(move |event: &MenuEvent| {
                 if let MenuEvent::OpenChange(open, _) = event {
@@ -30,10 +34,6 @@ pub(super) fn bulk_menu(z: &Signal<u8>, ui: &Ui) -> impl IntoElement + use<> {
             }))
             .child(action(&z, "local.disable_all", TEXT, move || {
                 disable.set_all_mods_enabled(false);
-            }))
-            .child(action(&z, "common.delete_all", DANGER, move || {
-                delete.request_delete_all();
-                keys.bulk_delete.replace(delete.delete_busy.get_untracked());
             }))
     })
 }
@@ -82,6 +82,9 @@ fn mod_buttons(z: &Signal<u8>, row: &LocalModRow, ui: &Ui, enabled: bool) -> Vie
         .flex_wrap()
         .items_center()
         .gap(scaled(z, 6.0));
+    if row.target.is_none() {
+        return buttons;
+    }
     if row.can_update() {
         let update = ui.clone();
         let key = row.focus_key();
@@ -162,6 +165,9 @@ fn row_menu(z: &Signal<u8>, row: &LocalModRow, ui: &Ui, state: RowActionState) -
                 .on_select(move || details.toggle())
                 .child(pix(detail_label, 11.0, TEXT, z)),
         );
+    if row.target.is_none() {
+        return menu;
+    }
     menu.child(
         menu_item_style(z)
             .disabled(move || delete_busy.mod_files_busy())

@@ -1,5 +1,7 @@
 # CUR 社区包
 
+联合安装只在严格求解无解后尝试保留已启用的同源模组依赖版本，要求用户在预览中确认。宿主与协议版本不适用，详见[事务规则](../transactions/overview.md)。
+
 ## v2 静态快照
 
 作者继续在项目维护 `cuprum.toml`。发布工具生成原有 `package` + `publication` 记录，新增 `cur/packages/<namespace>/<name>/<version>.json`；已入库的发布文件不改写、不删除。撤销单独新增同目录 `<version>.revoked.json`（仅 `revoked_at`）。首次把 v1 全部版本与撤销记录原样迁入，之后旧 `cur/index.json` 保持冻结。

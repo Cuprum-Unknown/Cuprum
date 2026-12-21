@@ -158,29 +158,11 @@ impl Hub {
         Ok(mods)
     }
 
-    pub fn is_managed_path(&self, path: &Path) -> bool {
-        self.links.get(path).is_some()
-            || self
-                .profile_targets()
-                .iter()
-                .any(|target| target.as_path() == path)
-    }
-
     pub fn managed_mod_status(&self, mods: &[InstalledMod]) -> Vec<bool> {
         let targets: std::collections::BTreeSet<_> = self.profile_targets().into_iter().collect();
         mods.iter()
-            .map(|item| {
-                self.links.get(&item.source_path).is_some() || targets.contains(&item.source_path)
-            })
+            .map(|item| targets.contains(&item.source_path))
             .collect()
-    }
-
-    pub fn annotate_installed_mods(&self, mods: &mut [InstalledMod]) {
-        mods::annotate(
-            mods,
-            &self.catalogs,
-            &self.settings.ignored_dependency_names,
-        );
     }
 
     pub fn set_mod_enabled(
@@ -189,10 +171,19 @@ impl Hub {
         enabled: bool,
     ) -> Result<usize, HubError> {
         self.require_generation_deployment()?;
-        let (_, profile, index) = self
+        let (_, mut profile, index) = self
             .profile_entry_index(&item.source_path)
             .ok_or(HubError::ManagedByProfile)?;
-        self.set_profile_entry_enabled(enabled, (profile, index))
+        if protected_runtime_entry(&profile.entries[index]) {
+            return Err(HubError::ManagedByProfile);
+        }
+        if profile.entries[index].enabled == enabled {
+            return Ok(0);
+        }
+        let previous = profile.clone();
+        profile.entries[index].enabled = enabled;
+        self.toggle_entries(&previous, &profile)?;
+        Ok(1)
     }
 
     pub fn set_all_mods_enabled(&mut self, enabled: bool) -> Result<usize, HubError> {
@@ -216,45 +207,6 @@ impl Hub {
         Ok(count)
     }
 
-    pub fn delete_scope(&self, item: &InstalledMod) -> Result<mods::DeleteScope, HubError> {
-        let plugins = self.plugins_dir()?;
-        Ok(mods::delete_scope(&plugins, item)?)
-    }
-
-    pub fn delete_all_scope(&self) -> Result<mods::DeleteScope, HubError> {
-        let plugins = self.plugins_dir()?;
-        Ok(mods::delete_all_scope(&plugins)?)
-    }
-
-    pub fn delete_all_mods(&mut self) -> Result<usize, HubError> {
-        self.require_generation_deployment()?;
-        let (_, mut profile) = self.active_profile().ok_or(HubError::ManagedByProfile)?;
-        let previous = profile.clone();
-        let before = profile.entries.len();
-        profile.entries.retain(protected_runtime_entry);
-        let count = before - profile.entries.len();
-        self.apply_generation_profile_change(&previous, &profile)?;
-        Ok(count)
-    }
-
-    pub(super) fn set_profile_entry_enabled(
-        &mut self,
-        enabled: bool,
-        (mut profile, index): (profiles::Profile, usize),
-    ) -> Result<usize, HubError> {
-        self.require_generation_deployment()?;
-        if protected_runtime_entry(&profile.entries[index]) {
-            return Err(HubError::ManagedByProfile);
-        }
-        if profile.entries[index].enabled == enabled {
-            return Ok(0);
-        }
-        let previous = profile.clone();
-        profile.entries[index].enabled = enabled;
-        self.toggle_entries(&previous, &profile)?;
-        Ok(1)
-    }
-
     pub(super) fn disabled_profile_mods(
         &self,
         plugins: &Path,
@@ -271,7 +223,8 @@ impl Hub {
             let Some(manifest) = self.store.read_entry(&entry.mod_id, &entry.version) else {
                 continue;
             };
-            let target = profiles::deployment_target(&manifest.files, &entry.mod_id, plugins);
+            let deployment = profiles::manifest_deployment(&manifest);
+            let target = deployment.target(&entry.mod_id, &manifest.source, plugins);
             if scanned
                 .iter()
                 .chain(added.iter())
@@ -279,12 +232,7 @@ impl Hub {
             {
                 continue;
             }
-            added.extend(self.build_disabled_profile_mod(
-                entry,
-                &payload,
-                &target,
-                profiles::deployment(&manifest.files),
-            ));
+            added.extend(self.build_disabled_profile_mod(entry, &payload, &target, deployment));
         }
         added
     }
@@ -390,18 +338,6 @@ impl Hub {
                 .is_some_and(|target| paths::same_target(&target, path))
         })?;
         Some((name, profile, index))
-    }
-
-    pub(super) fn check_link_index(&self) -> Result<(), HubError> {
-        self.check_pending_install()?;
-        self.check_legacy_deployment()?;
-        self.links.check_loaded().map_err(|source| {
-            ProfileError::Io {
-                path: self.links.path().to_path_buf(),
-                source,
-            }
-            .into()
-        })
     }
 }
 

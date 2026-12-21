@@ -7,40 +7,6 @@ use crate::mods::{self, InstalledMod, ModStatus};
 use crate::profiles::{self, ApplyOp, ApplyReport, ProfileEntry};
 
 impl Hub {
-    pub fn build_profile_generation(
-        &self,
-        name: &str,
-    ) -> Result<profiles::generations::Generation, HubError> {
-        self.check_pending_install()?;
-        let game = self.game_folder().ok_or(HubError::NoGameFolder)?;
-        let deployment = profiles::generations::GenerationStore::open(&game)?;
-        let profile = self
-            .profiles
-            .prepare_generation_profile(name)
-            .map_err(HubError::Io)?;
-        Ok(deployment.build(&profile, &self.store)?)
-    }
-
-    pub fn set_managed_mod_enabled(
-        &mut self,
-        item: &InstalledMod,
-        enabled: bool,
-    ) -> Result<(usize, Option<InstalledMod>), HubError> {
-        self.require_generation_deployment()?;
-        let (_, profile, index) = self
-            .profile_entry_index(&item.source_path)
-            .ok_or(HubError::ManagedByProfile)?;
-        let entry = profile.entries[index].clone();
-        let count = self.set_profile_entry_enabled(enabled, (profile, index))?;
-        let plugins = self.plugins_dir()?;
-        let target = profiles::entry_target(&entry, &self.store, &plugins);
-        let updated = self
-            .scan_mods()?
-            .into_iter()
-            .find(|item| Some(&item.source_path) == target.as_ref());
-        Ok((count, updated))
-    }
-
     pub(super) fn build_disabled_profile_mod(
         &self,
         entry: &ProfileEntry,

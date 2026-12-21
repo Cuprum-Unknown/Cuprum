@@ -1,5 +1,9 @@
 # Thunderstore
 
+Thunderstore 以完整的 `namespace-name` 标识包。同名不触发替换或迁移，部署检查插件 BepInEx GUID 冲突。浏览默认隐藏 `is_deprecated = true` 的包，可勾选显示。已安装页对弃用包独立显示警告，禁用和移除仍可用。弃用状态不影响依赖解析。 旧缓存没有该字段时先按未标记处理，刷新后更新。
+
+已安装列表在一次扫描内共享一次完整部署校验，校验失败的已启用项仍显示未知状态。联合安装的版本例外见[事务规则](../transactions/overview.md)，「查找兼容版本」仍只接受严格解。
+
 模组浏览的 Thunderstore 页签使用 Thunderstore 的 Casualties: Unknown 社区 v1 `package-listing-index`。索引列出 gzip JSON 分块的地址。客户端校验 HTTPS、已知 Thunderstore 域名与 `blob-storage/sha256` 对象目录。对象名以 SHA-256 开头、以 `.blob` 结尾，中间的存储后缀可变。非法地址只报告块序号、域名及原因。核心沿用现有 HTTP 限时、限量和下载进度，并限制分块数量和解压大小。
 
 目录存于应用数据目录 `Cache/Thunderstore/packages.json`。分块全部读取、合并并通过校验后，才原子替换旧缓存。已有整表 JSON 缓存可继续离线浏览，安装需要获取选中版本的 ZIP。
@@ -20,11 +24,15 @@ ZIP 下载要求实际大小与目录一致，沿用安全解包、根清单与�
 
 ## 安装
 
-安装支持普通 Plugins 载荷。根目录 DLL 可携带同名资源子目录，Cuprum 会保留两者的相对路径并一起部署。与根 DLL 同名且具有 .NET 编译器文档结构的 XML 文档不参与部署，以保持单 DLL 的部署路径；任意 XML 配置不自动丢弃。根清单须与目录中的版本及依赖一致。包身份或插件冲突、无法取得满足精确版本的依赖，以及无法映射到 Plugins 的载荷都会阻止安装。
+安装支持普通 Plugins 载荷。根目录 DLL 可携带同名资源子目录，也可携带不同名的纯数据目录，例如 `Custom Structures.dll` 旁的 `Structures/*.ms2.json` 和 `Structures/*.txt`。Cuprum 保留包内相对路径，默认在 `Plugins/<mod_id>` 中一并部署、启停和移除。不同名目录只接受[载荷检查](../../../crates/core/src/hub/thunderstore.rs)列明的文本、图像、音频和 Unity 资源扩展名。任一文件类型未知、混入可执行文件或脚本、包含加载器保留目录或混用 Plugins 布局均拒绝整包。整合包在线补齐使用同一规则。
+
+需要固定资源路径的包由[部署目录映射表](../../../crates/core/src/profiles/deployment/thunderstore_directories.json)单独适配。每项填写完整的 `package`（作者-包名）与单层 `directory`，随构建嵌入。只有 Thunderstore 来源和 Store ID 同时匹配的目录载荷才使用映射。`Jimmyking-Custom_Structures` 使用 `Plugins/CustomStructures/Structures/` 存放资源，以符合 1.4.0 的查找路径。已有的顶层 `Plugins/Structures/` 可能被该模组优先读取，Cuprum 不合并这两处数据。
+
+与根 DLL 同名且具有 .NET 编译器文档结构的 XML 文档不参与部署，以保持单 DLL 的部署路径；任意 XML 配置不自动丢弃。根清单须与目录中的版本及依赖一致。包身份或插件冲突、无法满足依赖且不符合[版本例外](../transactions/overview.md)，以及无法映射到 Plugins 的载荷都会阻止安装。
 
 `BepInEx-BepInExPack-5.4.2305` 由游戏目录里的运行时满足。此包对应 BepInEx 5.4.23.5，要求完整的 Mono BepInEx 5，按 DLL 的四段装配版本判断是否达到下限。准备与确认安装时都会重新检测，BepInEx 本体继续由独立入口管理。[Thunderstore 的版本说明](https://thunderstore.io/c/casualties-unknown/p/BepInEx/BepInExPack/v/5.4.2305)。
 
-准备下载前，联合预览读取目录快照和当前档案，解析精确版本与依赖。无解时任务中心展示版本要求和冲突点。解析阶段检测到的互斥来自候选约束，归档展开后发现的重复插件来自实际 GUID 证据。确认后复核求解计划及归档，构建并验证完整运行快照后才切换部署。用户取消、过期预览、刷新目录失败各有对应状态。
+准备下载前，`preview_thunderstore_transaction` 读取目录快照和当前档案，通过统一求解器解析精确版本与依赖。本地提供者检查只为求解和安装复核提供证据。无解时任务中心展示版本要求和冲突点。解析阶段检测到的互斥来自候选约束，归档展开后发现的重复插件来自实际 GUID 证据。确认后复核求解计划及归档，构建并验证完整运行快照后才切换部署。用户取消、过期预览、刷新目录失败各有对应状态。
 约定来源：[Thunderstore 服务端](https://github.com/thunderstore-io/Thunderstore) · [包格式](https://wiki.thunderstore.io/mods/creating-a-package) · [BepInEx 目录](https://wiki.thunderstore.io/mods/packaging-your-mods)。
 
 模组浏览默认展示 Thunderstore，页内可切换到 Nexus。Cuprum 可把已部署的 CUCoreLib 识别为 `Jimmyking-CUCoreLib` 的本地提供者。匹配使用 DLL 中的 BepInEx GUID `net.cucorelib` 与插件版本，其中上游源码的 `1.1` 对应包版本 `1.1.0`。若 Store 已有同版本 Thunderstore 包，Cuprum 先校验 Store，再按完整部署文件清单和 SHA-256 比对本地内容。一致时可直接复用。仅 GUID 与插件版本吻合时，任务中心显示候选版本和路径，玩家须明确确认复用。确认绑定本次计划中的 DLL SHA-256。旧版中断记录里的本地路径须在续装时重新确认。版本不一致、无法确认身份或部署、以及同时检测到多个启用候选时报告路径。确认与续装时重新检查。

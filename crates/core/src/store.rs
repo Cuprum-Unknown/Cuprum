@@ -471,11 +471,6 @@ fn scan_tree(src: &Path) -> Result<(Vec<SourceFile>, Vec<String>), StoreError> {
     Ok((files, directories))
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn scan_source_paths(src: &Path) -> Result<Vec<String>, StoreError> {
-    Ok(payload_inventory(src)?.0)
-}
-
 pub(crate) fn payload_inventory(src: &Path) -> Result<(Vec<String>, Vec<String>), StoreError> {
     let (files, directories) = scan_tree(src)?;
     Ok((

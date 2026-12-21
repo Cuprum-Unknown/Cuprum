@@ -6,11 +6,8 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use crate::install::{FileAction, Layout, PackageFile, PlannedFile, UpgradePlan};
-use crate::links::LinkError;
-use crate::profiles::{ApplyReport, ProfileEntry, ProfileError};
+use crate::profiles::{ApplyReport, ProfileEntry};
 use crate::store::{Store, StoreEntry, StoreError, StoredMod, hash_file, verify_payload};
-
-pub use crate::legacy_package_deployment::{PackageContext, apply};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackagePlan {
@@ -93,8 +90,6 @@ pub struct PackageReport {
 #[derive(Debug)]
 pub enum PackageError {
     Store(StoreError),
-    Profile(ProfileError),
-    Link(LinkError),
     MissingPayload(PathBuf),
     PayloadConflict {
         mod_id: String,
@@ -102,13 +97,7 @@ pub enum PackageError {
         file: String,
     },
     InvalidRelative(PathBuf),
-    ProfileMissing(String),
     StoreChanged(PathBuf),
-    AfterBackup {
-        backup: PathBuf,
-        source: Box<PackageError>,
-        recovery: Option<Result<(), Box<PackageError>>>,
-    },
     Io {
         path: PathBuf,
         source: io::Error,
@@ -121,24 +110,10 @@ impl From<StoreError> for PackageError {
     }
 }
 
-impl From<ProfileError> for PackageError {
-    fn from(error: ProfileError) -> Self {
-        Self::Profile(error)
-    }
-}
-
-impl From<LinkError> for PackageError {
-    fn from(error: LinkError) -> Self {
-        Self::Link(error)
-    }
-}
-
 impl std::fmt::Display for PackageError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Store(error) => write!(formatter, "store: {error}"),
-            Self::Profile(error) => write!(formatter, "profile: {error}"),
-            Self::Link(error) => write!(formatter, "link: {error}"),
             Self::MissingPayload(path) => {
                 write!(
                     formatter,
@@ -157,24 +132,8 @@ impl std::fmt::Display for PackageError {
             Self::InvalidRelative(path) => {
                 write!(formatter, "package path is not safe: {}", path.display())
             }
-            Self::ProfileMissing(name) => {
-                write!(formatter, "profile \"{name}\" is missing")
-            }
             Self::StoreChanged(path) => {
                 write!(formatter, "stored payload has changed: {}", path.display())
-            }
-            Self::AfterBackup {
-                backup,
-                source,
-                recovery,
-            } => {
-                write!(formatter, "{source}; backup: {}", backup.display())?;
-                match recovery {
-                    Some(Ok(())) => write!(formatter, "; previous files were restored")?,
-                    Some(Err(error)) => write!(formatter, "; recovery failed: {error}")?,
-                    None => {}
-                }
-                Ok(())
             }
             Self::Io { path, source } => write!(formatter, "{}: {source}", path.display()),
         }

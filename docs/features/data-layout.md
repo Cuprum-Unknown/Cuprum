@@ -16,10 +16,6 @@
     mod-data/                    # 暂无匹配单元的数据
     unselected                   # 新运行目录待选用标记
     compacted                    # 已开始精简，须从 Store 重建
-  Profiles/<name>.json
-  Profiles/active.txt
-  Links.json
-  Thunderstore-install.json      # 多包安装的续装记录
   multiplayer.json
   Tools/easytier/<version>/
   UniversalMetadataCache.json    # 社区目录 6h
@@ -28,9 +24,7 @@
   HubConfigHttpState.{stable|prerelease}.json
   GithubSourcesCache.json        # 旧来源缓存，仅离线读取
   Sources/manifest.json          # 旧来源清单，仅离线读取
-  source-choice.json            # 旧来源偏好；不再读取或写入
   Cache/Thunderstore/packages.json
-  ImportedModlist.json
   Backups/<备份目录>/
   Cache/Downloads/<stamp>-<pid>/<asset 文件名>
   Staging/<nanos>-<pid>/
@@ -43,4 +37,4 @@
 
 插件目录只由用户指定，Hub 不复制游戏文件到仓库；所有路径判断都基于“真实大小写解析后的绝对路径 + is_inside”。
 
-独立部署验证接口在游戏安装的 `BepInEx/.cuprum-deployments` 下保存快照、首次迁移记录和原 Plugins。验证档案的 JSON 会记稳定 ID。此布局用于隔离部署的验证阶段。 [部署快照](../core/profiles/generations.md)
+部署仅使用 [v2 运行目录](../core/profiles/generations.md)。旧 Profiles 目录、链接账本和旧部署事务记录不再读取，升级不删除这些文件。

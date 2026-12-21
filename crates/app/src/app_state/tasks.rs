@@ -45,6 +45,8 @@ pub enum TaskAction {
     Discard,
     DismissDependencies,
     DismissJointPreview,
+    ConfirmEnable,
+    DismissEnable,
     ApplyStoreGc,
     DismissStoreGc,
     ApplyJointPreview,
@@ -193,6 +195,7 @@ pub fn bytes_label(bytes: u64) -> String {
 
 pub fn attention_count(ui: &Ui) -> usize {
     let mut count = blocker_cards(ui).len() + ui.task_failures.get().len() + ui.reports.get().len();
+    count += usize::from(ui.enable_preview.with(Option::is_some));
     count += usize::from(ui.joint_preview.get().is_some());
     count += usize::from(ui.store_gc.get().is_some());
     count += usize::from(ui.dependency_prompt.get().is_some() && ui.remote_busy.get().is_none());
@@ -209,12 +212,22 @@ pub fn cards(ui: &Ui) -> Vec<TaskCard> {
             ui.mod_files_busy() || ui.profiles.is_busy(),
         ));
     }
+    if let Some(plan) = ui.enable_preview.get() {
+        cards.push(joint_preview::card(
+            Ok(plan),
+            ui.mod_files_busy() || ui.profiles.is_busy() || ui.dependency_prompt.get().is_some(),
+            joint_preview::Preview::Enable,
+        ));
+    }
     if let Some(result) = ui.joint_preview.get() {
         let mut card = joint_preview::card(
             result,
             ui.mod_files_busy() || ui.profiles.is_busy(),
-            ui.joint_rollback
-                .with(|value| value.as_ref().map(|r| r.position())),
+            ui.joint_rollback.with(|value| {
+                value.as_ref().map_or(joint_preview::Preview::Install, |r| {
+                    joint_preview::Preview::Rollback(r.position())
+                })
+            }),
         );
         if ui.remote_busy.get() == Some(super::state::RemoteWork::JointApply) {
             card.buttons.push(TaskButton {

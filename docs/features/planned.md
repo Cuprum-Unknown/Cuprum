@@ -15,13 +15,9 @@
 - **D9 (P1)** 皮肤包：完成判定后先问目标槽位（st0–st9 显示占用情况），选定后安装。
 - **D10 (P2)** 用户关闭对话框/取消 → 归档留在原地，不再自动重试。
 
-### H. Modlist 分享码
+### H. CUH1 分享码（已移除）
 
-- **H1 (P1)** 生成：取未禁用且有 GUID 的模组，按 GUID 去重、按名排序，输出 `CUH1:` + 逗号分隔的 `GUID~metadataId@version`（URI 转义）；复制进剪贴板并提示。
-- **H2 (P1)** 导入：校验前缀（“That is not a Casualties Hub modlist code. It must begin with CUH1:.”）；兼容旧格式 `GUID@version` 与四段式；结果落 `<appdata>/ImportedModlist.json`。
-- **H3 (P1)** 只识别缺失项，不静默下载：缺失项在本地模组页以紫色呈现，动作 “Open Download”（有精确 Files 页标识）或 “Search Nexus”（无标识），可 Ignore。
-- **H4 (P1)** 去重匹配规则：导入项与已安装项在 GUID / metadataId / 名称任一相等时视为同一项（避免误报缺失）。
-- **H5 (P2)** 分享码按钮与粘贴框放在 Local Mods 顶栏；tooltip 说明“只是清单，不下载任何东西”。
+档案交换使用 [.cupkg](../core/profiles/cupkg.md)。
 
 ### I. 受保护资源
 

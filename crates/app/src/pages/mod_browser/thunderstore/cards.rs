@@ -130,20 +130,25 @@ fn status(row: &RemoteRow) -> String {
         .as_ref()
         .and_then(|p| p.versions.first())
         .map_or("", |v| v.version_number.as_str());
-    match &row.thunderstore_version {
+    let status = match &row.thunderstore_version {
         Some(installed) if row.has_update() => {
             t!("browser.upgrade", installed = installed, version = latest)
         }
         Some(installed) => t!("nexus.installed", version = installed),
         None if row.installed.is_some() => t!("remote.thunderstore_other_source"),
         None => format!("{} · {}", latest, t!("browser.not_installed")),
+    };
+    if row.deprecated() {
+        format!("{} · {status}", t!("remote.deprecated"))
+    } else {
+        status
     }
 }
 
 fn status_color(item: ReadSignal<RemoteRow>) -> impl IntoReactive<AdaptiveColor> {
     theme_color_with(move || {
         item.with(|row| {
-            if row.has_update() {
+            if row.deprecated() || row.has_update() {
                 WARN
             } else if row.is_installed() {
                 ACCENT

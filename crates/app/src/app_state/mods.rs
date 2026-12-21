@@ -3,8 +3,18 @@
 use super::install::{DependencyPrompt, RemoteAttempt, accept_pending, prepare_update};
 use super::rows::build_local_rows;
 use super::state::Ui;
+use cuprum_core::{
+    hub::{HubError, LocalTarget},
+    transactions::TransactionPlan,
+};
 use nsh_core::prelude::*;
 use std::collections::BTreeSet;
+
+enum ToggleScope {
+    All,
+    Selected(Vec<LocalTarget>),
+    Confirmed(Box<TransactionPlan>),
+}
 
 impl Ui {
     pub fn rebuild_local_rows(&self) {
@@ -85,6 +95,7 @@ impl Ui {
                     });
                 }
                 Ok(Ok((_, Err(error), _))) => ui.notice.set(error.to_string()),
+                Ok(Err(HubError::EnableConfirmation(plan))) => ui.preview_enable(*plan),
                 Ok(Err(error)) => ui.notice.set(if enabled {
                     t!("notice.enable_failed", name = name, error = error)
                 } else {
@@ -99,21 +110,30 @@ impl Ui {
     }
 
     pub fn set_all_mods_enabled(&self, enabled: bool) {
-        self.change_mods_enabled(None, enabled);
+        self.change_mods_enabled(ToggleScope::All, enabled);
     }
 
-    pub fn set_selected_enabled(&self, targets: Vec<cuprum_core::hub::LocalTarget>, enabled: bool) {
+    pub fn set_selected_enabled(&self, targets: Vec<LocalTarget>, enabled: bool) {
         if !targets.is_empty() {
-            self.change_mods_enabled(Some(targets), enabled);
+            self.change_mods_enabled(ToggleScope::Selected(targets), enabled);
         }
     }
 
-    fn change_mods_enabled(
-        &self,
-        targets: Option<Vec<cuprum_core::hub::LocalTarget>>,
-        enabled: bool,
-    ) {
-        let selected = targets.is_some();
+    fn preview_enable(&self, plan: TransactionPlan) {
+        self.enable_preview.set(Some(plan));
+        self.task_focus.set(Some("enable-preview"));
+        self.task_open.set(true);
+        self.notice.set(t!("remote.force_warning"));
+    }
+
+    pub fn confirm_enable(&self) {
+        if let Some(plan) = self.enable_preview.get() {
+            self.change_mods_enabled(ToggleScope::Confirmed(Box::new(plan)), true);
+        }
+    }
+
+    fn change_mods_enabled(&self, scope: ToggleScope, enabled: bool) {
+        let selected = !matches!(scope, ToggleScope::All);
         if self.mod_files_busy()
             || self.profiles.is_busy()
             || self.dependency_prompt.get().is_some()
@@ -124,6 +144,10 @@ impl Ui {
         if self.mods.get().is_empty() {
             self.notice.set(t!("notice.no_mods_to_change"));
             return;
+        }
+        if matches!(scope, ToggleScope::Confirmed(_)) {
+            self.enable_preview.set(None);
+            self.task_focus.set(None);
         }
         self.bulk_busy.set(true);
         self.notice.set(if selected {
@@ -138,9 +162,12 @@ impl Ui {
         self.spawn_worker(async move {
             let result = blocking(move || {
                 let mut hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                match targets {
-                    Some(entries) => hub.set_selected_mods_enabled(&entries, enabled),
-                    None => hub.set_all_mods_enabled(enabled),
+                match scope {
+                    ToggleScope::Selected(entries) => {
+                        hub.set_selected_mods_enabled(&entries, enabled)
+                    }
+                    ToggleScope::All => hub.set_all_mods_enabled(enabled),
+                    ToggleScope::Confirmed(plan) => hub.confirm_enable(&plan),
                 }
                 .map(|count| (count, hub.scan_mods(), hub.metadata().to_vec()))
             })
@@ -158,6 +185,7 @@ impl Ui {
                     });
                 }
                 Ok(Ok((_, Err(error), _))) => ui.notice.set(error.to_string()),
+                Ok(Err(HubError::EnableConfirmation(plan))) => ui.preview_enable(*plan),
                 Ok(Err(error)) => ui.notice.set(if selected {
                     error.to_string()
                 } else if enabled {

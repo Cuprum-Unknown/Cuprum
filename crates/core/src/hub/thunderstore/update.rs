@@ -48,8 +48,7 @@ impl Hub {
         let target = profiles::entry_target(entry, &self.store, plugins)
             .ok_or_else(|| plan_error(format!("Missing stored deployment for {id}")))?;
         if (entry.enabled && !self.thunderstore_entry_deployed(entry, plugins))
-            || (!entry.enabled
-                && (target.symlink_metadata().is_ok() || self.links.get(&target).is_some()))
+            || (!entry.enabled && (target.symlink_metadata().is_ok()))
         {
             return Err(plan_error(format!(
                 "Cannot verify deployment at {}",
@@ -110,9 +109,7 @@ impl Hub {
         plan: &PackagePlan,
         plugins: &Path,
     ) -> Result<(), HubError> {
-        if !self.generation_active()? {
-            self.check_link_index()?;
-        }
+        self.require_generation_deployment()?;
         let profile = self.profile_for_planning()?;
         let mut expected = plan.clone();
         expected.managed_previous = None;
@@ -125,13 +122,7 @@ impl Hub {
         if plan.target.parent() != Some(plugins) {
             return Err(profiles::ProfileError::PlanChanged.into());
         }
-        if self
-            .links
-            .get(&plan.target)
-            .is_some_and(|link| link.mod_id != plan.mod_id)
-        {
-            return Err(profiles::ProfileError::PlanChanged.into());
-        }
+
         if plan.managed_previous.as_ref() != Some(&plan.target) {
             let name = plan
                 .target
@@ -158,6 +149,19 @@ impl Hub {
         let Some((_, profile)) = self.active_profile() else {
             return;
         };
+        if !profile.entries.iter().any(|e| {
+            e.source
+                .as_deref()
+                .is_some_and(|s| s.starts_with(SOURCE_PREFIX))
+        }) {
+            return;
+        }
+        // Each runtime verification hashes the entire deployment. Share it only
+        // within this scan, never across mutations or subsequent scans.
+        let verified = std::cell::LazyCell::new(|| {
+            self.active_runtime(true)
+                .is_ok_and(|active| active.is_some_and(|(_, current)| current == profile))
+        });
         let catalogue = self.thunderstore_catalogue().cached().unwrap_or_default();
         for entry in &profile.entries {
             let Some(id) = entry
@@ -178,15 +182,17 @@ impl Hub {
             };
             item.thunderstore_package = Some(id.to_owned());
             item.installed_version = Some(entry.version.clone());
-            item.expected_version = catalogue
+            let package = catalogue
                 .iter()
-                .find(|p| p.full_name.eq_ignore_ascii_case(id))
+                .find(|p| p.full_name.eq_ignore_ascii_case(id));
+            item.thunderstore_deprecated = package.is_some_and(|p| p.is_deprecated);
+            item.expected_version = package
                 .and_then(|p| p.versions.first())
                 .map(|v| v.version_number.clone());
             item.expected_modified_at = None;
             item.status = if item.disabled {
                 crate::mods::ModStatus::Disabled
-            } else if !self.thunderstore_entry_deployed(entry, plugins) {
+            } else if !entry.enabled || !*verified {
                 crate::mods::ModStatus::Unknown
             } else {
                 match HubVersion::parse(&entry.version)
@@ -213,8 +219,8 @@ impl Hub {
         }) {
             let mut requirements = self.catalogs.dependencies.requirements_for(&[&item.name]);
             requirements.extend(item.declared_dependencies.clone());
-            let existing = crate::mods::check_requirements(&requirements, before, None);
-            let new = crate::mods::check_requirements(&requirements, after, None);
+            let existing = crate::mods::check_requirements(&requirements, before);
+            let new = crate::mods::check_requirements(&requirements, after);
             let regressions: Vec<_> = new
                 .into_iter()
                 .filter(|issue| !existing.contains(issue))

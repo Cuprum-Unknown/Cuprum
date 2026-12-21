@@ -260,18 +260,9 @@ impl Selection {
                             remove.request_delete_selected(targets.clone());
                             keyboard
                                 .bulk_delete
-                                .replace(remove.delete_busy.get_untracked());
+                                .replace(remove.delete_prompt.get_untracked().is_some());
                         },
                     ));
-                if n < selected.len() {
-                    let skipped = selected.len() - n;
-                    group = group.child(pix(
-                        move || t!("local.unmanaged", n = skipped),
-                        10.,
-                        WARN,
-                        &z,
-                    ));
-                }
                 group
             }))
     }

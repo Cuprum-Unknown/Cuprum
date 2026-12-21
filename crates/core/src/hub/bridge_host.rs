@@ -1,7 +1,6 @@
 //! Bridge host lifecycle on the Hub and the snapshot the UI polls.
 
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -15,7 +14,6 @@ use crate::bridge::mp::{GameStart, MpState};
 use crate::bridge::server::{BridgeError, BridgeEvent, BridgeOptions, BridgeServer, BridgeStatus};
 use crate::easytier::{Role, Tunnel};
 use crate::hub::{Hub, HubError};
-use crate::install;
 use crate::mods;
 use crate::settings::Settings;
 
@@ -24,14 +22,6 @@ pub struct BridgeInstallStatus {
     pub installed: bool,
     pub version: Option<String>,
     pub target: PathBuf,
-}
-
-#[derive(Debug, Clone)]
-pub struct BridgeInstallReport {
-    pub version: Option<String>,
-    pub target: PathBuf,
-    pub files: usize,
-    pub backup: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -95,14 +85,6 @@ impl Hub {
             .as_ref()
             .map(BridgeServer::status)
             .unwrap_or_default()
-    }
-
-    pub fn bridge_snapshot(&mut self) -> BridgeSnapshot {
-        let mut snapshot = self.refresh_bridge_lifecycle();
-        if snapshot.status.running && snapshot.status.session.is_some() {
-            snapshot.mp = self.poll_mp_state();
-        }
-        snapshot
     }
 
     pub fn poll_bridge(hub: &Mutex<Self>) -> BridgeSnapshot {
@@ -256,106 +238,6 @@ impl Hub {
             version,
             target,
         })
-    }
-
-    pub fn install_bridge(&mut self, archive: &Path) -> Result<BridgeInstallReport, HubError> {
-        if !archive.is_file() {
-            return Err(HubError::Install(format!(
-                "The bridge archive does not exist: {}",
-                archive.display()
-            )));
-        }
-        self.require_generation_deployment()?;
-        self.ensure_game_closed()?;
-        let plugins = self.plugins_dir()?;
-        let target = package::target_dir(&plugins);
-        let staging = self.staging_root();
-        let staged = match install::stage_archive(archive, &staging) {
-            Ok(staged) => staged,
-            Err(error) => {
-                let _ = fs::remove_dir_all(&staging);
-                return Err(HubError::Install(error.to_string()));
-            }
-        };
-        let staged_root = staged.staging_root.clone();
-        let payload = match install::plan_package(&staged) {
-            Ok(payload) => payload,
-            Err(error) => {
-                let _ = fs::remove_dir_all(&staged_root);
-                return Err(HubError::Plan(error.to_string()));
-            }
-        };
-        let checked = match package::validate_payload(&payload) {
-            Ok(checked) => checked,
-            Err(error) => {
-                let _ = fs::remove_dir_all(&staged_root);
-                return Err(HubError::Plan(error));
-            }
-        };
-        let identity = mods::read_identity(&checked.plugin);
-        let guid = identity.as_ref().and_then(|(_, guid)| guid.as_deref());
-        if guid != Some(crate::bridge::BRIDGE_GUID) {
-            let _ = fs::remove_dir_all(&staged_root);
-            let found = match guid {
-                Some(guid) => format!("declares GUID {guid}"),
-                None => String::from("has no BepInPlugin GUID"),
-            };
-            return Err(HubError::Plan(format!(
-                "{} {found}; expected {}.",
-                crate::bridge::install::PLUGIN_FILE,
-                crate::bridge::BRIDGE_GUID
-            )));
-        }
-        let version = mods::read_mod_version(&checked.plugin);
-        let result = (|| {
-            let number = version
-                .clone()
-                .ok_or_else(|| HubError::Plan("Bridge has no readable version".into()))?;
-            let protocol = mods::bridge_protocol(&checked.core);
-            if !crate::bridge::proto::compatible_install_protocol(protocol) {
-                return Err(HubError::Plan(format!(
-                    "Bridge {number} has unsupported or unreadable protocol {protocol:?}"
-                )));
-            }
-            let previous = self.active_profile().and_then(|(_, profile)| {
-                profile
-                    .entries
-                    .into_iter()
-                    .find(|entry| entry.mod_id == package::BRIDGE_DIR)
-            });
-            if previous
-                .as_ref()
-                .is_some_and(|entry| entry.source.as_deref() != Some("cuprum:bridge"))
-            {
-                return Err(HubError::Plan(
-                    "Bridge target belongs to another package".into(),
-                ));
-            }
-            let plan = crate::packages::PackagePlan {
-                mod_id: package::BRIDGE_DIR.into(),
-                version: number,
-                source: "cuprum:bridge".into(),
-                target: target.clone(),
-                target_existed: target.exists(),
-                previous: None,
-                managed_previous: previous.map(|_| target.clone()),
-                replacement: None,
-                staging: staged_root.clone(),
-                files: payload.files,
-                single: false,
-                warnings: vec![],
-                dependencies: vec![],
-            };
-            let report = self.apply_generation_package(&plan)?;
-            Ok(BridgeInstallReport {
-                version,
-                target,
-                files: report.files,
-                backup: None,
-            })
-        })();
-        self.discard_staging(&staged_root);
-        result
     }
 }
 fn room_port(game_running: bool, status: &BridgeStatus, state: Option<MpState>) -> Option<u16> {

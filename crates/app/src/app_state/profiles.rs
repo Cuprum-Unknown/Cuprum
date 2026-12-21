@@ -1,7 +1,7 @@
 //! Profile and content-library state: rows, drafts and the workers behind them.
 
 use cuprum_core::hub::{Hub, HubError};
-use cuprum_core::profiles::{ApplyOp, ProfileError};
+use cuprum_core::profiles::ApplyOp;
 use nsh_core::prelude::*;
 use std::io;
 
@@ -120,9 +120,6 @@ fn error_key(error: &HubError) -> &'static str {
 
 fn profile_apply_error(error: HubError) -> (&'static str, String) {
     match error {
-        HubError::Profile(ProfileError::Commit { source, .. }) => {
-            ("profiles.error_activate_after_apply", source.to_string())
-        }
         HubError::Profile(ref cause) => ("", cause.to_string()),
         _ => (error_key(&error), String::new()),
     }

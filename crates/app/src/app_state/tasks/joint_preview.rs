@@ -3,12 +3,23 @@ use crate::palette::*;
 use cuprum_core::transactions::{DependencyState, PackageAction, TransactionPlan};
 use nsh_core::prelude::*;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Preview {
+    Install,
+    Enable,
+    Rollback((usize, usize)),
+}
+
 pub(super) fn card(
     result: Result<TransactionPlan, String>,
     busy: bool,
-    position: Option<(usize, usize)>,
+    preview: Preview,
 ) -> TaskCard {
-    let rollback = position.is_some();
+    let rollback = matches!(preview, Preview::Rollback(_));
+    let enable = preview == Preview::Enable;
+    let force = result
+        .as_ref()
+        .is_ok_and(|plan| plan.pending_mismatches().next().is_some());
     let cur = result.as_ref().is_ok_and(|plan| {
         plan.request
             .as_ref()
@@ -22,7 +33,11 @@ pub(super) fn card(
                 .any(|change| change.action != PackageAction::Keep)
     });
     let mut buttons = vec![TaskButton {
-        action: TaskAction::DismissJointPreview,
+        action: if enable {
+            TaskAction::DismissEnable
+        } else {
+            TaskAction::DismissJointPreview
+        },
         label: t!("common.close"),
         enabled: !busy,
     }];
@@ -30,13 +45,17 @@ pub(super) fn card(
         buttons.insert(
             0,
             TaskButton {
-                action: if rollback {
-                    TaskAction::ApplyJointRollback
-                } else {
-                    TaskAction::ApplyJointPreview
+                action: match preview {
+                    Preview::Rollback(_) => TaskAction::ApplyJointRollback,
+                    Preview::Enable => TaskAction::ConfirmEnable,
+                    Preview::Install => TaskAction::ApplyJointPreview,
                 },
                 label: if rollback {
                     t!("remote.joint_rollback")
+                } else if enable {
+                    t!("remote.force_enable")
+                } else if force {
+                    t!("remote.force_install")
                 } else if cur {
                     t!("cur.confirm_changes")
                 } else {
@@ -46,7 +65,7 @@ pub(super) fn card(
             },
         );
     }
-    if let Some((index, total)) = position {
+    if let Preview::Rollback((index, total)) = preview {
         if index > 0 {
             buttons.push(TaskButton {
                 action: TaskAction::SelectRollback(index - 1),
@@ -110,7 +129,12 @@ pub(super) fn card(
                     }
                     _ => action,
                 };
-                lines.push((format!("{name}: {old} → {new} · {enabled_change}"), TEXT));
+                let line = if enable {
+                    format!("{name} @ {new}")
+                } else {
+                    format!("{name}: {old} → {new} · {enabled_change}")
+                };
+                lines.push((line, TEXT));
             }
             for path in &plan.unmanaged {
                 let name = path
@@ -124,6 +148,22 @@ pub(super) fn card(
             }
             if lines.is_empty() {
                 lines.push((t!("remote.joint_no_changes"), TEXT_MUTED));
+            }
+            if force {
+                lines.push((t!("remote.force_warning"), DANGER));
+            }
+            for edge in plan.pending_mismatches() {
+                if let DependencyState::VersionMismatch { installed, .. } = &edge.state {
+                    lines.push((
+                        t!(
+                            "remote.force_mismatch",
+                            name = edge.dependent.clone(),
+                            required = edge.requirement.clone(),
+                            installed = installed.clone()
+                        ),
+                        DANGER,
+                    ));
+                }
             }
             for edge in plan.dependencies {
                 if let Some(evidence) = match edge.state {
@@ -156,10 +196,12 @@ pub(super) fn card(
                 lines,
             )
         }
-        Err(message) if position == Some((0, 0)) => (String::new(), vec![(message, TEXT_MUTED)]),
+        Err(message) if preview == Preview::Rollback((0, 0)) => {
+            (String::new(), vec![(message, TEXT_MUTED)])
+        }
         Err(error) => (t!("remote.joint_unsolved"), vec![(error, DANGER)]),
     };
-    if let Some((index, total)) = position
+    if let Preview::Rollback((index, total)) = preview
         && total > 0
     {
         subtitle = format!("{} · {}/{}", subtitle, index + 1, total);
@@ -174,9 +216,16 @@ pub(super) fn card(
         .collect::<Vec<_>>()
         .join("\n");
     TaskCard {
-        key: "joint-preview".into(),
+        key: if enable {
+            "enable-preview"
+        } else {
+            "joint-preview"
+        }
+        .into(),
         kind: TaskKind::Dependency,
-        title: if rollback {
+        title: if enable {
+            t!("remote.joint_enable")
+        } else if rollback {
             t!("remote.joint_rollback_preview")
         } else if cur {
             t!("cur.transaction")
@@ -186,7 +235,9 @@ pub(super) fn card(
         subtitle,
         lines,
         progress: None,
-        status: if rollback && can_apply {
+        status: if enable {
+            String::new()
+        } else if rollback && can_apply {
             t!("remote.rollback_warning")
         } else if can_apply {
             t!("remote.joint_apply_warning")
@@ -224,7 +275,11 @@ mod tests {
     #[test]
     fn rollback_offers_navigation_and_requires_an_actual_change() {
         with_card_environment(|| {
-            let empty = card(Err(t!("remote.rollback_empty")), false, Some((0, 0)));
+            let empty = card(
+                Err(t!("remote.rollback_empty")),
+                false,
+                Preview::Rollback((0, 0)),
+            );
             assert_eq!(empty.buttons.len(), 1);
             let before = Profile::new("A");
             let mut after = before.clone();
@@ -234,7 +289,7 @@ mod tests {
                 ..Default::default()
             });
             let plan = TransactionPlan::between(&before, &after);
-            let middle = card(plan.clone(), false, Some((1, 3)));
+            let middle = card(plan.clone(), false, Preview::Rollback((1, 3)));
             assert!(middle.subtitle.contains("2/3"));
             assert!(matches!(
                 middle.buttons[0].action,
@@ -248,16 +303,20 @@ mod tests {
                         .any(|b| b.action == TaskAction::SelectRollback(index))
                 );
             }
-            let busy = card(plan, true, Some((0, 2)));
+            let busy = card(plan, true, Preview::Rollback((0, 2)));
             assert!(busy.buttons.iter().all(|button| !button.enabled));
         });
     }
 
     #[test]
-    fn cleanup_translations_interpolate_values() {
+    fn task_translations_interpolate_values() {
         use nsh_core::i18n::Translations;
 
         let cases = [
+            (
+                "remote.force_mismatch",
+                &["name", "required", "installed"][..],
+            ),
             (
                 "remote.gc_summary",
                 &["count", "size", "protected", "history"][..],
@@ -317,6 +376,91 @@ mod tests {
     }
 
     #[test]
+    fn mismatched_pin_requires_explicit_force_button_and_shows_both_versions() {
+        let mut before = Profile::new("Default");
+        before.entries.push(ProfileEntry {
+            mod_id: "CUCoreLib".into(),
+            source: Some("thunderstore:Jimmyking-CUCoreLib".into()),
+            version: "1.2.0".into(),
+            enabled: true,
+            ..Default::default()
+        });
+        let mut after = before.clone();
+        after.entries.push(ProfileEntry {
+            mod_id: "Addon".into(),
+            source: Some("thunderstore:Test-Addon".into()),
+            dependencies: vec!["Jimmyking-CUCoreLib-1.1.0".into()],
+            version: "1.0.0".into(),
+            enabled: true,
+            ..Default::default()
+        });
+        let mut plan = TransactionPlan::between(&before, &after).unwrap();
+        plan.generation_active = true;
+        with_card_environment(move || {
+            let messages = include_str!("../../../../../locales/en.yml")
+                .lines()
+                .filter(|line| line.starts_with("remote.force_"))
+                .filter_map(|line| line.split_once(": "))
+                .map(|(key, value)| (key.to_owned(), value.trim_matches('"').to_owned()))
+                .collect();
+            nsh_core::i18n::add_translations([("en".into(), messages)].into());
+            let preview = card(Ok(plan.clone()), false, Preview::Install);
+            assert_eq!(preview.buttons[0].label, "Force install");
+            let mut disabled = plan.after.clone();
+            disabled.entries[1].enabled = false;
+            let mut toggle = TransactionPlan::between(&disabled, &plan.after).unwrap();
+            toggle.generation_active = true;
+            let enable = card(Ok(toggle.clone()), false, Preview::Enable);
+            assert_eq!(enable.buttons[0].label, "Force enable");
+            assert!(matches!(
+                enable.buttons[0].action,
+                TaskAction::ConfirmEnable
+            ));
+            assert!(matches!(
+                enable.buttons[1].action,
+                TaskAction::DismissEnable
+            ));
+            assert!(
+                card(Ok(toggle), true, Preview::Enable)
+                    .buttons
+                    .iter()
+                    .all(|b| !b.enabled)
+            );
+
+            let mut known = plan.clone();
+            known.before = plan.after.clone();
+            known.after.entries[1].version = "1.1.0".into();
+            known
+                .before
+                .accepted_mismatches
+                .insert(cuprum_core::profiles::DependencyException {
+                    dependent: "thunderstore:Test-Addon".into(),
+                    requirement: "Jimmyking-CUCoreLib-1.1.0".into(),
+                    provider: "thunderstore:Jimmyking-CUCoreLib".into(),
+                    installed: "1.2.0".into(),
+                });
+            let mut update = TransactionPlan::between(&known.before, &known.after).unwrap();
+            update.generation_active = true;
+            let ordinary = card(Ok(update), false, Preview::Install);
+            assert_eq!(ordinary.buttons[0].label, t!("remote.joint_apply"));
+            assert!(
+                !ordinary
+                    .lines
+                    .iter()
+                    .any(|(line, _)| line.contains("Jimmyking-CUCoreLib-1.1.0"))
+            );
+            assert!(preview.dependency_evidence.is_empty());
+            assert!(
+                preview
+                    .lines
+                    .iter()
+                    .any(|(line, _)| line.contains("Jimmyking-CUCoreLib-1.1.0")
+                        && line.contains("1.2.0"))
+            );
+        });
+    }
+
+    #[test]
     fn cur_preview_separates_changed_packages_from_verified_dependencies() {
         let mut before = Profile::new("Default");
         before.entries.push(ProfileEntry {
@@ -341,7 +485,7 @@ mod tests {
         }];
 
         with_card_environment(move || {
-            let preview = card(Ok(plan.clone()), false, None);
+            let preview = card(Ok(plan.clone()), false, Preview::Install);
             assert_eq!(preview.lines.len(), 1);
             assert!(preview.lines[0].0.contains("0.1.1 → 0.1.2"));
             assert_eq!(preview.dependency_evidence.len(), 1);

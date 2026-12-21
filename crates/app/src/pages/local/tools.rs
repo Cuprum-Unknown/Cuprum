@@ -263,6 +263,7 @@ mod tests {
                 },
                 metadata_id: Some("100".into()),
                 thunderstore_package: store.then(|| "Org-Package".to_owned()),
+                thunderstore_deprecated: false,
                 dll_paths: vec![],
                 declared_dependencies: vec![],
                 missing_dependencies: vec![],
@@ -288,7 +289,7 @@ mod tests {
             .dll_paths
             .push(disabled.item.source_path.clone());
         assert_ne!(enabled.focus_key(), disabled.focus_key());
-        assert!(disabled.selectable());
+        assert!(!disabled.selectable());
         let mut protected = enabled;
         protected.managed = true;
         assert!(!protected.selectable());
@@ -296,7 +297,7 @@ mod tests {
     }
 
     #[test]
-    fn selectable_rows_are_not_limited_to_the_update_queue() {
+    fn loose_rows_remain_searchable_without_batch_actions() {
         let rows = [
             row("a", false, false),
             row("b", true, false),
@@ -309,7 +310,7 @@ mod tests {
                 .len(),
             3
         );
-        assert_eq!(rows.iter().filter(|r| r.can_batch_update()).count(), 1);
+        assert_eq!(rows.iter().filter(|r| r.can_batch_update()).count(), 0);
         let runtime = nsh_core::element::reactive::Runtime::default();
         let _entered = runtime.enter();
         let (_owner, filters) = nsh_core::element::reactive::create_root(Filters::new);

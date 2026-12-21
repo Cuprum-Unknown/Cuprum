@@ -6,7 +6,7 @@ use crate::{
         Profile, ProfileError,
         cupkg::{Locked, Manifest, digest, payload_digest, valid_name},
         cupkg_archive as archive,
-        generations::{GenerationStore, is_resource},
+        generations::{is_resource, preview_plugins},
     },
     store::{Store, StoreEntry},
 };
@@ -125,10 +125,6 @@ impl CupkgPlan {
 }
 
 impl Hub {
-    pub fn plan_cupkg_export(&self, name: &str, path: &Path, embed: &[usize]) -> Result<CupkgPlan> {
-        self.plan_cupkg_with_translations(name, path, embed, &[])
-    }
-
     pub fn plan_cupkg_with_translations(
         &self,
         name: &str,
@@ -171,10 +167,6 @@ impl Hub {
             },
             None,
         )
-    }
-
-    pub fn apply_cupkg(&self, plan: &CupkgPlan) -> Result<()> {
-        self.apply_cupkg_controlled(plan, None)
     }
 
     pub fn apply_cupkg_controlled(
@@ -439,7 +431,7 @@ impl Hub {
     fn preflight_cupkg(&self, plan: &CupkgPlan, scratch: &Path, temporary: &Store) -> Result<()> {
         self.validate_generation_dependencies(&plan.target)?;
         let plugins = scratch.join("plugins");
-        GenerationStore::open(&plan.game)?.preview_plugins(
+        preview_plugins(
             &plan.target,
             |e| {
                 if plan.pending.contains(&e.mod_id) {

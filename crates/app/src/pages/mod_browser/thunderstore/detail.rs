@@ -86,7 +86,11 @@ fn summary(
                     TEXT_MUTED,
                     &z,
                 ))
-                .child(install_status(&z, item)),
+                .child(install_status(&z, item))
+                .child(when(
+                    move || item.with(RemoteRow::deprecated),
+                    move || pix(move || t!("remote.deprecated"), 11.0, WARN, &z),
+                )),
         )
         .child(version_actions(ui, item, chosen, version));
     view()

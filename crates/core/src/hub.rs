@@ -12,7 +12,6 @@ use crate::easytier::Tunnel;
 use crate::hubconfig::{HubConfig, HubConfigChannel, HubConfigResult, HubConfigService};
 use crate::install;
 use crate::launch;
-use crate::links::LinkIndex;
 use crate::logs::Logs;
 use crate::metadata::{MetadataCache, MetadataMod};
 use crate::multiplayer::{MultiplayerState, PortWatch};
@@ -21,7 +20,6 @@ use crate::nexus::Nexus;
 use crate::nexus_auth::GithubTokenStore;
 use crate::paths;
 use crate::platform;
-use crate::profiles::{ProfileStore, generations::GenerationStore};
 use crate::room::RoomCode;
 use crate::settings::{Settings, SettingsStore};
 use crate::sources::{self, SourceCache, SourceManifest};
@@ -61,13 +59,12 @@ mod runtime_tests;
 mod thunderstore;
 mod toggle;
 pub use bepinex::BepInExInstall;
-pub use bridge_host::{BridgeInstallReport, BridgeInstallStatus, BridgeSnapshot, HubEvent};
+pub use bridge_host::{BridgeInstallStatus, BridgeSnapshot, HubEvent};
 pub use catalogues::MetadataRefresh;
 pub use cur::CurRegistry;
-pub use deployment_transaction::{LegacyMigrationPlan, ProfileSetupPlan};
+pub use deployment_transaction::ProfileSetupPlan;
 pub use error::HubError;
 pub use multiplayer::EasyTierDownload;
-pub use thunderstore::{DependencyPlan, DependencyState, PlannedDependency};
 
 pub struct Hub {
     app_data: PathBuf,
@@ -83,8 +80,6 @@ pub struct Hub {
     github_tokens: GithubTokenStore,
     sources: Option<SourceManifest>,
     store: Store,
-    links: LinkIndex,
-    profiles: ProfileStore,
     multiplayer: MultiplayerState,
     tunnel: Option<Tunnel>,
     room: Option<RoomCode>,
@@ -162,8 +157,6 @@ impl Hub {
 
         let github_tokens = GithubTokenStore::new(app_data.clone());
         let store = Store::new(loaded.settings.store_dir(&app_data));
-        let links = LinkIndex::load(&app_data);
-        let profiles = ProfileStore::new(app_data.clone()).with_logs(logs.clone());
         let multiplayer = MultiplayerState::load(&app_data);
 
         let hub = Self {
@@ -180,8 +173,6 @@ impl Hub {
             github_tokens,
             sources,
             store,
-            links,
-            profiles,
             multiplayer,
             tunnel: None,
             room: None,
@@ -208,10 +199,6 @@ impl Hub {
         &self.settings
     }
 
-    pub fn settings_path(&self) -> &Path {
-        self.settings_store.path()
-    }
-
     pub fn custom_theme(&self) -> io::Result<Option<String>> {
         self.settings_store.custom_theme()
     }
@@ -225,14 +212,6 @@ impl Hub {
                 "Recover the interrupted deployment before changing game or Store paths",
             ));
         }
-        if settings.game_path != self.settings.game_path
-            && let Some(game) = self.game_folder()
-            && GenerationStore::managed_installation(&game).map_err(io::Error::other)?
-        {
-            let _lock = self.deployment_lock().map_err(io::Error::other)?;
-            self.remember_deployment_root(&game)
-                .map_err(io::Error::other)?;
-        }
         let mut normalized = settings.clone();
         normalized.clamp_ui_scale();
         self.settings_store.save(&normalized)?;
@@ -244,21 +223,6 @@ impl Hub {
 
     pub fn store(&self) -> &Store {
         &self.store
-    }
-
-    pub fn links(&self) -> &LinkIndex {
-        &self.links
-    }
-
-    pub fn profiles(&self) -> &ProfileStore {
-        &self.profiles
-    }
-
-    pub fn set_active_profile(&mut self, name: Option<&str>) -> Result<(), HubError> {
-        self.check_pending_install()?;
-        self.check_legacy_deployment()?;
-        self.profiles.set_active(name).map_err(HubError::Io)?;
-        Ok(())
     }
 
     pub fn hub_config_cached(&self) -> HubConfigResult {
@@ -308,11 +272,7 @@ impl Hub {
         let _lock = self.deployment_lock()?;
         self.check_pending_install()?;
         let game = self.game_folder().ok_or(HubError::NoGameFolder)?;
-        if !crate::profiles::catalog::ProfileCatalog::new(&self.app_data)
-            .selected_for_game(&game)?
-        {
-            GenerationStore::managed_installation(&game)?;
-        }
+        self.profile_catalog().selected_for_game(&game)?;
         let app_id = launch::launch_game(&game)?;
         self.logs.activity(
             "Game",
@@ -327,20 +287,6 @@ impl Hub {
         }
         if self.game_running()? {
             return Err(HubError::GameRunning);
-        }
-        Ok(())
-    }
-
-    fn check_legacy_deployment(&self) -> Result<(), HubError> {
-        if self.generation_active()? {
-            return Err(HubError::ManagedByProfile);
-        }
-        if let Some(game) = self.game_folder()
-            && GenerationStore::managed_installation(&game)?
-        {
-            return Err(HubError::Plan(String::from(
-                "This game folder uses an isolated deployment. Existing installation actions are unavailable for it.",
-            )));
         }
         Ok(())
     }
@@ -398,10 +344,6 @@ impl Hub {
         {
             self.logs.error("Install", &error);
         }
-    }
-
-    pub fn log_entries(&self) -> Vec<String> {
-        self.logs.entries()
     }
 
     pub fn logs(&self) -> &Logs {

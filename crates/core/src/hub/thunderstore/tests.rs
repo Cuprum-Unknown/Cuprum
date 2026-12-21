@@ -76,6 +76,7 @@ impl Fixture {
             owner: String::from("Test"),
             name: String::from("Sample"),
             has_nsfw_content: false,
+            is_deprecated: false,
             versions: vec![version.clone()],
         };
         let mut plan = self.hub.plan_thunderstore(&package, &version, &staged)?;
@@ -85,29 +86,6 @@ impl Fixture {
             .bind_thunderstore_update(&mut plan, &profile, &plugins)?;
         self.hub.check_thunderstore_plan(&plan, &plugins)?;
         Ok(plan)
-    }
-
-    fn apply_legacy_fixture(
-        &mut self,
-        plan: &PackagePlan,
-    ) -> Result<packages::PackageReport, packages::PackageError> {
-        self.hub
-            .check_thunderstore_plan(plan, &self.plugins)
-            .map_err(|error| packages::PackageError::Io {
-                path: plan.target.clone(),
-                source: std::io::Error::other(error),
-            })?;
-        packages::apply(
-            plan,
-            packages::PackageContext {
-                store: &self.hub.store,
-                links: &mut self.hub.links,
-                profiles: &self.hub.profiles,
-                game_root: &self.root.join("game"),
-                plugins_root: &self.plugins,
-                backup_root: &self.root.join("backups"),
-            },
-        )
     }
 
     fn write_bepinex(&self, [major, minor, build, revision]: [u16; 4]) {
@@ -185,10 +163,11 @@ fn missing_dependency_and_unsupported_paths_leave_plugins_untouched() {
 
 #[test]
 fn rechecks_the_target_when_applying_a_preview() {
-    let mut fixture = Fixture::new();
+    let fixture = Fixture::new();
+    crate::hub::profile_catalog::activate_profile_fixture(&fixture.hub, &Profile::new("Default"));
     let plan = fixture.plan(None, Vec::new()).unwrap();
     fs::write(&plan.target, b"user file").unwrap();
-    assert!(fixture.apply_legacy_fixture(&plan).is_err());
+    assert!(fixture.hub.apply_generation_package(&plan).is_err());
     assert_eq!(fs::read(&plan.target).unwrap(), b"user file");
     assert!(fixture.hub.store.list().unwrap().is_empty());
 }
@@ -196,13 +175,17 @@ fn rechecks_the_target_when_applying_a_preview() {
 #[test]
 fn the_detected_bepinex_five_runtime_satisfies_the_pack_at_or_above_the_minimum() {
     for revision in [5, 6] {
-        let mut fixture = Fixture::new();
+        let fixture = Fixture::new();
         fixture.write_bepinex([5, 4, 23, revision]);
+        crate::hub::profile_catalog::activate_profile_fixture(
+            &fixture.hub,
+            &Profile::new("Default"),
+        );
         let plan = fixture
             .plan(None, vec![BEPINEX_DEPENDENCY.to_owned()])
             .unwrap();
-        let report = fixture.apply_legacy_fixture(&plan).unwrap();
-        let profile = fixture.hub.profiles.load(&report.profile).unwrap();
+        let report = fixture.hub.apply_generation_package(&plan).unwrap();
+        let profile = fixture.hub.desktop_profile(&report.profile).unwrap();
         assert_eq!(profile.entries.len(), 1);
         assert_eq!(profile.entries[0].mod_id, "thunderstore.test-sample");
         assert_eq!(
@@ -222,13 +205,17 @@ fn the_pack_rejects_older_new_major_or_incomplete_runtime_installations() {
             .unwrap_err();
         assert!(error.to_string().contains(BEPINEX_DEPENDENCY));
     }
-    let mut fixture = Fixture::new();
+    let fixture = Fixture::new();
     fixture.write_bepinex([5, 4, 23, 6]);
+    crate::hub::profile_catalog::activate_profile_fixture(&fixture.hub, &Profile::new("Default"));
     let plan = fixture
         .plan(None, vec![BEPINEX_DEPENDENCY.to_owned()])
         .unwrap();
-    fs::remove_file(fixture.root.join("game/doorstop_config.ini")).unwrap();
-    let error = fixture.apply_legacy_fixture(&plan).unwrap_err();
+    fs::remove_file(fixture.root.join("game/BepInEx/core/BepInEx.dll")).unwrap();
+    let error = fixture
+        .hub
+        .check_thunderstore_plan(&plan, &fixture.hub.plugins_dir().unwrap())
+        .unwrap_err();
     assert!(error.to_string().contains(BEPINEX_DEPENDENCY));
     assert!(!plan.target.exists());
     assert!(fixture.hub.store.list().unwrap().is_empty());
@@ -255,6 +242,7 @@ pub(super) fn catalogue_package(
             file_size: 1,
         }],
         has_nsfw_content: false,
+        is_deprecated: false,
     }
 }
 
@@ -267,7 +255,7 @@ fn save_catalogue(fixture: &Fixture, packages: &[Package]) {
 }
 
 #[test]
-fn expands_prosthetics_dependencies_in_order_without_downloading_or_deploying() {
+fn previews_prosthetics_dependencies_without_downloading_or_deploying() {
     let fixture = Fixture::new();
     fixture.write_bepinex([5, 4, 23, 6]);
     save_catalogue(
@@ -285,121 +273,100 @@ fn expands_prosthetics_dependencies_in_order_without_downloading_or_deploying() 
 
     let plan = fixture
         .hub
-        .plan_thunderstore_dependencies("Herobrinee-Prosthetics_mod", "1.1.7")
+        .preview_thunderstore_transaction("Herobrinee-Prosthetics_mod", "1.1.7")
         .unwrap();
+    assert_eq!(plan.after.entries.len(), 2);
+    for (id, version) in [
+        ("Jimmyking-CUCoreLib", "1.1.0"),
+        ("Herobrinee-Prosthetics_mod", "1.1.7"),
+    ] {
+        assert!(
+            plan.after
+                .entries
+                .iter()
+                .any(|e| fixture.hub.thunderstore_entry_matches(e, id) && e.version == version)
+        );
+    }
     assert_eq!(
-        plan.entries
+        plan.dependencies
             .iter()
-            .map(|entry| (entry.package.as_str(), entry.version.as_str(), &entry.state))
-            .collect::<Vec<_>>(),
-        vec![
-            (
-                "BepInEx-BepInExPack",
-                "5.4.2305",
-                &DependencyState::Satisfied
-            ),
-            ("Jimmyking-CUCoreLib", "1.1.0", &DependencyState::Install),
-            (
-                "Herobrinee-Prosthetics_mod",
-                "1.1.7",
-                &DependencyState::Install
-            ),
-        ]
+            .filter(|edge| edge.requirement == BEPINEX_DEPENDENCY
+                && matches!(
+                    edge.state,
+                    crate::transactions::DependencyState::ExternalVerified { .. }
+                ))
+            .count(),
+        2
     );
-    assert!(!plan.ready_for_single_install());
+    assert!(
+        plan.dependencies
+            .iter()
+            .any(|edge| edge.requirement == "Jimmyking-CUCoreLib-1.1.0"
+                && matches!(
+                    edge.state,
+                    crate::transactions::DependencyState::Matched { .. }
+                ))
+    );
     assert!(!fixture.hub.download_cache().exists());
     assert_eq!(fs::read_dir(&fixture.plugins).unwrap().count(), 0);
     assert!(fixture.hub.store.list().unwrap().is_empty());
 }
 
 #[test]
-fn lists_cycles_conflicting_pins_and_unavailable_versions() {
+fn joint_preview_handles_cycles_and_rejects_conflicting_or_missing_pins() {
     let fixture = Fixture::new();
-    save_catalogue(
-        &fixture,
-        &[
-            catalogue_package(
-                "Team",
-                "Root",
-                "1.0.0",
-                &["Team-Child-1.0.0", "Team-Child-2.0.0", "Team-Missing-1.0.0"],
-            ),
-            catalogue_package("Team", "Child", "1.0.0", &["Team-Root-1.0.0"]),
-        ],
-    );
-    let plan = fixture
-        .hub
-        .plan_thunderstore_dependencies("Team-Root", "1.0.0")
-        .unwrap();
-    assert!(
-        plan.entries
-            .iter()
-            .any(|entry| entry.package == "Team-Root" && entry.state == DependencyState::Cycle)
-    );
-    assert!(
-        plan.entries
-            .iter()
-            .any(|entry| entry.package == "Team-Child"
-                && entry.state == DependencyState::VersionConflict("1.0.0".to_owned()))
-    );
-    assert!(plan.entries.iter().any(
-        |entry| entry.package == "Team-Missing" && entry.state == DependencyState::Unavailable
-    ));
-    assert!(!plan.ready_for_single_install());
+    let preview = |dependencies: &[&str]| {
+        let mut child = catalogue_package("Team", "Child", "1.0.0", &["Team-Root-1.0.0"]);
+        child
+            .versions
+            .extend(catalogue_package("Team", "Child", "2.0.0", &[]).versions);
+        save_catalogue(
+            &fixture,
+            &[
+                catalogue_package("Team", "Root", "1.0.0", dependencies),
+                child,
+            ],
+        );
+        fixture
+            .hub
+            .preview_thunderstore_transaction("Team-Root", "1.0.0")
+    };
+    let cycle = preview(&["Team-Child-1.0.0"]).unwrap();
+    assert_eq!(cycle.after.entries.len(), 2);
+    assert_eq!(cycle.dependencies.len(), 2);
+    for pins in [
+        &["Team-Child-1.0.0", "Team-Child-2.0.0"][..],
+        &["Team-Missing-1.0.0"],
+    ] {
+        assert!(matches!(
+            preview(pins),
+            Err(HubError::DependencyResolution(
+                crate::transactions::solver::SolveError::Conflict(_)
+            ))
+        ));
+    }
 }
 
-fn staged_pair(fixture: &Fixture) -> (DependencyPlan, Vec<PackagePlan>) {
-    let packages = [
-        catalogue_package("Jimmyking", "CUCoreLib", "1.1.0", &[]),
-        catalogue_package(
-            "Herobrinee",
-            "Prosthetics_mod",
-            "1.1.7",
-            &["Jimmyking-CUCoreLib-1.1.0"],
-        ),
-    ];
-    save_catalogue(fixture, &packages);
-    let mut staged = Vec::new();
-    for package in &packages {
-        let version = &package.versions[0];
-        let archive = fixture.root.join(format!("{}.zip", package.name));
-        let mut zip = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
-        let options = zip::write::SimpleFileOptions::default();
-        zip.start_file("manifest.json", options).unwrap();
-        serde_json::to_writer(&mut zip, &serde_json::json!({
-            "name": package.name, "version_number": version.version_number, "dependencies": version.dependencies
-        })).unwrap();
-        zip.start_file(format!("plugins/{}.dll", package.name), options)
-            .unwrap();
-        zip.write_all(DLL).unwrap();
-        if package.name == "Prosthetics_mod" {
-            zip.start_file("plugins/assets/test", options).unwrap();
-            zip.write_all(b"asset").unwrap();
-        }
-        zip.finish().unwrap();
-        let extracted = fixture
-            .hub
-            .stage_download(&archive, &fixture.hub.staging_root())
-            .unwrap();
-        staged.push(
-            fixture
-                .hub
-                .plan_thunderstore(package, version, &extracted)
-                .unwrap(),
-        );
-    }
-    let plan = fixture
-        .hub
-        .plan_thunderstore_dependencies("Herobrinee-Prosthetics_mod", "1.1.7")
-        .unwrap();
-    (plan, staged)
+fn cucorelib_provider(fixture: &Fixture) -> DependencyState {
+    let hub = &fixture.hub;
+    hub.local_thunderstore_dependency(
+        "Jimmyking-CUCoreLib",
+        "1.1.0",
+        &hub.profile_for_planning().unwrap(),
+        &hub.plugins_dir().unwrap(),
+    )
+    .unwrap()
 }
 
 fn local_cucorelib(version: &str) -> Vec<u8> {
+    plugin_bytes("CUCoreLib", "net.cucorelib", version)
+}
+
+fn plugin_bytes(name: &str, guid: &str, version: &str) -> Vec<u8> {
     use dotnetdll::prelude::*;
 
-    let mut assembly = Resolution::new(Module::new("CUCoreLib.dll"));
-    assembly.assembly = Some(Assembly::new("CUCoreLib"));
+    let mut assembly = Resolution::new(Module::new(format!("{name}.dll")));
+    assembly.assembly = Some(Assembly::new(name.to_owned()));
     let bepinex = assembly.push_assembly_reference(ExternalAssemblyReference::new("BepInEx"));
     let attribute: MethodType = BaseType::class(
         assembly.push_type_reference(type_ref! { BepInEx.BepInPlugin in #bepinex }),
@@ -407,11 +374,11 @@ fn local_cucorelib(version: &str) -> Vec<u8> {
     .into();
     let constructor = assembly
         .push_method_reference(method_ref! { void #attribute::.ctor(string, string, string) });
-    let plugin = assembly.push_type_definition(TypeDefinition::new(None, "CUCoreLibPlugin"));
+    let plugin = assembly.push_type_definition(TypeDefinition::new(None, format!("{name}Plugin")));
     assembly[plugin].attributes.push(Attribute::new(
         constructor.into(),
         CustomAttributeData {
-            constructor_args: ["net.cucorelib", "CUCoreLib", version]
+            constructor_args: [guid, name, version]
                 .into_iter()
                 .map(|value| FixedArg::String(Some(value.into())))
                 .collect(),
@@ -424,18 +391,12 @@ fn local_cucorelib(version: &str) -> Vec<u8> {
 #[test]
 fn rejects_unverified_wrong_version_disabled_and_duplicate_local_cucorelib() {
     let fixture = Fixture::new();
-    let (_, _) = staged_pair(&fixture);
     let path = fixture.plugins.join("CUCoreLib.dll");
     let disabled = fixture.plugins.join("CUCoreLib.dll.disabled");
     let other = fixture.plugins.join("Bundled.dll");
     let check = |expected: &str| {
-        let plan = fixture
-            .hub
-            .plan_thunderstore_dependencies("Herobrinee-Prosthetics_mod", "1.1.7")
-            .unwrap();
-        assert!(!plan.installable());
         assert!(
-            matches!(&plan.entries[0].state, DependencyState::LocalConflict(reason) if reason.contains(expected))
+            matches!(cucorelib_provider(&fixture), DependencyState::LocalConflict(reason) if reason.contains(expected))
         );
     };
     fs::write(&path, DLL).unwrap();
@@ -450,29 +411,23 @@ fn rejects_unverified_wrong_version_disabled_and_duplicate_local_cucorelib() {
 }
 
 #[test]
-fn reuses_the_deployed_dll_from_a_github_profile_entry() {
+fn identifies_the_deployed_dll_from_a_github_profile_entry_as_a_candidate() {
     let mut fixture = Fixture::new();
-    staged_pair(&fixture);
     let archive = fixture.root.join("CUCoreLib.dll");
     fs::write(&archive, local_cucorelib("1.1.0")).unwrap();
     crate::hub::profile_catalog::activate_profile_fixture(&fixture.hub, &Profile::new("Default"));
     let mut package = fixture.hub.prepare_local_import(&archive).unwrap();
     package.source = "github:jimmyking9999999/CUCoreLib".into();
     fixture.hub.apply_package(&package).unwrap();
-    let plan = fixture
-        .hub
-        .plan_thunderstore_dependencies("Herobrinee-Prosthetics_mod", "1.1.7")
-        .unwrap();
-    assert!(plan.installable());
     assert!(
-        matches!(&plan.entries[0].state, DependencyState::LocalCandidate(local) if local.path == fixture.hub.plugins_dir().unwrap().join(package.target.file_name().unwrap()))
+        matches!(cucorelib_provider(&fixture), DependencyState::LocalCandidate(path)
+        if path == fixture.hub.plugins_dir().unwrap().join(package.target.file_name().unwrap()))
     );
 }
 
 #[test]
 fn verifies_reuse_only_when_the_complete_thunderstore_payload_matches() {
     let fixture = Fixture::new();
-    staged_pair(&fixture);
     let reference = fixture.root.join("reference");
     fs::create_dir(&reference).unwrap();
     let bytes = local_cucorelib("1.1.0");
@@ -492,28 +447,26 @@ fn verifies_reuse_only_when_the_complete_thunderstore_payload_matches() {
     fs::create_dir(&path).unwrap();
     fs::write(path.join("CUCoreLib.dll"), &bytes).unwrap();
 
-    let plan = || {
-        fixture
-            .hub
-            .plan_thunderstore_dependencies("Herobrinee-Prosthetics_mod", "1.1.7")
-            .unwrap()
-    };
-    assert!(plan().requires_local_confirmation());
-    fs::write(path.join("library.data"), b"published resource").unwrap();
-    let verified = plan();
-    assert!(verified.installable());
-    assert!(!verified.requires_local_confirmation());
     assert!(matches!(
-        verified.entries[0].state,
+        cucorelib_provider(&fixture),
+        DependencyState::LocalCandidate(_)
+    ));
+    fs::write(path.join("library.data"), b"published resource").unwrap();
+    assert!(matches!(
+        cucorelib_provider(&fixture),
         DependencyState::VerifiedLocal(_)
     ));
     fs::write(path.join("library.data"), b"different").unwrap();
-    assert!(plan().requires_local_confirmation());
+    assert!(matches!(
+        cucorelib_provider(&fixture),
+        DependencyState::LocalCandidate(_)
+    ));
 }
 
 #[test]
 fn deploys_root_dll_with_its_sibling_assets_as_one_unit() {
-    let mut fixture = Fixture::new();
+    let fixture = Fixture::new();
+    crate::hub::profile_catalog::activate_profile_fixture(&fixture.hub, &Profile::new("Default"));
     let archive = fixture.root.join("prosthetics.zip");
     let mut zip = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
     for (path, bytes) in [
@@ -536,10 +489,15 @@ fn deploys_root_dll_with_its_sibling_assets_as_one_unit() {
         .plan_thunderstore(&package, &package.versions[0], &staged)
         .unwrap();
     assert!(!plan.single);
-    fixture.apply_legacy_fixture(&plan).unwrap();
-    assert_eq!(fs::read(plan.target.join("prosthetics.dll")).unwrap(), DLL);
+    fixture.hub.apply_generation_package(&plan).unwrap();
+    let target = fixture
+        .hub
+        .plugins_dir()
+        .unwrap()
+        .join(plan.target.file_name().unwrap());
+    assert_eq!(fs::read(target.join("prosthetics.dll")).unwrap(), DLL);
     assert_eq!(
-        fs::read(plan.target.join("prosthetics/augments/example.png")).unwrap(),
+        fs::read(target.join("prosthetics/augments/example.png")).unwrap(),
         b"sprite"
     );
 
@@ -597,26 +555,11 @@ fn update_of_disabled_package_does_not_enable_it() {
 
 #[test]
 fn cached_package_can_be_provided_by_an_identical_loose_payload() {
-    let mut fixture = Fixture::new();
+    let fixture = Fixture::new();
     let initial = fixture.plan(None, vec![]).unwrap();
-    fixture.apply_legacy_fixture(&initial).unwrap();
-    let item = fixture.hub.scan_mods().unwrap().pop().unwrap();
-    fixture
-        .hub
-        .links
-        .remove(&fixture.root.join("game"), &item.source_path)
-        .unwrap();
-    fixture.hub.links.save().unwrap();
-    let name = fixture.hub.profiles.active().unwrap();
-    let mut profile = fixture.hub.profiles.load(&name).unwrap();
-    profile.entries.clear();
-    fixture.hub.profiles.save(&profile).unwrap();
+    packages::import_package(&initial, &fixture.hub.store).unwrap();
     fs::write(&initial.target, DLL).unwrap();
-    let profile = crate::legacy_package_deployment::active_or_default(
-        &fixture.hub.profiles,
-        &fixture.hub.links,
-    )
-    .unwrap();
+    let profile = Profile::default();
     assert!(matches!(
         fixture.hub.local_thunderstore_dependency(
             "Test-Sample",
@@ -776,11 +719,7 @@ fn custom_identity_provides_requires_explicit_release_mapping() {
         local_cucorelib("1.1"),
     )
     .unwrap();
-    let profile = crate::legacy_package_deployment::active_or_default(
-        &fixture.hub.profiles,
-        &fixture.hub.links,
-    )
-    .unwrap();
+    let profile = Profile::default();
     assert!(matches!(
         fixture.hub.local_thunderstore_dependency(
             "Test-Library",
@@ -803,11 +742,10 @@ fn custom_identity_provides_requires_explicit_release_mapping() {
 
 #[test]
 fn joint_solver_preview_uses_official_cache_and_leaves_deployment_untouched() {
-    let mut fixture = Fixture::new();
+    let fixture = Fixture::new();
+    crate::hub::profile_catalog::activate_profile_fixture(&fixture.hub, &Profile::new("Default"));
     let initial = fixture.plan(None, vec![]).unwrap();
-    fixture.apply_legacy_fixture(&initial).unwrap();
-    let legacy = fixture.hub.profiles.load("Default").unwrap();
-    crate::hub::profile_catalog::activate_profile_fixture(&fixture.hub, &legacy);
+    fixture.hub.apply_generation_package(&initial).unwrap();
     save_catalogue(
         &fixture,
         &[
@@ -823,7 +761,10 @@ fn joint_solver_preview_uses_official_cache_and_leaves_deployment_untouched() {
     assert_eq!(plan.before, before);
     assert_eq!(plan.after.entries.len(), 2);
     assert_eq!(fixture.hub.active_profile().unwrap().1, before);
-    assert_eq!(fs::read(&initial.target).unwrap(), DLL);
+    assert_eq!(
+        fs::read(fixture.hub.plugins_dir().unwrap().join("Sample.dll")).unwrap(),
+        DLL
+    );
     assert!(
         fixture
             .hub
@@ -837,10 +778,9 @@ fn joint_solver_preview_uses_official_cache_and_leaves_deployment_untouched() {
 #[test]
 fn compatible_preview_is_read_only_and_stale_selection_is_rejected() {
     let mut fixture = Fixture::new();
+    crate::hub::profile_catalog::activate_profile_fixture(&fixture.hub, &Profile::new("Default"));
     let initial = fixture.plan(None, vec![]).unwrap();
-    fixture.apply_legacy_fixture(&initial).unwrap();
-    let legacy = fixture.hub.profiles.load("Default").unwrap();
-    crate::hub::profile_catalog::activate_profile_fixture(&fixture.hub, &legacy);
+    fixture.hub.apply_generation_package(&initial).unwrap();
     let before = fixture.hub.active_profile().unwrap().1;
     let mut package = catalogue_package("Test", "Sample", "4.0.0", &["Test-Missing-1.0.0"]);
     let compatible = catalogue_package("Test", "Sample", "3.0.0", &[]);
@@ -896,10 +836,9 @@ fn compatible_preview_is_read_only_and_stale_selection_is_rejected() {
 #[test]
 fn joint_apply_publishes_complete_generation_and_preserves_previous() {
     let mut fixture = Fixture::new();
+    crate::hub::profile_catalog::activate_profile_fixture(&fixture.hub, &Profile::new("Default"));
     let initial = fixture.plan(None, vec![]).unwrap();
-    fixture.apply_legacy_fixture(&initial).unwrap();
-    let legacy = fixture.hub.profiles.load("Default").unwrap();
-    crate::hub::profile_catalog::activate_profile_fixture(&fixture.hub, &legacy);
+    fixture.hub.apply_generation_package(&initial).unwrap();
     save_catalogue(
         &fixture,
         &[
@@ -911,8 +850,8 @@ fn joint_apply_publishes_complete_generation_and_preserves_previous() {
         .hub
         .preview_thunderstore_transaction("Test-Sample", "3.0.0")
         .unwrap();
-    let links_path = fixture.hub.links.path().to_owned();
-    let links_before = fs::read(&links_path).unwrap();
+    let links_path = fixture.hub.app_data.join("Links.json");
+    assert!(!links_path.exists());
     assert!(plan.generation_active);
     let root = fixture.root.clone();
     fixture
@@ -1033,7 +972,7 @@ fn joint_apply_publishes_complete_generation_and_preserves_previous() {
         fs::read(fixture.hub.plugins_dir().unwrap().join("Sample.dll")).unwrap(),
         DLL
     );
-    assert_eq!(fs::read(links_path).unwrap(), links_before);
+    assert!(!links_path.exists());
 }
 
 #[cfg(target_os = "linux")]
@@ -1041,7 +980,7 @@ fn joint_apply_publishes_complete_generation_and_preserves_previous() {
 fn joint_apply_refuses_unmanaged_legacy_files_before_staging() {
     let mut fixture = Fixture::new();
     let initial = fixture.plan(None, vec![]).unwrap();
-    fixture.apply_legacy_fixture(&initial).unwrap();
+    fs::write(&initial.target, DLL).unwrap();
     fs::write(fixture.plugins.join("Unmanaged.dll"), b"keep").unwrap();
     save_catalogue(
         &fixture,
@@ -1069,10 +1008,10 @@ fn joint_apply_refuses_unmanaged_legacy_files_before_staging() {
 #[test]
 fn joint_retry_reuses_verified_store_payload_and_preflight_cancel_is_safe() {
     let mut fixture = Fixture::new();
+    crate::hub::profile_catalog::activate_profile_fixture(&fixture.hub, &Profile::new("Default"));
     let initial = fixture.plan(None, vec![]).unwrap();
-    fixture.apply_legacy_fixture(&initial).unwrap();
-    let legacy = fixture.hub.profiles.load("Default").unwrap();
-    crate::hub::profile_catalog::activate_profile_fixture(&fixture.hub, &legacy);
+    fixture.hub.apply_generation_package(&initial).unwrap();
+    let previous = fixture.hub.plugins_dir().unwrap().join("Sample.dll");
     let package = catalogue_package("Test", "Sample", "3.0.0", &[]);
     save_catalogue(&fixture, std::slice::from_ref(&package));
     let plan = fixture
@@ -1086,7 +1025,10 @@ fn joint_retry_reuses_verified_store_payload_and_preflight_cancel_is_safe() {
             .apply_thunderstore_transaction_control(&plan, &mut |_| panic!("cancelled"), &cancel)
             .is_err()
     );
-    assert_eq!(fs::read(&initial.target).unwrap(), DLL);
+    assert_eq!(
+        fs::read(fixture.hub.plugins_dir().unwrap().join("Sample.dll")).unwrap(),
+        DLL
+    );
     assert!(!fixture.hub.joint_recovery_pending());
     let entry = plan
         .after
@@ -1129,7 +1071,7 @@ fn joint_retry_reuses_verified_store_payload_and_preflight_cancel_is_safe() {
         fs::read(fixture.hub.plugins_dir().unwrap().join("Sample.dll")).unwrap(),
         b"new"
     );
-    assert_eq!(fs::read(&initial.target).unwrap(), DLL);
+    assert_eq!(fs::read(previous).unwrap(), DLL);
 }
 
 #[test]
@@ -1161,3 +1103,12 @@ fn root_xml_config_is_not_mistaken_for_documentation() {
             .contains("Sample.xml")
     );
 }
+
+#[cfg(any(target_os = "linux", windows))]
+mod exceptions;
+
+#[cfg(any(target_os = "linux", windows))]
+mod directories;
+
+#[cfg(any(target_os = "linux", windows))]
+mod deprecated;

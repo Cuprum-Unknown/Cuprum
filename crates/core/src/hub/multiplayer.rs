@@ -49,16 +49,6 @@ impl Hub {
         easytier::detect_managed(&self.app_data).status
     }
 
-    pub fn prepare_easytier_with_progress(
-        &self,
-        progress: &mut dyn FnMut(DownloadProgress),
-    ) -> Result<easytier::Status, HubError> {
-        match self.plan_easytier_download()? {
-            Some(download) => download.run(progress),
-            None => Ok(easytier::Status::Complete),
-        }
-    }
-
     pub fn plan_easytier_download(&self) -> Result<Option<EasyTierDownload>, HubError> {
         let ready = self.core_ready() == easytier::Status::Complete
             || self.multiplayer.core_path.as_deref().is_some_and(|path| {
@@ -80,13 +70,6 @@ impl Hub {
 
     pub fn room_code(&self) -> Option<String> {
         self.room.as_ref().map(RoomCode::encode)
-    }
-
-    pub fn tunnel_peers(&self) -> Result<Vec<EasyTierMember>, HubError> {
-        match &self.tunnel {
-            Some(tunnel) => tunnel.peers().map_err(HubError::Tunnel),
-            None => Ok(Vec::new()),
-        }
     }
 
     pub fn tunnel_virtual_ip(&self) -> Option<Ipv4Addr> {

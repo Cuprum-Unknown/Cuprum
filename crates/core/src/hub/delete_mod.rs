@@ -5,7 +5,7 @@ use super::{Hub, HubError, LocalTarget, local_mods::protected_runtime_entry};
 use crate::mods::InstalledMod;
 use crate::profiles::{
     self, Profile, ProfileError,
-    catalog::{DoorstopLaunch, ProfileCatalog, RuntimeSelection},
+    catalog::{DoorstopLaunch, RuntimeSelection},
     generations::{FileDrift, Generation},
 };
 
@@ -36,7 +36,7 @@ struct DeleteSnapshot {
 
 impl Hub {
     pub fn delete_mod(&mut self, item: &InstalledMod) -> Result<usize, HubError> {
-        self.remove_local(&[item.source_path.clone()], None, None)
+        self.remove_local(std::slice::from_ref(&item.source_path), None, None)
     }
 
     pub fn delete_mod_with_drift(
@@ -44,7 +44,11 @@ impl Hub {
         item: &InstalledMod,
         confirmation: &DeleteDrift,
     ) -> Result<usize, HubError> {
-        self.remove_local(&[item.source_path.clone()], None, Some(confirmation))
+        self.remove_local(
+            std::slice::from_ref(&item.source_path),
+            None,
+            Some(confirmation),
+        )
     }
 
     pub fn delete_selected_mods(
@@ -82,6 +86,7 @@ impl Hub {
         for &index in snapshot.indices.iter().rev() {
             after.entries.remove(index);
         }
+        after.prune_mismatches();
         self.validate_generation_dependencies(&after)?;
         if confirmation.is_none() && !snapshot.changes.is_empty() {
             return Err(HubError::DeleteDrift(Box::new(DeleteDrift {
@@ -174,7 +179,7 @@ impl Hub {
         };
         recheck()?;
         // Keep the selected snapshot authoritative if recording the prior entries fails.
-        catalog.set_entries(profile_id, ProfileCatalog::entries_from(&before.profile))?;
+        catalog.save_snapshot(profile_id, &before.profile)?;
         let runtime_id = staged.publish()?;
         let commit = catalog.select_if_current_checked(
             installation,

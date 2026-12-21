@@ -238,6 +238,7 @@ pub(crate) fn build_mod_with_preferred(
 
     Some(InstalledMod {
         thunderstore_package: None,
+        thunderstore_deprecated: false,
         name,
         installed_version,
         assembly_version: evidence.assembly_version,

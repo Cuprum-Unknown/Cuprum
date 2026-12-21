@@ -17,7 +17,6 @@ use crate::packages::PackageError;
 use crate::paths::PathError;
 use crate::profiles::ProfileError;
 use crate::room::RoomError;
-use crate::source_choice::ChoiceError;
 use crate::sources;
 
 #[derive(Debug)]
@@ -39,6 +38,7 @@ pub enum HubError {
     EasyTier(ReleaseError),
     ManagedByProfile,
     DeleteDrift(Box<DeleteDrift>),
+    EnableConfirmation(Box<crate::transactions::TransactionPlan>),
     Package(PackageError),
     Launch(LaunchError),
     MissingMetadataLink,
@@ -57,9 +57,7 @@ pub enum HubError {
     Json(serde_json::Error),
     UnexpectedContent,
     NetworkUnavailable,
-    Source(ChoiceError),
     Sources(sources::LoadError),
-    SourceCache(sources::SourceCacheError),
     Dependencies(Vec<DependencyIssue>),
     Install(String),
     Plan(String),
@@ -117,6 +115,9 @@ impl std::fmt::Display for HubError {
                 formatter,
                 "This mod is deployed by a profile. Switch profiles instead of changing its files."
             ),
+            Self::EnableConfirmation(_) => formatter.write_str(
+                "Confirm the dependency version differences before enabling these mods.",
+            ),
             Self::DeleteDrift(drift) => write!(
                 formatter,
                 "{} known file(s) in this mod have changed; confirm again to uninstall it.",
@@ -164,9 +165,7 @@ impl std::fmt::Display for HubError {
             Self::NetworkUnavailable => {
                 write!(formatter, "The network client could not be created.")
             }
-            Self::Source(error) => error.fmt(formatter),
             Self::Sources(error) => error.fmt(formatter),
-            Self::SourceCache(error) => error.fmt(formatter),
             Self::Dependencies(issues) => {
                 let labels = issues
                     .iter()
@@ -223,9 +222,7 @@ impl std::error::Error for HubError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::NoGameFolder | Self::UnexpectedContent | Self::NetworkUnavailable => None,
-            Self::Source(error) => Some(error),
             Self::Sources(error) => Some(error),
-            Self::SourceCache(error) => Some(error),
             Self::Path(error) => Some(error),
             Self::Mods(error) => Some(error),
             Self::Profile(error) => Some(error),
@@ -237,6 +234,7 @@ impl std::error::Error for HubError {
             Self::ProfileNotFound(_)
             | Self::Elevation
             | Self::ManagedByProfile
+            | Self::EnableConfirmation(_)
             | Self::DeleteDrift(_) => None,
             Self::Package(error) => Some(error),
             Self::DependencyResolution(error) => Some(error),
@@ -311,21 +309,9 @@ impl From<metadata::MetadataCacheError> for HubError {
     }
 }
 
-impl From<ChoiceError> for HubError {
-    fn from(error: ChoiceError) -> Self {
-        Self::Source(error)
-    }
-}
-
 impl From<sources::LoadError> for HubError {
     fn from(error: sources::LoadError) -> Self {
         Self::Sources(error)
-    }
-}
-
-impl From<sources::SourceCacheError> for HubError {
-    fn from(error: sources::SourceCacheError) -> Self {
-        Self::SourceCache(error)
     }
 }
 

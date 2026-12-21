@@ -1,4 +1,4 @@
-//! Scan BepInEx plugins, match them against the cached community catalogue, and toggle or delete them.
+//! Scan BepInEx plugins, match them against the cached community catalogue.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -9,17 +9,12 @@ use crate::catalogs::DependencyRequirement;
 
 mod dependencies;
 mod dotnet;
-mod mutations;
 mod scan;
 
 pub(crate) use dependencies::check_requirements;
 pub use dependencies::{DependencyIssue, IssueKind};
 pub(crate) use dotnet::bridge_protocol;
 pub(crate) use dotnet::read_dll as read_dll_evidence;
-pub use mutations::{
-    DeleteScope, delete_all, delete_all_scope, delete_mod, delete_scope, set_all_enabled,
-    set_enabled,
-};
 pub(crate) use scan::{
     annotate, build_mod, build_mod_with_preferred, collect_dlls, is_disabled_path,
 };
@@ -52,25 +47,7 @@ const DISABLED_SUFFIX: &str = ".disabled";
 #[derive(Debug)]
 pub enum ModsError {
     Missing(PathBuf),
-    Read {
-        path: PathBuf,
-        source: io::Error,
-    },
-    OutsidePlugins(PathBuf),
-    NotAFile(PathBuf),
-    ToggleTargetExists {
-        from: PathBuf,
-        to: PathBuf,
-    },
-    Toggle {
-        from: PathBuf,
-        to: PathBuf,
-        source: io::Error,
-    },
-    Delete {
-        path: PathBuf,
-        source: io::Error,
-    },
+    Read { path: PathBuf, source: io::Error },
 }
 
 impl std::fmt::Display for ModsError {
@@ -80,31 +57,6 @@ impl std::fmt::Display for ModsError {
             Self::Read { path, source } => {
                 write!(formatter, "Could not read {}: {source}", path.display())
             }
-            Self::OutsidePlugins(path) => {
-                write!(
-                    formatter,
-                    "{} is outside the Plugins folder.",
-                    path.display()
-                )
-            }
-            Self::NotAFile(path) => {
-                write!(formatter, "{} is not a regular file.", path.display())
-            }
-            Self::ToggleTargetExists { from, to } => write!(
-                formatter,
-                "Cannot rename '{}' because '{}' already exists.",
-                file_name(from),
-                file_name(to)
-            ),
-            Self::Toggle { from, to, source } => write!(
-                formatter,
-                "Could not rename '{}' to '{}': {source}",
-                file_name(from),
-                file_name(to)
-            ),
-            Self::Delete { path, source } => {
-                write!(formatter, "Could not delete {}: {source}", path.display())
-            }
         }
     }
 }
@@ -112,19 +64,10 @@ impl std::fmt::Display for ModsError {
 impl std::error::Error for ModsError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Missing(_) | Self::OutsidePlugins(_) | Self::NotAFile(_) => None,
-            Self::ToggleTargetExists { .. } => None,
-            Self::Read { source, .. }
-            | Self::Toggle { source, .. }
-            | Self::Delete { source, .. } => Some(source),
+            Self::Missing(_) => None,
+            Self::Read { source, .. } => Some(source),
         }
     }
-}
-
-fn file_name(path: &Path) -> String {
-    path.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| path.display().to_string())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -153,6 +96,7 @@ pub struct InstalledMod {
     pub name: String,
     pub installed_version: Option<String>,
     pub thunderstore_package: Option<String>,
+    pub thunderstore_deprecated: bool,
     pub assembly_version: Option<String>,
     pub bepinex_version: Option<String>,
     pub expected_version: Option<String>,
@@ -175,12 +119,13 @@ pub struct InstalledMod {
 impl InstalledMod {
     pub fn row_key(&self) -> String {
         format!(
-            "{}|{}|{}|{}|{}|{}",
+            "{}|{}|{}|{}|{}|{}|{}",
             self.name,
             self.status.label(),
             self.version_label(),
             self.evidence_label(),
             self.disabled,
+            self.thunderstore_deprecated,
             self.source_path.display()
         )
     }

@@ -233,7 +233,6 @@ impl Locked {
             dependencies: self.dependencies.clone(),
             source: Some(self.source.clone()),
             cur: self.cur.clone(),
-            ..Default::default()
         })
     }
 
