@@ -1,6 +1,6 @@
 //! CUR community packages.
 
-use crate::app_state::{Ui, nexus_page_count};
+use crate::app_state::{Ui, catalogue_page_count};
 use crate::components::{button, panel, pix, rise_in, scaled, text_input};
 use crate::palette::TEXT_MUTED;
 use crate::shell::nav;
@@ -48,7 +48,7 @@ fn pager(
                 t!(
                     "remote.pager",
                     page = page() + 1,
-                    pages = nexus_page_count(total()),
+                    pages = catalogue_page_count(total()),
                     total = total()
                 )
             },
@@ -78,7 +78,7 @@ fn pager(
                 )
                 .child(
                     when(
-                        move || page() + 1 < nexus_page_count(total()),
+                        move || page() + 1 < catalogue_page_count(total()),
                         move || {
                             let next = next.clone();
                             button(

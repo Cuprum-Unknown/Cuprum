@@ -1,6 +1,6 @@
 //! Shared catalogue controls. The two sources keep independent choices and page positions.
 
-use super::{browse, thunderstore};
+use super::{nexus, thunderstore};
 use crate::app_state::Ui;
 use crate::components::{
     action_menu, action_menu_item, button, choice_button, pix, scaled, text_input,
@@ -11,10 +11,10 @@ use nsh_core::prelude::*;
 #[derive(Clone, Copy)]
 pub(super) struct Controls {
     pub compact: Memo<bool>,
-    pub nexus: Signal<bool>,
+    pub nexus_selected: Signal<bool>,
     pub query: Signal<String>,
-    pub community: browse::Browse,
-    pub store: thunderstore::Browse,
+    pub nexus: nexus::Browse,
+    pub thunderstore: thunderstore::Browse,
 }
 
 impl Controls {
@@ -25,16 +25,16 @@ impl Controls {
     pub(super) fn search(self, value: &str) {
         if value != self.query.get_untracked() {
             self.query.set(value.to_owned());
-            self.community.go_to(0);
-            self.store.go_to(0);
+            self.nexus.go_to(0);
+            self.thunderstore.go_to(0);
         }
     }
 
     pub fn header(self, ui: &Ui) -> View {
         let z = ui.zoom;
         let refresh_ui = ui.clone();
-        let nexus = self.nexus;
-        let community_ui = ui.clone();
+        let nexus = self.nexus_selected;
+        let nexus_ui = ui.clone();
         let store_ui = ui.clone();
         view()
             .flex_col()
@@ -124,9 +124,9 @@ impl Controls {
                     .child(
                         when(
                             move || nexus.get(),
-                            move || browse::toolbar(&community_ui, self.community),
+                            move || nexus::toolbar(&nexus_ui, self.nexus),
                         )
-                        .otherwise(move || thunderstore::toolbar(&store_ui, self.store)),
+                        .otherwise(move || thunderstore::toolbar(&store_ui, self.thunderstore)),
                     ),
             )
     }

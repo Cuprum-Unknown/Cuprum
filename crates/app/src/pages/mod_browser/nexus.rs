@@ -1,13 +1,21 @@
-//! Catalogue filters, sorting and controls.
+//! Nexus catalogue, filters, sorting and controls.
 
-use super::toolbar::{choice_items, choices, sort_and_view};
-use crate::app_state::{NEXUS_PAGE_SIZE, NexusModRow, Ui};
+mod cards;
+mod detail;
+mod markup;
+
+use super::{
+    ResultsPage, feedback,
+    layout::{DetailSelection, split_view},
+    result_pane,
+    toolbar::{Controls, choice_items, choices, sort_and_view},
+};
+use crate::app_state::{CATALOGUE_PAGE_SIZE, NexusModRow, Ui};
 use crate::components::{button, scaled};
+use cards::catalogue_card;
 use cuprum_core::mods::ModStatus;
-
+use detail::detail_panel;
 use nsh_core::prelude::*;
-
-use super::{ResultsPage, layout::DetailSelection};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Filter {
@@ -68,8 +76,8 @@ impl Browse {
         let rows = computed(move || {
             results.with(|rows| {
                 rows.iter()
-                    .skip(current.get() * NEXUS_PAGE_SIZE)
-                    .take(NEXUS_PAGE_SIZE)
+                    .skip(current.get() * CATALOGUE_PAGE_SIZE)
+                    .take(CATALOGUE_PAGE_SIZE)
                     .cloned()
                     .collect::<Vec<_>>()
             })
@@ -198,6 +206,140 @@ pub(super) fn toolbar(ui: &Ui, browse: Browse) -> View {
                 browse.go_to(0);
             },
         ))
+}
+
+pub(super) fn catalogue(ui: &Ui, controls: Controls, wide: Memo<bool>) -> View {
+    let browse = controls.nexus;
+    let all = ui.nexus_rows;
+    let settings = ui.settings;
+    let selected = computed(move || {
+        let id = browse.detail.current()?;
+        let show_adult = settings.get().dashboard_show_adult_mods;
+        all.with(|rows| {
+            rows.iter()
+                .find(|row| row.id == id && (show_adult || !row.adult))
+                .cloned()
+        })
+    });
+    let list_ui = ui.clone();
+    let detail_ui = ui.clone();
+    split_view(
+        ui.zoom,
+        wide,
+        browse.detail,
+        move || selected.with(Option::is_some),
+        move || catalogue_list(&list_ui, controls),
+        move || {
+            view().flex_col().flex_1().min_h(px(0.0)).child(each(
+                move || selected.get().into_iter().collect::<Vec<_>>(),
+                |row| row.id.clone(),
+                {
+                    let ui = detail_ui.clone();
+                    move |row, _| detail_panel(&ui, row, wide, controls.compact)
+                },
+            ))
+        },
+    )
+}
+
+fn catalogue_columns(width: f32, zoom: u8) -> u16 {
+    ((width / (185.0 * f32::from(zoom))) as u16).clamp(1, 6)
+}
+
+fn catalogue_list(ui: &Ui, controls: Controls) -> View {
+    let browse = controls.nexus;
+    let z = ui.zoom;
+    let width = signal(0.0_f32);
+    let error = ui.nexus_error;
+    let results = browse.results;
+    let rows = browse.rows;
+    let grid_ui = ui.clone();
+    let list_ui = ui.clone();
+    let settings = ui.settings;
+    let list = computed(move || {
+        browse.detail.current().is_some() || settings.with(|s| s.dashboard_list_view)
+    });
+    let columns = computed(move || {
+        if list.get() {
+            1
+        } else {
+            catalogue_columns(width.get(), z.get())
+        }
+    });
+    effect(move || browse.detail.columns.set(columns.get()));
+    let covers = ui.clone();
+    let page = ui.page;
+    let refreshing = ui.nexus_refreshing;
+    effect(move || {
+        let urls = if page.get() == crate::shell::nav::BROWSE {
+            rows.with(|rows| rows.iter().filter_map(|row| row.cover.clone()).collect())
+        } else {
+            Vec::new()
+        };
+        covers.request_catalogue_covers(urls, !refreshing.get());
+    });
+    let total = ui.nexus_total;
+    let notice = feedback::catalogue(z, move || error.get(), move || total.get() > 0);
+    let results_view = view()
+        .flex_col()
+        .min_w(px(0.0))
+        .on_layout(move |bounds: &Bounds<Points>| {
+            if width.get_untracked() != bounds.size.width.0 {
+                width.set(bounds.size.width.0);
+            }
+        })
+        .child(when(
+            move || results.with(Vec::is_empty),
+            move || {
+                feedback::empty(
+                    z,
+                    move || {
+                        if refreshing.get() {
+                            t!("nexus.refreshing")
+                        } else if total.get() == 0 {
+                            t!("nexus.empty")
+                        } else {
+                            t!("nexus.no_results")
+                        }
+                    },
+                    move || {
+                        !refreshing.get()
+                            && total.get() > 0
+                            && (browse.filtered() || controls.has_query())
+                    },
+                    move || {
+                        browse.clear_filter();
+                        controls.search("");
+                    },
+                )
+            },
+        ))
+        .child(
+            when(
+                move || list.get(),
+                move || {
+                    let ui = list_ui.clone();
+                    view().flex_col().gap(scaled(&z, 5.0)).child(each(
+                        move || rows.get(),
+                        |row| row.id.clone(),
+                        move |row, _| catalogue_card(&ui, browse, row, true),
+                    ))
+                },
+            )
+            .otherwise(move || {
+                let ui = grid_ui.clone();
+                view()
+                    .grid()
+                    .grid_cols(move || columns.get())
+                    .gap(scaled(&z, 8.0))
+                    .child(each(
+                        move || rows.get(),
+                        |row| row.id.clone(),
+                        move |row, _| catalogue_card(&ui, browse, row, false),
+                    ))
+            }),
+        );
+    result_pane(ui, controls, browse.page, notice, results_view)
 }
 
 #[cfg(test)]

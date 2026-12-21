@@ -1,19 +1,15 @@
 //! Shared browsing controls and retained state for both community directories.
 
-mod browse;
-mod card;
+mod cover;
 mod feedback;
 mod layout;
-mod markup;
+mod nexus;
 mod thunderstore;
 mod toolbar;
 
-use crate::app_state::{Ui, nexus_page_count};
+use crate::app_state::{Ui, catalogue_page_count};
 use crate::components::{button, pix, rise_in, scaled};
 use crate::palette::*;
-use browse::Browse;
-use card::{catalogue_card, detail_panel};
-use layout::split_view;
 use nsh_core::prelude::*;
 use toolbar::Controls;
 
@@ -77,7 +73,7 @@ impl ResultsPage {
         Self {
             requested,
             total,
-            current: computed(move || requested.get().min(nexus_page_count(total.get()) - 1)),
+            current: computed(move || requested.get().min(catalogue_page_count(total.get()) - 1)),
             scroll: ListPosition::new(detail.focus),
             detail,
         }
@@ -96,7 +92,7 @@ mod tests {
 
     #[test]
     fn pagination_only_appears_beyond_a_full_page() {
-        let size = crate::app_state::NEXUS_PAGE_SIZE;
+        let size = crate::app_state::CATALOGUE_PAGE_SIZE;
         for total in [0, 1, size] {
             assert!(!has_multiple_pages(total));
         }
@@ -145,7 +141,7 @@ fn compact_browser(width: f32, height: f32, zoom: u8) -> bool {
     width > 0.0 && (width < 320.0 * scale || height < 292.0 * scale)
 }
 
-pub fn mod_browser(ui: &Ui) -> impl IntoElement {
+pub fn page(ui: &Ui) -> impl IntoElement {
     let z = ui.zoom;
     let query = signal(String::new());
     let extent = signal((0.0_f32, 0.0_f32));
@@ -155,14 +151,14 @@ pub fn mod_browser(ui: &Ui) -> impl IntoElement {
     });
     let wide = computed(move || !compact.get() && extent.get().0 >= 760.0 * f32::from(z.get()));
     let nexus_selected = signal(false);
-    let nexus_browse = Browse::new(ui, query);
+    let nexus_browse = nexus::Browse::new(ui, query);
     let thunderstore_browse = thunderstore::Browse::new(ui, query);
     let controls = Controls {
         compact,
-        nexus: nexus_selected,
+        nexus_selected,
         query,
-        community: nexus_browse,
-        store: thunderstore_browse,
+        nexus: nexus_browse,
+        thunderstore: thunderstore_browse,
     };
     let nexus_ui = ui.clone();
     let thunderstore_ui = ui.clone();
@@ -195,148 +191,14 @@ pub fn mod_browser(ui: &Ui) -> impl IntoElement {
         .child(
             when(
                 move || nexus_selected.get(),
-                move || nexus(&nexus_ui, controls, wide),
+                move || nexus::catalogue(&nexus_ui, controls, wide),
             )
             .otherwise(move || thunderstore::catalogue(&thunderstore_ui, controls, wide)),
         )
 }
 
-fn nexus(ui: &Ui, controls: Controls, wide: Memo<bool>) -> View {
-    let browse = controls.community;
-    let all = ui.nexus_rows;
-    let settings = ui.settings;
-    let selected = computed(move || {
-        let id = browse.detail.current()?;
-        let show_adult = settings.get().dashboard_show_adult_mods;
-        all.with(|rows| {
-            rows.iter()
-                .find(|row| row.id == id && (show_adult || !row.adult))
-                .cloned()
-        })
-    });
-    let list_ui = ui.clone();
-    let detail_ui = ui.clone();
-    split_view(
-        ui.zoom,
-        wide,
-        browse.detail,
-        move || selected.with(Option::is_some),
-        move || nexus_list(&list_ui, controls),
-        move || {
-            view().flex_col().flex_1().min_h(px(0.0)).child(each(
-                move || selected.get().into_iter().collect::<Vec<_>>(),
-                |row| row.id.clone(),
-                {
-                    let ui = detail_ui.clone();
-                    move |row, _| detail_panel(&ui, row, wide, controls.compact)
-                },
-            ))
-        },
-    )
-}
-
-fn catalogue_columns(width: f32, zoom: u8) -> u16 {
-    ((width / (185.0 * f32::from(zoom))) as u16).clamp(1, 6)
-}
-
-fn nexus_list(ui: &Ui, controls: Controls) -> View {
-    let browse = controls.community;
-    let z = ui.zoom;
-    let width = signal(0.0_f32);
-    let error = ui.nexus_error;
-    let results = browse.results;
-    let rows = browse.rows;
-    let grid_ui = ui.clone();
-    let list_ui = ui.clone();
-    let settings = ui.settings;
-    let list = computed(move || {
-        browse.detail.current().is_some() || settings.with(|s| s.dashboard_list_view)
-    });
-    let columns = computed(move || {
-        if list.get() {
-            1
-        } else {
-            catalogue_columns(width.get(), z.get())
-        }
-    });
-    effect(move || browse.detail.columns.set(columns.get()));
-    let covers = ui.clone();
-    let page = ui.page;
-    let refreshing = ui.nexus_refreshing;
-    effect(move || {
-        let urls = if page.get() == crate::shell::nav::BROWSE {
-            rows.with(|rows| rows.iter().filter_map(|row| row.cover.clone()).collect())
-        } else {
-            Vec::new()
-        };
-        covers.request_catalogue_covers(urls, !refreshing.get());
-    });
-    let total = ui.nexus_total;
-    let notice = feedback::catalogue(z, move || error.get(), move || total.get() > 0);
-    let results_view = view()
-        .flex_col()
-        .min_w(px(0.0))
-        .on_layout(move |bounds: &Bounds<Points>| {
-            if width.get_untracked() != bounds.size.width.0 {
-                width.set(bounds.size.width.0);
-            }
-        })
-        .child(when(
-            move || results.with(Vec::is_empty),
-            move || {
-                feedback::empty(
-                    z,
-                    move || {
-                        if refreshing.get() {
-                            t!("nexus.refreshing")
-                        } else if total.get() == 0 {
-                            t!("nexus.empty")
-                        } else {
-                            t!("nexus.no_results")
-                        }
-                    },
-                    move || {
-                        !refreshing.get()
-                            && total.get() > 0
-                            && (browse.filtered() || controls.has_query())
-                    },
-                    move || {
-                        browse.clear_filter();
-                        controls.search("");
-                    },
-                )
-            },
-        ))
-        .child(
-            when(
-                move || list.get(),
-                move || {
-                    let ui = list_ui.clone();
-                    view().flex_col().gap(scaled(&z, 5.0)).child(each(
-                        move || rows.get(),
-                        |row| row.id.clone(),
-                        move |row, _| catalogue_card(&ui, browse, row, true),
-                    ))
-                },
-            )
-            .otherwise(move || {
-                let ui = grid_ui.clone();
-                view()
-                    .grid()
-                    .grid_cols(move || columns.get())
-                    .gap(scaled(&z, 8.0))
-                    .child(each(
-                        move || rows.get(),
-                        |row| row.id.clone(),
-                        move |row, _| catalogue_card(&ui, browse, row, false),
-                    ))
-            }),
-        );
-    result_pane(ui, controls, browse.page, notice, results_view)
-}
-
 fn has_multiple_pages(total: usize) -> bool {
-    nexus_page_count(total) > 1
+    catalogue_page_count(total) > 1
 }
 
 fn result_pane(ui: &Ui, controls: Controls, page: ResultsPage, notice: View, body: View) -> View {
@@ -407,7 +269,7 @@ fn pager(
                 t!(
                     "nexus.pager",
                     page = current.get() + 1,
-                    pages = nexus_page_count(total),
+                    pages = catalogue_page_count(total),
                     total = total
                 )
             },
@@ -434,7 +296,7 @@ fn pager_button(
     when(
         move || {
             if next {
-                current.get() + 1 < nexus_page_count(total.get())
+                current.get() + 1 < catalogue_page_count(total.get())
             } else {
                 current.get() > 0
             }

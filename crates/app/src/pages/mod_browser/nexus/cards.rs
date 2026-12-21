@@ -1,15 +1,13 @@
-//! Catalogue tile, compact list row and shared mod details.
+//! Nexus catalogue cards, compact rows and actions.
 
 use super::Browse;
 
-mod detail;
+use super::super::cover::catalogue_cover;
 use crate::app_state::{NexusModRow, Ui};
 use crate::components::{focus_ring, pix, pix_c, scaled};
 use crate::palette::*;
 use cuprum_core::mods::ModStatus;
-pub(super) use detail::detail_panel;
 use nsh_base::{context_menu, menu_item};
-use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 
 pub(super) fn catalogue_card(
@@ -138,7 +136,7 @@ fn context_action(
         .child(pix(move || t!(key), 11.0, TEXT, z))
 }
 
-fn copy_link(url: Option<String>, notice: Signal<String>) {
+pub(super) fn copy_link(url: Option<String>, notice: Signal<String>) {
     if let Some(url) = url {
         drop(set_clipboard_text(url));
         notice.set(t!("nexus.link_copied"));
@@ -252,13 +250,13 @@ fn list_summary(z: &Signal<u8>, row: ReadSignal<NexusModRow>, ui: &Ui) -> View {
         .child(badges(z, row).max_w(percentage(0.4)))
 }
 
-enum CoverSize {
+pub(super) enum CoverSize {
     Tile,
     Thumb,
     Detail,
 }
 
-fn cover(
+pub(super) fn cover(
     z: &Signal<u8>,
     source: impl Fn() -> Option<String> + 'static,
     ui: &Ui,
@@ -270,62 +268,6 @@ fn cover(
         CoverSize::Detail => (156.0, ResizeMode::Contain),
     };
     catalogue_cover(z, source, ui, view().h(scaled(z, height)), fit)
-}
-
-pub(super) fn catalogue_cover(
-    z: &Signal<u8>,
-    source: impl Fn() -> Option<String> + 'static,
-    ui: &Ui,
-    slot: View,
-    fit: ResizeMode,
-) -> View {
-    let z = *z;
-    let artwork = Artwork::new(ui, source);
-    slot.w_full()
-        .flex_shrink_0()
-        .overflow_hidden()
-        .bg(theme_color(SURFACE_RAISED))
-        .child(
-            when(move || artwork.available(), move || artwork.image(fit)).otherwise(move || {
-                view()
-                    .absolute()
-                    .w_full()
-                    .h_full()
-                    .items_center()
-                    .justify_center()
-                    .child(pix(move || t!("nexus.no_cover"), 10.0, TEXT_MUTED, &z))
-            }),
-        )
-}
-
-#[derive(Clone, Copy)]
-struct Artwork {
-    path: Memo<Option<String>>,
-    failed: Signal<Option<String>>,
-}
-
-impl Artwork {
-    fn new(ui: &Ui, source: impl Fn() -> Option<String> + 'static) -> Self {
-        let ui = ui.clone();
-        Self {
-            path: computed(move || source().and_then(|source| ui.catalogue_cover_path(&source))),
-            failed: signal(None),
-        }
-    }
-
-    fn available(self) -> bool {
-        self.path
-            .with(|path| path.is_some() && self.failed.with(|failed| failed != path))
-    }
-
-    fn image(self, fit: ResizeMode) -> impl IntoElement {
-        image(move || ImageSrc::from(self.path.get().unwrap_or_default()))
-            .absolute()
-            .w_full()
-            .h_full()
-            .object_fit(fit)
-            .on_error(move |_: &str| self.failed.set(self.path.get()))
-    }
 }
 
 fn badges(z: &Signal<u8>, row: ReadSignal<NexusModRow>) -> View {
@@ -363,7 +305,7 @@ fn badges(z: &Signal<u8>, row: ReadSignal<NexusModRow>) -> View {
         ))
 }
 
-fn state_color(status: Option<ModStatus>, absent: ColorRole) -> ColorRole {
+pub(super) fn state_color(status: Option<ModStatus>, absent: ColorRole) -> ColorRole {
     match status {
         Some(ModStatus::Disabled) => DANGER,
         Some(ModStatus::OutOfDate) => WARN,

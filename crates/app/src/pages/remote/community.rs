@@ -1,4 +1,4 @@
-use crate::app_state::{CurPackageState, NEXUS_PAGE_SIZE, Ui, nexus_page_count};
+use crate::app_state::{CATALOGUE_PAGE_SIZE, CurPackageState, Ui, catalogue_page_count};
 use crate::components::{button, choice_button, pix, scaled};
 use crate::palette::{DANGER, TEXT, TEXT_MUTED};
 use cuprum_core::cur::{Catalog, Category, Index, Release, Summary};
@@ -129,9 +129,9 @@ fn packages(ui: &Ui) -> impl IntoElement {
         requested.set(0);
     });
     let total = move || matches.with(|matches| matches.as_ref().map_or(0, |(_, rows)| rows.len()));
-    let page = computed(move || requested.get().min(nexus_page_count(total()) - 1));
+    let page = computed(move || requested.get().min(catalogue_page_count(total()) - 1));
     let rows = computed(move || {
-        let start = page.get() * NEXUS_PAGE_SIZE;
+        let start = page.get() * CATALOGUE_PAGE_SIZE;
         matches.with(|matches| {
             let Some((snapshot, indices)) = matches else {
                 return Vec::new();
@@ -139,7 +139,7 @@ fn packages(ui: &Ui) -> impl IntoElement {
             indices
                 .iter()
                 .skip(start)
-                .take(NEXUS_PAGE_SIZE)
+                .take(CATALOGUE_PAGE_SIZE)
                 .map(|&index| (snapshot.clone(), snapshot.packages()[index].clone()))
                 .collect::<Vec<_>>()
         })
@@ -162,7 +162,7 @@ fn packages(ui: &Ui) -> impl IntoElement {
             },
         ))
         .child(when(
-            move || total() > NEXUS_PAGE_SIZE,
+            move || total() > CATALOGUE_PAGE_SIZE,
             move || {
                 super::pager(
                     &z,

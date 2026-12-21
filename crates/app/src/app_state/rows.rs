@@ -210,8 +210,8 @@ pub(super) fn build_nexus_rows(
         .collect()
 }
 
-pub const NEXUS_PAGE_SIZE: usize = 50;
+pub const CATALOGUE_PAGE_SIZE: usize = 50;
 
-pub fn nexus_page_count(total: usize) -> usize {
-    total.div_ceil(NEXUS_PAGE_SIZE).max(1)
+pub fn catalogue_page_count(total: usize) -> usize {
+    total.div_ceil(CATALOGUE_PAGE_SIZE).max(1)
 }

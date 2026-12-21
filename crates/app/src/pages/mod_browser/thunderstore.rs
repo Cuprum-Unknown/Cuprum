@@ -1,6 +1,6 @@
 use nsh_core::prelude::*;
 
-use crate::app_state::{NEXUS_PAGE_SIZE, RemoteFilter, RemoteRow, Ui};
+use crate::app_state::{CATALOGUE_PAGE_SIZE, RemoteFilter, RemoteRow, Ui};
 use crate::components::scaled;
 
 use super::{
@@ -88,8 +88,8 @@ impl Browse {
             catalogue.with(|all| {
                 results.with(|rows| {
                     rows.iter()
-                        .skip(current.get() * NEXUS_PAGE_SIZE)
-                        .take(NEXUS_PAGE_SIZE)
+                        .skip(current.get() * CATALOGUE_PAGE_SIZE)
+                        .take(CATALOGUE_PAGE_SIZE)
                         .map(|&i| all[i].clone())
                         .collect::<Vec<_>>()
                 })
@@ -118,7 +118,7 @@ impl Browse {
 }
 
 pub(super) fn catalogue(ui: &Ui, controls: Controls, wide: Memo<bool>) -> View {
-    let browse = controls.store;
+    let browse = controls.thunderstore;
     let all = ui.remote_all;
     let settings = ui.settings;
     let selected = computed(move || {
@@ -196,7 +196,7 @@ mod tests {
 }
 
 fn catalogue_list(ui: &Ui, controls: Controls) -> View {
-    let browse = controls.store;
+    let browse = controls.thunderstore;
     let z = ui.zoom;
     let busy = ui.thunderstore_refreshing;
     let all = ui.remote_all;

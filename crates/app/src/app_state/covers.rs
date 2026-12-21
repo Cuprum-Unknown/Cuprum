@@ -1,5 +1,5 @@
 //! Publish local artwork before starting any slower catalogue downloads.
-use super::{NEXUS_PAGE_SIZE, Ui};
+use super::{CATALOGUE_PAGE_SIZE, Ui};
 use cuprum_core::metadata::CoverCache;
 use nsh_core::prelude::*;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -66,7 +66,7 @@ impl Ui {
             rows.iter()
                 .filter_map(|row| row.thunderstore.as_ref())
                 .filter(|package| !package.has_nsfw_content)
-                .take(NEXUS_PAGE_SIZE)
+                .take(CATALOGUE_PAGE_SIZE)
                 .filter_map(|package| package.versions.first()?.icon.clone())
                 .collect()
         });
@@ -82,7 +82,7 @@ impl Ui {
                 community.sort_by_key(|row| std::cmp::Reverse(row.0));
                 let urls: Vec<_> = community
                     .into_iter()
-                    .take(NEXUS_PAGE_SIZE)
+                    .take(CATALOGUE_PAGE_SIZE)
                     .filter_map(|(_, url)| url)
                     .collect();
                 (disk_hits(&cache, &store), disk_hits(&cache, &urls))

@@ -1,16 +1,17 @@
 //! Nexus summary, download actions and display-only description.
 
-use super::{Artwork, CoverSize, copy_link, cover, state_color};
+use super::super::cover::Artwork;
+use super::cards::{CoverSize, copy_link, cover, state_color};
+use super::markup::description;
 use crate::app_state::{NexusModRow, Ui};
 use crate::components::{
     PIXEL_FONT, action_menu, action_menu_item, button, pix, pix_c, primary_button, scaled,
 };
-use crate::pages::nexus::markup::description;
 use crate::palette::*;
 use nsh_base::text_view;
 use nsh_core::prelude::*;
 
-pub(in crate::pages::nexus) fn detail_panel(
+pub(super) fn detail_panel(
     ui: &Ui,
     row: ReadSignal<NexusModRow>,
     wide: Memo<bool>,

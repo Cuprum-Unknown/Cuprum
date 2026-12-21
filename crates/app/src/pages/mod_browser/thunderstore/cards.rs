@@ -1,4 +1,4 @@
-use super::super::card::catalogue_cover;
+use super::super::cover::catalogue_cover;
 use super::{DetailSelection, Mode};
 use crate::app_state::{RemoteRow, Ui};
 use crate::components::{focus_ring, pix, pix_c, scaled};

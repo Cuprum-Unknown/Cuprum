@@ -11,11 +11,11 @@
 | 设置向导 | [欢迎页和进度条](../../crates/app/src/setup/navigation.rs)与[步骤切换](../../crates/app/src/setup.rs)共用当前步骤。欢迎页独立显示，后续六步的内容可滚动，底部保留导航。 |
 | 设置向导的档案步骤 | [档案初始化](../../crates/app/src/setup/profile.rs)显示活动档案或预览新空档案，确认后创建并启用，成功后刷新档案与模组。已保存档案的切换留在模组档案页。 |
 | 安装确认、依赖和任务卡 | [安装状态](../../crates/app/src/app_state/install.rs)、[任务卡数据](../../crates/app/src/app_state/tasks.rs)、[部署语义](../core/profiles/overview.md#部署与提交) |
-| 模组浏览、CUR 与详情 | [平台目录页](../../crates/app/src/pages/nexus.rs)、[CUR 页面约定](pages/remote/overview.md)、[Nexus 详情](../../crates/app/src/pages/nexus/card/detail.rs) |
+| 模组浏览、CUR 与详情 | [平台目录页](../../crates/app/src/pages/mod_browser.rs)、[CUR 页面约定](pages/remote/overview.md)、[Nexus 详情](../../crates/app/src/pages/mod_browser/nexus/detail.rs) |
 | 关于与回声洞 | [关于页面约定](pages/about/overview.md) |
 | 联机与桥控制 | [桥轮询](../../crates/app/src/app_state/bridge.rs)、[联机控制](../../crates/app/src/app_state/multiplayer_bridge.rs)、[协议](../bridge/protocol.md) |
 
-新增页面从导航表、页面入口和文案接入。筛选、选择和输入草稿默认由页面持有；只有跨页共享或必须跨页继续执行的状态才进入 app 层。模组浏览的 `ResultsPage` 统一分页复位、选择和滚动位置，平台继续各自实现筛选与操作。[工具栏](../../crates/app/src/pages/nexus/toolbar.rs)将排序和视图放在同一菜单，安装状态可直接筛选。[浏览反馈](../../crates/app/src/pages/nexus/feedback.rs)显示目录和文档错误摘要，原始错误按需展开。清空无匹配条件时重置共享搜索词与当前平台的安装状态筛选，保留排序、视图和另一平台的筛选。[共享布局](../../crates/app/src/pages/nexus/layout.rs)复用外壳的 FocusList 按条目标识移动焦点和滚动。宽窗打开详情时临时改用紧凑列表，返回后恢复原视图并定位所选项；原项离开结果时聚焦结果区。
+新增页面从导航表、页面入口和文案接入。筛选、选择和输入草稿默认由页面持有；只有跨页共享或必须跨页继续执行的状态才进入 app 层。[模组浏览](pages/mod_browser/overview.md)共用搜索、分页、封面和布局，Nexus 与 Thunderstore 各自管理平台筛选与操作。[工具栏](../../crates/app/src/pages/mod_browser/toolbar.rs)将排序和视图放在同一菜单，安装状态可直接筛选。[浏览反馈](../../crates/app/src/pages/mod_browser/feedback.rs)显示目录和文档错误摘要，原始错误按需展开。清空无匹配条件时重置共享搜索词与当前平台的安装状态筛选，保留排序、视图和另一平台的筛选。[共享布局](../../crates/app/src/pages/mod_browser/layout.rs)复用外壳的 FocusList 按条目标识移动焦点和滚动。宽窗打开详情时临时改用紧凑列表，返回后恢复原视图并定位所选项；原项离开结果时聚焦结果区。
 
 页面展示 signal 数据。耗时操作放进 `blocking`，由 app 级 `spawn_worker` 持有任务，避免触发控件被替换时取消工作。Nexus 详情从目录行读取依赖标签，Bridge 轮询在释放共享 `Hub` 锁后等待游戏回包。安装任务卡的预览和取消时使用的暂存目录均来自待确认的 `PackagePlan`。涉及确认范围的执行由 core 复核。远程任务用 `RemoteWork` 区分占用原因；任务中心只在联合应用时展示对应取消动作。启动游戏及目录封面队列在 worker 内获取 Hub 锁，UI 不等待这两个操作。
 
@@ -25,7 +25,7 @@
 
 文案按语言放在 [英语](../../locales/en.yml)、[简体中文](../../locales/zh-CN.yml) 和 [日语](../../locales/ja.yml) 文件。各语言使用相同的文案键和命名占位符。新增语言时在 `locales/` 下以语言标签命名 YAML 文件，并更新[设置页的语言列表](../../crates/app/src/i18n.rs)。开发、测试和打包入口见[验证指南](../TEST-PLAN.md)。
 
-[Thunderstore 结果](../../crates/app/src/pages/nexus/thunderstore.rs)默认横向信息卡片，可在本页切换大图网格和紧凑列表，独立计算网格列宽和上限，使用 1:1 图位完整展示包图标，简介最多两行；与 Nexus 只共用图片加载与占位渲染，不共用封面比例。[封面队列](../../crates/app/src/app_state/covers.rs)启动时仅从磁盘预读两个目录各自首页的已有封面，按默认顺序预取前几张本地图片。浏览时先一次性发布当前页的磁盘命中，再以最多四个并发请求补齐缺图。目录刷新不阻塞已缓存图片，切页后按最新列表补齐，缺图不改变卡片尺寸；刷新或重新进入结果可重试失败图片，同一轮最多尝试一次。窄窗详情复用目录缓存，Thunderstore 在标题区右侧等比展示包图标，Nexus 将封面移到标题区右侧作为渐隐背景，正文不重复展示。标题卡宽度不足 285 个逻辑像素或图片不可用时，Nexus 用纯色背景，文字可用整行。宽窗仍在正文中显示 Nexus 封面。空间不足时工具栏和分页随结果滚动，详情仅固定返回按钮，标题和正文共用一个滚动区。Thunderstore 的说明和更新日志在打开对应标签后读取，依赖来自所选版本的目录记录。更新筛选只比较同源已装版本与目录首版，沿用详情的版本比较规则。[文档状态](../../crates/app/src/app_state/thunderstore_docs.rs)按来源、包、精确版本和文档类型保存结果，只并发执行一份文档请求；失败可重试。模组的安装状态仍来自现有模组扫描和活动档案，成功应用后同一份刷新结果供浏览、CUR 和已安装页使用。
+[Thunderstore 结果](../../crates/app/src/pages/mod_browser/thunderstore.rs)默认横向信息卡片，可在本页切换大图网格和紧凑列表，独立计算网格列宽和上限，使用 1:1 图位完整展示包图标，简介最多两行；与 Nexus 只共用图片加载与占位渲染，不共用封面比例。[封面队列](../../crates/app/src/app_state/covers.rs)启动时仅从磁盘预读两个目录各自首页的已有封面，按默认顺序预取前几张本地图片。浏览时先一次性发布当前页的磁盘命中，再以最多四个并发请求补齐缺图。目录刷新不阻塞已缓存图片，切页后按最新列表补齐，缺图不改变卡片尺寸；刷新或重新进入结果可重试失败图片，同一轮最多尝试一次。窄窗详情复用目录缓存，Thunderstore 在标题区右侧等比展示包图标，Nexus 将封面移到标题区右侧作为渐隐背景，正文不重复展示。标题卡宽度不足 285 个逻辑像素或图片不可用时，Nexus 用纯色背景，文字可用整行。宽窗仍在正文中显示 Nexus 封面。空间不足时工具栏和分页随结果滚动，详情仅固定返回按钮，标题和正文共用一个滚动区。Thunderstore 的说明和更新日志在打开对应标签后读取，依赖来自所选版本的目录记录。更新筛选只比较同源已装版本与目录首版，沿用详情的版本比较规则。[文档状态](../../crates/app/src/app_state/thunderstore_docs.rs)按来源、包、精确版本和文档类型保存结果，只并发执行一份文档请求；失败可重试。模组的安装状态仍来自现有模组扫描和活动档案，成功应用后同一份刷新结果供浏览、CUR 和已安装页使用。
 
 模组档案页的「部署回滚」在任务中心列出同档案下安装组合不同的快照，按新到旧浏览。只改启停不产生候选。预览用当前名称与历史条目比较，确认时重新核对当前档案与所选快照。升级预览和回滚选择共用任务卡，换任务时清除旧选择。
 

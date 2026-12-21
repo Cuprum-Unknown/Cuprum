@@ -7,7 +7,7 @@ use crate::app_state::{RemoteRow, Ui};
 use crate::components::{action_menu, action_menu_item, pix, primary_button, scaled};
 use crate::palette::*;
 
-use super::super::card::catalogue_cover;
+use super::super::cover::catalogue_cover;
 use super::{cover_source, documentation, install_status};
 
 pub(super) fn detail(
