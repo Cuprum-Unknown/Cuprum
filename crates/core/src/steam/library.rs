@@ -28,15 +28,6 @@ pub fn find_installed_games() -> Vec<SteamGameInstall> {
     games_in(&find_libraries())
 }
 
-pub fn find_casualties_unknown() -> Option<SteamGameInstall> {
-    games_in(&find_libraries()).into_iter().find(|install| {
-        install
-            .install_dir
-            .to_ascii_lowercase()
-            .contains("casualties")
-    })
-}
-
 pub fn find_game_install() -> Option<PathBuf> {
     game_install_in(&find_libraries())
 }
@@ -65,23 +56,42 @@ pub fn app_id_for_game(game_root: &Path) -> Option<String> {
 }
 
 fn game_install_in(libraries: &[PathBuf]) -> Option<PathBuf> {
-    if let Some(install) = games_in(libraries).into_iter().find(|install| {
-        install
-            .install_dir
-            .to_ascii_lowercase()
-            .contains("casualties")
-    }) {
+    // For a unique directory the manifest and directory fallback give the same answer.
+    let mut candidates = Vec::new();
+    let mut ambiguous = false;
+    for library in libraries {
+        let Some(entries) = find_child(library, "steamapps")
+            .and_then(|steamapps| find_child(&steamapps, "common"))
+            .and_then(|common| fs::read_dir(common).ok())
+        else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if !entry
+                .file_name()
+                .to_string_lossy()
+                .to_ascii_lowercase()
+                .contains("casualties")
+            {
+                continue;
+            }
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                candidates.push(entry.path());
+            } else {
+                ambiguous = true;
+            }
+        }
+    }
+    if (ambiguous || candidates.len() > 1)
+        && let Some(install) = games_matching(libraries, |dir| {
+            dir.to_ascii_lowercase().contains("casualties")
+        })
+        .into_iter()
+        .next()
+    {
         return Some(install.path);
     }
-    libraries.iter().find_map(|library| {
-        let common = find_child(library, "steamapps")
-            .and_then(|steamapps| find_child(&steamapps, "common"))?;
-        fs::read_dir(common).ok()?.flatten().find_map(|entry| {
-            let is_dir = entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
-            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-            (is_dir && name.contains("casualties")).then_some(entry.path())
-        })
-    })
+    candidates.into_iter().next()
 }
 
 fn libraries_in(roots: &[PathBuf]) -> Vec<PathBuf> {
@@ -108,6 +118,10 @@ fn libraries_in(roots: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 fn games_in(libraries: &[PathBuf]) -> Vec<SteamGameInstall> {
+    games_matching(libraries, |_| true)
+}
+
+fn games_matching(libraries: &[PathBuf], matches: impl Fn(&str) -> bool) -> Vec<SteamGameInstall> {
     let mut installs = Vec::new();
     for library in libraries {
         let Some(steamapps) = find_child(library, "steamapps") else {
@@ -137,7 +151,7 @@ fn games_in(libraries: &[PathBuf]) -> Vec<SteamGameInstall> {
                 continue;
             };
             let (app_id, install_dir) = (app_id.trim(), install_dir.trim());
-            if app_id.is_empty() || install_dir.is_empty() {
+            if app_id.is_empty() || install_dir.is_empty() || !matches(install_dir) {
                 continue;
             }
             let Some(path) = find_child(&common, install_dir) else {
@@ -286,6 +300,22 @@ mod tests {
             app_id_for_game(&common.join("Casualties Unknown")),
             Some(String::from("4576490"))
         );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn manifest_in_later_library_beats_directory_fallback() {
+        let dir = temp_dir("steam-priority");
+        let first = dir.join("First");
+        let second = dir.join("Second");
+        let game = second.join("steamapps/common/Casualties Unknown");
+        fs::create_dir_all(first.join("steamapps/common/Casualties Demo")).unwrap();
+        fs::create_dir_all(&game).unwrap();
+        write(
+            &second.join("steamapps/appmanifest_42.acf"),
+            r#""AppState" { "appid" "42" "installdir" "Casualties Unknown" }"#,
+        );
+        assert_eq!(game_install_in(&[first, second]), Some(game));
         let _ = fs::remove_dir_all(dir);
     }
 
