@@ -198,7 +198,7 @@ fn drawer_resize_handle(width: DrawerWidth) -> View {
                 min: Some(min),
                 max: Some(max),
                 now: Some(width.current().round()),
-                text: None,
+                ..Default::default()
             })
         })
         .accessibility_actions(vec![
