@@ -362,7 +362,7 @@ impl Ui {
                                 ui.apply_scanned_mods(mods, &metadata);
                                 ui.notice.set(t!("cupkg.imported", name = name));
                             }
-                            Err(error) => ui.notice.set(error.to_string()),
+                            Err(error) => ui.notice.set(t!("notice.scan_failed", error = error)),
                         }
                     } else {
                         ui.notice.set(t!("cupkg.exported", name = name));

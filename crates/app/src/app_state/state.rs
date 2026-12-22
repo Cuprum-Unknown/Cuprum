@@ -144,6 +144,8 @@ impl Ui {
             hub.detect_game_folder();
         }
         let settings = hub.settings().clone();
+        let initial = i18n::initial_locale(&settings.language);
+        let language = initial.as_str();
         i18n::set_language(&settings.language);
         let (custom_theme, theme_warning) = match hub
             .custom_theme()
@@ -151,13 +153,21 @@ impl Ui {
             .and_then(|raw| raw.as_deref().map(Palette::custom).transpose())
         {
             Ok(palette) => (palette, None),
-            Err(error) => (None, Some(t!("notice.theme_invalid", error = error))),
+            Err(error) => (
+                None,
+                Some(t!("notice.theme_invalid", locale = language, error = error)),
+            ),
         };
         apply_theme(Theme::selected(&settings.theme, custom_theme).palette(custom_theme));
         let zoom = settings.ui_scale;
         let mods = hub.scan_mods().unwrap_or_default();
         let local_rows = build_local_rows(&hub, &mods, &BTreeSet::new());
-        let mut nexus_rows = build_nexus_rows(hub.metadata(), &mods, &hub.legacy_github_targets());
+        let mut nexus_rows = build_nexus_rows(
+            hub.metadata(),
+            &mods,
+            &hub.legacy_github_targets(),
+            language,
+        );
         for row in &mut nexus_rows {
             row.dependencies = hub.nexus_dependencies(&row.name);
         }
@@ -173,18 +183,18 @@ impl Ui {
         );
         let metadata_synced = hub
             .metadata_last_synced_label()
-            .unwrap_or_else(|| t!("common.never"));
+            .unwrap_or_else(|| t!("common.never", locale = language));
         let nexus_key_saved = hub.nexus_has_key();
         let nexus_key_check = if nexus_key_saved {
-            t!("notice.saved_not_checked")
+            t!("notice.saved_not_checked", locale = language)
         } else {
-            t!("notice.no_key_saved")
+            t!("notice.no_key_saved", locale = language)
         };
         let github_token_saved = hub.github_token_saved();
         let github_token_check = if github_token_saved {
-            t!("notice.saved_not_checked")
+            t!("notice.saved_not_checked", locale = language)
         } else {
-            t!("notice.no_token_saved")
+            t!("notice.no_token_saved", locale = language)
         };
         let announcement = hub
             .hub_config_cached()
@@ -201,9 +211,9 @@ impl Ui {
         let notice = if let Some(warning) = theme_warning {
             warning
         } else if settings.game_path.trim().is_empty() {
-            t!("notice.no_game_folder")
+            t!("notice.no_game_folder", locale = language)
         } else {
-            t!("notice.mods_found", count = mods.len())
+            t!("notice.mods_found", locale = language, count = mods.len())
         };
         Self {
             page: signal(nav::HOME),
@@ -346,7 +356,7 @@ impl Ui {
                 self.apply_scanned_mods(mods, &metadata);
                 self.notice.set(t!("notice.scanned", count = count));
             }
-            Err(error) => self.notice.set(error.to_string()),
+            Err(error) => self.notice.set(t!("notice.scan_failed", error = error)),
         }
     }
 
@@ -361,7 +371,12 @@ impl Ui {
         let mods = self.mods.get();
         let (rows, remote) = {
             let hub = self.hub();
-            let mut rows = build_nexus_rows(metadata, &mods, &hub.legacy_github_targets());
+            let mut rows = build_nexus_rows(
+                metadata,
+                &mods,
+                &hub.legacy_github_targets(),
+                i18n::current_locale().as_str(),
+            );
             for row in &mut rows {
                 row.dependencies = hub.nexus_dependencies(&row.name);
             }
@@ -549,18 +564,28 @@ impl Ui {
             Ok(settings) => {
                 self.clear_task_failure("task.issue_settings");
                 self.settings.set(settings);
-                self.reset_credential_checks();
                 self.rebuild_local_rows();
-                self.rebuild_remote();
-                self.notice.set(t!(
-                    "notice.language_set",
-                    language = i18n::language_label(code)
-                ));
+                // Resolve cached labels after NSH has applied the language,
+                // including when the user switches back to the system language.
+                let ui = self.clone();
+                self.owner.run(|| {
+                    after_answer(move || {
+                        ui.reset_credential_checks();
+                        ui.rebuild_remote();
+                        let language = ui.settings.with(|s| i18n::language_label(&s.language));
+                        ui.notice
+                            .set(t!("notice.language_set", language = language));
+                    })
+                });
             }
             Err(error) => {
                 self.task_failed_with("task.issue_settings", "task.reason_io");
-                self.notice
-                    .set(t!("notice.save_language_failed", error = error));
+                let notice = self.notice;
+                self.owner.run(|| {
+                    after_answer(move || {
+                        notice.set(t!("notice.save_language_failed", error = error));
+                    })
+                });
             }
         }
     }

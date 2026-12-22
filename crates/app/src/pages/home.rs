@@ -111,7 +111,7 @@ fn game_panel(ui: &Ui) -> View {
                 .flex_col()
                 .min_w(px(0.0))
                 .gap(scaled(&z, 6.0))
-                .child(pix("Casualties Unknown", 20.0, TEXT, &z))
+                .child(pix(move || t!("app.game"), 20.0, TEXT, &z))
                 .child(pix_c(
                     move || {
                         if bridge.get().game_running {

@@ -217,9 +217,9 @@ impl Ui {
                     ) {
                         ui.joint_preview.set(None);
                     }
-                    ui.notice.set(t!("remote.failed", error = error));
+                    ui.notice.set(t!("remote.apply_failed", error = error));
                 }
-                Err(error) => ui.notice.set(error.to_string()),
+                Err(error) => ui.notice.set(t!("remote.apply_failed", error = error)),
             }
         });
     }

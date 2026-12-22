@@ -59,8 +59,12 @@ impl Ui {
                     ui.task_focus.set(Some("joint-preview"));
                     ui.task_open.set(true);
                 }
-                Ok(Err(error)) => ui.notice.set(t!("remote.failed", error = error)),
-                Err(error) => ui.notice.set(error.to_string()),
+                Ok(Err(error)) => ui
+                    .notice
+                    .set(t!("remote.rollback_preview_failed", error = error)),
+                Err(error) => ui
+                    .notice
+                    .set(t!("remote.rollback_preview_failed", error = error)),
             }
         });
     }
@@ -120,8 +124,8 @@ impl Ui {
                     ui.profiles_refresh();
                     ui.notice.set(t!("remote.rollback_done"));
                 }
-                Ok(Err(error)) => ui.notice.set(t!("remote.failed", error = error)),
-                Err(error) => ui.notice.set(error.to_string()),
+                Ok(Err(error)) => ui.notice.set(t!("remote.rollback_failed", error = error)),
+                Err(error) => ui.notice.set(t!("remote.rollback_failed", error = error)),
             }
         });
     }

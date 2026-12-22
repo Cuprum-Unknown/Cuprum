@@ -94,7 +94,9 @@ impl Ui {
                         t!("notice.disabled", name = name, count = count)
                     });
                 }
-                Ok(Ok((_, Err(error), _))) => ui.notice.set(error.to_string()),
+                Ok(Ok((_, Err(error), _))) => {
+                    ui.notice.set(t!("notice.scan_failed", error = error))
+                }
                 Ok(Err(HubError::EnableConfirmation(plan))) => ui.preview_enable(*plan),
                 Ok(Err(error)) => ui.notice.set(if enabled {
                     t!("notice.enable_failed", name = name, error = error)
@@ -184,10 +186,12 @@ impl Ui {
                         t!("notice.disabled_all", count = count)
                     });
                 }
-                Ok(Ok((_, Err(error), _))) => ui.notice.set(error.to_string()),
+                Ok(Ok((_, Err(error), _))) => {
+                    ui.notice.set(t!("notice.scan_failed", error = error))
+                }
                 Ok(Err(HubError::EnableConfirmation(plan))) => ui.preview_enable(*plan),
                 Ok(Err(error)) => ui.notice.set(if selected {
-                    error.to_string()
+                    t!("notice.selected_failed", error = error)
                 } else if enabled {
                     t!("notice.enable_all_failed", error = error)
                 } else {
@@ -282,7 +286,7 @@ impl Ui {
                     ui.dependency_prompt.set(Some(DependencyPrompt { issues }));
                     ui.notice.set(t!("dependency.blocked"));
                 }
-                Ok(Err(error)) => ui.notice.set(error.to_string()),
+                Ok(Err(error)) => ui.notice.set(t!("notice.update_failed", error = error)),
                 Err(error) => ui
                     .notice
                     .set(t!("notice.update_worker_stopped", error = error)),

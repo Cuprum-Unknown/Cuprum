@@ -141,6 +141,7 @@ pub(super) fn build_nexus_rows(
     metadata: &[MetadataMod],
     mods: &[InstalledMod],
     legacy_targets: &[PathBuf],
+    language: &str,
 ) -> Vec<NexusModRow> {
     metadata
         .iter()
@@ -162,17 +163,17 @@ pub(super) fn build_nexus_rows(
                     .map(|url| url.to_string()),
                 id: entry.id.clone(),
                 name: if entry.name.trim().is_empty() {
-                    t!("nexus.unknown_mod")
+                    t!("nexus.unknown_mod", locale = language)
                 } else {
                     entry.name.clone()
                 },
                 author: if entry.author.trim().is_empty() {
-                    t!("nexus.unknown_author")
+                    t!("nexus.unknown_author", locale = language)
                 } else {
                     entry.author.clone()
                 },
                 version: if entry.version.trim().is_empty() {
-                    t!("nexus.unknown_version")
+                    t!("nexus.unknown_version", locale = language)
                 } else {
                     entry.version.clone()
                 },

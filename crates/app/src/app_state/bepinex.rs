@@ -28,11 +28,12 @@ impl Ui {
                 }
                 Ok(Err(error)) => {
                     ui.bepinex.set(None);
-                    ui.bepinex_status_text.set(error.to_string());
+                    ui.bepinex_status_text
+                        .set(t!("notice.bepinex_check_failed", error = error));
                 }
                 Err(error) => ui
                     .bepinex_status_text
-                    .set(t!("notice.bepinex_worker_stopped", error = error)),
+                    .set(t!("notice.bepinex_check_failed", error = error)),
             }
         });
     }
@@ -79,12 +80,13 @@ impl Ui {
                 }
                 Ok(Err(error)) => {
                     ui.task_failed("task.bepinex_title", &error);
-                    ui.bepinex_status_text.set(error.to_string());
+                    ui.bepinex_status_text
+                        .set(t!("notice.bepinex_failed", error = error));
                 }
                 Err(error) => {
                     ui.task_failed_with("task.bepinex_title", "task.reason_failed");
                     ui.bepinex_status_text
-                        .set(t!("notice.bepinex_worker_stopped", error = error));
+                        .set(t!("notice.bepinex_failed", error = error));
                 }
             }
             ui.bepinex_busy.set(false);
@@ -134,12 +136,13 @@ impl Ui {
                         }
                         Ok(Err(error)) => {
                             ui.task_failed("task.bepinex_title", &error);
-                            ui.bepinex_status_text.set(error.to_string());
+                            ui.bepinex_status_text
+                                .set(t!("notice.bepinex_failed", error = error));
                         }
                         Err(error) => {
                             ui.task_failed_with("task.bepinex_title", "task.reason_failed");
                             ui.bepinex_status_text
-                                .set(t!("notice.bepinex_worker_stopped", error = error));
+                                .set(t!("notice.bepinex_failed", error = error));
                         }
                     }
                 }
@@ -150,12 +153,13 @@ impl Ui {
                 }
                 Ok(Err(error)) => {
                     ui.task_failed("task.bepinex_title", &error);
-                    ui.bepinex_status_text.set(error.to_string());
+                    ui.bepinex_status_text
+                        .set(t!("notice.bepinex_failed", error = error));
                 }
                 Err(error) => {
                     ui.task_failed_with("task.bepinex_title", "task.reason_failed");
                     ui.bepinex_status_text
-                        .set(t!("notice.bepinex_worker_stopped", error = error));
+                        .set(t!("notice.bepinex_failed", error = error));
                 }
             }
             ui.bepinex_busy.set(false);

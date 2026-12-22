@@ -54,8 +54,8 @@ impl Ui {
             state.rows.set(vec![]);
             match result {
                 Ok(Ok(rows)) => state.rows.set(rows),
-                Ok(Err(e)) => state.error.set(e.to_string()),
-                Err(e) => state.error.set(e.to_string()),
+                Ok(Err(e)) => state.error.set(t!("lang.scan_failed", error = e)),
+                Err(e) => state.error.set(t!("lang.scan_failed", error = e)),
             }
         });
     }
@@ -81,7 +81,10 @@ impl Ui {
                     }
                 }
                 Ok(None) => (),
-                Err(e) => ui.languages.error.set(e),
+                Err(e) => ui
+                    .languages
+                    .error
+                    .set(t!("common.file_picker_failed", error = e)),
             }
         });
     }
@@ -104,8 +107,8 @@ impl Ui {
             ui.profiles.busy.set(ProfilesBusy::None);
             match result {
                 Ok(Ok(preview)) => state.plan.set(Some(Arc::new(preview))),
-                Ok(Err(error)) => state.error.set(error.to_string()),
-                Err(e) => state.error.set(e.to_string()),
+                Ok(Err(error)) => state.error.set(t!("lang.preview_failed", error = error)),
+                Err(e) => state.error.set(t!("lang.preview_failed", error = e)),
             }
         });
     }
@@ -136,8 +139,8 @@ impl Ui {
                     ui.notice.set(t!("lang.done"));
                     ui.refresh_languages();
                 }
-                Ok(Err(error)) => state.error.set(error.to_string()),
-                Err(e) => state.error.set(e.to_string()),
+                Ok(Err(error)) => state.error.set(t!("lang.apply_failed", error = error)),
+                Err(e) => state.error.set(t!("lang.apply_failed", error = e)),
             }
         });
     }

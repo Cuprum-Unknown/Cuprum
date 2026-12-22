@@ -1,4 +1,3 @@
-use cuprum_core::nexus_auth::{GithubTokenStore, NexusKeyStore};
 use nsh_core::prelude::*;
 
 use super::{actions, section, settings_input};
@@ -60,7 +59,7 @@ fn nexus(ui: &Ui) -> View {
                 move || {
                     t!(
                         "settings.nexus_key_note",
-                        note = NexusKeyStore::protection_note()
+                        note = t!("settings.credential_protection")
                     )
                 },
                 11.0,
@@ -144,7 +143,7 @@ fn github(ui: &Ui) -> View {
                 move || {
                     t!(
                         "settings.github_key_note",
-                        note = GithubTokenStore::protection_note()
+                        note = t!("settings.credential_protection")
                     )
                 },
                 11.0,

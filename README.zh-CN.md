@@ -76,7 +76,7 @@ macOS 原生支持已列入计划。Cuprum 是独立桌面应用，**请勿将�
 <details>
 <summary><strong>约朋友开一局</strong> · 房间码与可选的联机桥</summary>
 
-所有玩家先装好 Casualties Together 等兼容的联机模组及其依赖，在「设置 → 联机」配置 EasyTier。房主到「多人游戏」建房并分享房间码。队友用房间码加入后，把 Cuprum 显示的地址填入游戏的联机界面。
+所有玩家先装好 Casualties Together 等兼容的联机模组及其依赖，在「设置 → 多人游戏」配置 EasyTier。房主到「多人游戏」建房并分享房间码。队友用房间码加入后，把 Cuprum 显示的地址填入游戏的联机界面。
 
 房主默认端口为 `7790`。加入者可留空房主端口，让 Cuprum 自动发现。需要在游戏内控制联机时，可以通过 CUR 安装可选的 [CuprumBridge](https://github.com/Cuprum-Unknown/CuprumBridge)。
 

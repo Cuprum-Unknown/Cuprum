@@ -64,9 +64,9 @@ fn theme_choices(ui: &Ui) -> View {
 pub(crate) fn zoom_button(ui: &Ui, level: u8) -> Text {
     let z = ui.zoom;
     let label = match level {
-        1 => "1x",
-        2 => "2x",
-        _ => "3x",
+        1 => "1×",
+        2 => "2×",
+        _ => "3×",
     };
     let pressed = ui.clone();
     styled_choice(

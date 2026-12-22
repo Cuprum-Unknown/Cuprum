@@ -185,7 +185,7 @@ impl Ui {
                         ui.task_failed(operation, &error);
                         ui.apply_status.set(String::new());
                         if !pending.is_thunderstore() {
-                            ui.notice.set(error.to_string());
+                            ui.notice.set(t!("notice.install_failed", error = error));
                         }
                     }
                     Err(error) => {

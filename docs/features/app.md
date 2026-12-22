@@ -61,7 +61,7 @@
 设置页分组（每组一节，字段逐项复刻）：
 
 - **P1 (P0) Folders**：Game folder（文本框 + Browse… + Detect）、Downloads folder（文本框 + Browse…）、Keep imported archives 开关（tooltip 说明“关=装完就移走”）。
-- **P2 (P1) Appearance**：界面缩放三档（1x / 2x / 3x，默认 2x，改后即时生效）；主题选中后当前视图立即换色，并在下次启动时恢复选择。
+- **P2 (P1) Appearance**：界面缩放三档（1x / 2x / 3x，默认 2x，改后即时生效）；主题选中后当前视图立即换色，并在下次启动时恢复选择。界面语言支持跟随系统、简体中文、英语和日语。切换后，语言提示、凭据状态及目录缺省文案使用切换后的语言。下次启动时，首条提示也使用已选语言。
 - **P3 (P1) Nexus Mods**：key 输入 + Save / Clear + 说明“Premium 才能直连下载，可选”。
 - **GitHub 下载** 在「服务与凭据」中启用或关闭 GH-Proxy 备用线路。默认关闭，保存成功后新任务生效，无需令牌。仅对[带 SHA-256 的公开 Release ZIP](../core/github/overview.md)在连接失败时匿名重试一次。
 - **P4 (P1) Extras**：Enable easter eggs（“下次启动生效”）。

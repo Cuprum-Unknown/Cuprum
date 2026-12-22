@@ -34,7 +34,7 @@ pub fn delete_overlay(ui: &Ui) -> impl IntoElement {
             };
             let title_key = prompt.title_key();
             let title_name = prompt.target.label();
-            let action_key = "common.delete";
+            let action_key = "common.remove";
             let note_key = prompt.scope_note_key();
             let summary_key = prompt.summary_key();
             let labels = prompt.selected_labels();

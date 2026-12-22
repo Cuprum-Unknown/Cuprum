@@ -67,8 +67,12 @@ impl Ui {
                 Ok(Ok((_, None))) => ui
                     .bridge_install_text
                     .set(t!("local.bridge_cur_unavailable")),
-                Ok(Err(error)) => ui.bridge_install_text.set(error.to_string()),
-                Err(error) => ui.bridge_install_text.set(error.to_string()),
+                Ok(Err(error)) => ui
+                    .bridge_install_text
+                    .set(t!("local.bridge_check_failed", error = error)),
+                Err(error) => ui
+                    .bridge_install_text
+                    .set(t!("local.bridge_check_failed", error = error)),
             }
         });
     }

@@ -104,8 +104,8 @@ impl Ui {
                     ui.notice
                         .set(t!("remote.gc_done", count = count, history = history))
                 }
-                Ok(Err(error)) => ui.notice.set(t!("remote.failed", error = error)),
-                Err(error) => ui.notice.set(error.to_string()),
+                Ok(Err(error)) => ui.notice.set(t!("remote.cleanup_failed", error = error)),
+                Err(error) => ui.notice.set(t!("remote.cleanup_failed", error = error)),
             }
         });
     }

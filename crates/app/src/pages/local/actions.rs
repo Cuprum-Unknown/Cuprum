@@ -175,7 +175,7 @@ fn row_menu(z: &Signal<u8>, row: &LocalModRow, ui: &Ui, state: RowActionState) -
                 keyboard.bulk_delete.replace(false);
                 delete.request_delete_mod(delete_key.clone());
             })
-            .child(pix(move || t!("common.delete"), 11.0, DANGER, z)),
+            .child(pix(move || t!("common.remove"), 11.0, DANGER, z)),
     )
 }
 

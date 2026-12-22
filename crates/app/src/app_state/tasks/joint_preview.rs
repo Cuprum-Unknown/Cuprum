@@ -56,8 +56,6 @@ pub(super) fn card(
                     t!("remote.force_enable")
                 } else if force {
                     t!("remote.force_install")
-                } else if cur {
-                    t!("cur.confirm_changes")
                 } else {
                     t!("remote.joint_apply")
                 },
@@ -492,7 +490,7 @@ mod tests {
             let evidence = &preview.dependency_evidence[0];
             assert!(evidence.contains("unchanged-thunderstore-mod"));
             assert!(preview.copy_details.unwrap().contains(evidence));
-            assert_eq!(preview.buttons[0].label, t!("cur.confirm_changes"));
+            assert_eq!(preview.buttons[0].label, t!("remote.joint_apply"));
         });
     }
 }
