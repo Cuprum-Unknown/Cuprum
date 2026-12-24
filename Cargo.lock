@@ -723,6 +723,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "cuprum-installer"
+version = "0.2.0-pre.2"
+dependencies = [
+ "windows",
+]
+
+[[package]]
 name = "deflate64"
 version = "0.1.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"

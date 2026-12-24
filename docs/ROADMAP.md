@@ -34,14 +34,13 @@
 - 清理额外检查旧档案与待恢复事务；单列历史文件逻辑大小，写时复制卷的实际释放量可能更低。历史精简中断时允许用原清单与 Store 重新构建，拒绝直接选用残缺目录。
 - 验收：临时目录检查清理、回滚、改写隔离、切档、启停、冲突和失败恢复；不改真实用户部署。替代方案为仅优化支持写时复制的卷，普通卷仍会累积全量副本。
 
-## Windows 安装器迁移（待审）
+## Windows 安装器迁移（已实现，待实机验收）
 
-- 现状：NSH 生成 Windows 载荷和 Inno Setup 脚本，项目包装脚本补入文档和清理规则，再用 ISCC 编译。
-- 建议：保留 NSH Windows 载荷与 `just package-windows`，改用仓库维护的 NSIS 脚本和 `makensis` 生成同名 `Cuprum-setup.exe`，保留 `Cuprum.zip`。
-- 继续按用户安装，保留快捷方式和卸载入口；卸载只清理应用自有文件及对应的注册项，不动用户数据、模组或游戏目录。
-- 旧 Inno 安装与新 NSIS 卸载登记不通用：检测到旧安装就提示先手动卸载，不静默运行旧卸载器，也不覆盖旧安装。
-- 验收：编译安装包，在 Windows 临时环境验证新装、NSIS 覆盖升级、卸载及旧 Inno 安装提示；不发布产物。
-- 替代：继续维护 Inno 补丁，可保留原地升级，但仍依赖 ISCC；不推荐。
+- 改动前：NSH 生成 Windows 载荷和 Inno Setup 脚本，项目包装脚本补入文档和清理规则，再用 ISCC 编译。
+- 现状：保留 NSH Windows 载荷与 `just package-windows`，[windows-installer.nsi](../scripts/windows-installer.nsi) 与 `makensis` 生成无界面安装核心，[crates/installer](../crates/installer) 用 Win32/GDI 自绘 Cuprum 风格界面并内嵌核心、图标、字体子集与 `LICENSE` 原文，输出同名 `Cuprum-setup.exe`，保留 `Cuprum.zip`。安装器按用户安装到 `%LOCALAPPDATA%\Programs\Cuprum`，提供开始菜单快捷方式、可选桌面快捷方式和卸载入口；许可页显示 AGPL 原文。
+- 卸载只清理应用自有文件及对应的注册项（卸载登记、AppUserModelId、通知激活 CLSID 与指向本安装的 Run 值），不动用户数据、模组或游戏目录。
+- 检测到旧 Inno 安装的卸载登记（`com.naroxeno.cuprum_is1`）时提示先手动卸载，不静默运行旧卸载器，也不覆盖旧安装。
+- 验收：已编译安装包，并在 Wine 临时前缀验证静默新装、NSIS 覆盖升级、卸载、文件与注册项清理及旧 Inno 安装提示；新 Win32 界面的交互与原生 Windows 临时环境验证待完成。不发布产物。
 
 ## 当前基线
 

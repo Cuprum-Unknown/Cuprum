@@ -59,7 +59,7 @@
 | 平台 | 安装方式 |
 | --- | --- |
 | **Windows** | 运行 `Cuprum-setup.exe`，或完整解压 `Cuprum.zip` 后打开 `Cuprum.exe`。 |
-| **Linux** | 解压 `Cuprum.tar.gz`，保留可执行文件旁的 `nsh/` 目录，在解压目录内运行 `./Cuprum`。Cuprum 原生运行，需要 GTK 4.14+，游戏通过 Proton 运行。 |
+| **Linux** | 运行 `curl -fsSL https://raw.githubusercontent.com/Cuprum-Unknown/Cuprum/main/install.sh \| sh` 即可安装到用户主目录（`~/.local`）。通过 `sh -s --` 传入 `--version v0.2.0-pre.2` 可安装预览版，`--from` 可安装本地下载的文件。也可以解压 `Cuprum.tar.gz`，保留可执行文件旁的 `nsh/` 目录，在解压目录内运行 `./Cuprum`。Cuprum 原生运行，需要 GTK 4.14+，游戏通过 Proton 运行。 |
 | **Arch Linux** | 从 AUR 安装 [`cuprum-bin`](https://aur.archlinux.org/packages/cuprum-bin)，例如 `paru -S cuprum-bin`。该包可能跟进预览版，安装前请核对版本。 |
 
 macOS 原生支持已列入计划。Cuprum 是独立桌面应用，**请勿将它放进游戏的 BepInEx 目录**。
@@ -111,7 +111,7 @@ just dev
 | `just package-appimage` | 输出到 `dist/appimage/`。将 `appimagetool` 加入 `PATH` 或设置 `NSH_APPIMAGETOOL`。运行仍需 GTK 4.14+。 |
 | `just package-windows` | 在 `dist/windows/` 生成 ZIP 和安装器。交叉编译与安装器工具见 [justfile](justfile)。 |
 
-使用 Linux 压缩包时，先安装 Python 3，再从源码目录运行 `bash scripts/register-linux-launcher.sh "<包含 Cuprum 的目录>"` 即可添加应用菜单入口。移动解压目录后请重新执行。AUR 包已包含桌面入口。
+使用 Linux 压缩包时，先安装 Python 3，再从源码目录运行 `bash scripts/register-linux-launcher.sh "<包含 Cuprum 的目录>"` 即可添加应用菜单入口。移动解压目录后请重新执行。AUR 包已包含桌面入口。也可以在源码目录运行 `sh install.sh --from dist/linux/Cuprum.tar.gz` 将构建好的包安装到 `~/.local`；`sh install.sh --uninstall` 只移除已安装的程序，不改应用数据。
 
 </details>
 

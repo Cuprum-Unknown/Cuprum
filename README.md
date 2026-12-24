@@ -59,7 +59,7 @@ Choose the [regular release](https://github.com/Cuprum-Unknown/Cuprum/releases/l
 | Platform | Installation |
 | --- | --- |
 | **Windows** | Run `Cuprum-setup.exe` or extract all of `Cuprum.zip` and open `Cuprum.exe`. |
-| **Linux** | Extract `Cuprum.tar.gz`, keep `nsh/` beside the executable and run `./Cuprum` inside the extracted folder. Cuprum runs natively with GTK 4.14+. The game runs through Proton. |
+| **Linux** | Run `curl -fsSL https://raw.githubusercontent.com/Cuprum-Unknown/Cuprum/main/install.sh \| sh` to install into your home directory (`~/.local`). Pass `--version v0.2.0-pre.2` via `sh -s --` for a preview, or use `--from` for a local download. You can also extract `Cuprum.tar.gz`, keep `nsh/` beside the executable and run `./Cuprum` inside the extracted folder. Cuprum runs natively with GTK 4.14+. The game runs through Proton. |
 | **Arch Linux** | Install [`cuprum-bin`](https://aur.archlinux.org/packages/cuprum-bin) from the AUR, e.g. `paru -S cuprum-bin`. Check the package version if you want to avoid previews. |
 
 Native macOS support is planned. Install Cuprum as a standalone app **outside the game's BepInEx folder**.
@@ -111,7 +111,7 @@ just dev
 | `just package-appimage` | Build in `dist/appimage/`. Put `appimagetool` on `PATH` or set `NSH_APPIMAGETOOL`. GTK 4.14+ is still required. |
 | `just package-windows` | Build the Windows ZIP and installer in `dist/windows/`. See the [build recipes](justfile) for cross-compilation and installer tooling. |
 
-For the Linux tarball, run `bash scripts/register-linux-launcher.sh "<folder containing Cuprum>"` from the source checkout with Python 3 installed. Repeat after moving the folder. The AUR package already includes a desktop entry.
+For the Linux tarball, run `bash scripts/register-linux-launcher.sh "<folder containing Cuprum>"` from the source checkout with Python 3 installed. Repeat after moving the folder. The AUR package already includes a desktop entry. Alternatively, `sh install.sh --from dist/linux/Cuprum.tar.gz` installs a built package into `~/.local`; `sh install.sh --uninstall` removes the installed program without touching app data.
 
 </details>
 

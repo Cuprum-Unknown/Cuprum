@@ -62,6 +62,12 @@ package-linux:
     test "{{os()}}" = "linux" || { echo "package-linux builds on Linux only"; exit 1; }
     rm -rf dist/linux
     nsh package --target linux --out dist/linux
+    install -m 0644 LICENSE README.md README.zh-CN.md dist/linux/Cuprum/
+    mkdir -p dist/linux/Cuprum/docs/third-party
+    install -m 0644 docs/archive/ARCHITECTURE.md docs/FEATURES.md docs/archive/HANDOVER.md dist/linux/Cuprum/docs/
+    install -m 0644 docs/third-party/terracotta.md dist/linux/Cuprum/docs/third-party/
+    rm -f dist/linux/Cuprum.tar.gz
+    tar -czf dist/linux/Cuprum.tar.gz -C dist/linux Cuprum
 
 # Linux AppImage in dist/appimage; requires appimagetool.
 package-appimage:
@@ -69,6 +75,7 @@ package-appimage:
     nsh package --target linux --format appimage --out dist/appimage
 
 # Windows directory, .zip and Cuprum-setup.exe in dist/windows; cross-compiled.
+# NSIS (makensis) builds the installer; put it on PATH or set MAKENSIS.
 # Limit LLVM memory use in the Windows packaging build.
 [env("CARGO_BUILD_JOBS", "2")]
 [env("CARGO_PROFILE_RELEASE_LTO", "off")]
