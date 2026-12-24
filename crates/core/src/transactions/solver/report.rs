@@ -69,7 +69,7 @@ pub(super) fn from_conflict<RT: AsyncRuntime>(
         let source = package(adapter, graph[from]);
         match graph[edge] {
             ConflictEdge::Requires(requirement) => {
-                let sets = match requirement {
+                let sets = match requirement.requirement {
                     Requirement::Single(id) => vec![id],
                     Requirement::Union(id) => adapter.version_sets_in_union(id).collect(),
                 };
