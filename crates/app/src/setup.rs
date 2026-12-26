@@ -5,7 +5,7 @@ mod profile;
 use self::profile::ProfileStep;
 
 use crate::app_state::Ui;
-use crate::components::{button, fade_in, panel, pix, pix_c, scaled, text_input};
+use crate::components::{button, fade_in, panel, pix, pix_c, scaled, text_input, wrap_row};
 use crate::i18n;
 use crate::palette::{
     ACCENT, BG, BORDER, DANGER, TEXT, TEXT_DIM, TEXT_MUTED, WARN, theme_color, theme_color_with,
@@ -172,10 +172,7 @@ fn game(ui: &Ui) -> View {
             t!("wizard.game.placeholder")
         }))
         .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(scaled(&z, 8.0))
+            wrap_row(&z, 8.0)
                 .child(button(
                     &z,
                     move || t!("wizard.game.browse"),
@@ -323,15 +320,11 @@ fn downloads(ui: &Ui) -> View {
 
 fn appearance(ui: &Ui) -> View {
     let z = ui.zoom;
-    let mut scales = view().flex_row().items_center().gap(scaled(&z, 8.0));
+    let mut scales = wrap_row(&z, 8.0);
     for level in 1..=3 {
         scales = scales.child(crate::pages::zoom_button(ui, level));
     }
-    let mut languages = view()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .gap(scaled(&z, 8.0));
+    let mut languages = wrap_row(&z, 8.0);
     for index in 0..i18n::LANGUAGES.len() {
         languages = languages.child(crate::pages::language_button(ui, index, &z));
     }
@@ -410,17 +403,15 @@ fn summary_row(
     value: impl IntoReactive<SharedString>,
 ) -> View {
     let z = *z;
-    view()
-        .flex_row()
-        .items_center()
+    wrap_row(&z, 8.0)
         .justify_between()
-        .h(scaled(&z, 24.0))
+        .min_h(scaled(&z, 24.0))
         .px(scaled(&z, 6.0))
+        .py(scaled(&z, 4.0))
         .border_b(scaled(&z, 1.0))
         .border_b_color(theme_color(BORDER))
-        .gap(scaled(&z, 8.0))
-        .child(pix(label, 11.0, TEXT_MUTED, &z))
-        .child(pix(value, 11.0, TEXT, &z))
+        .child(pix(label, 11.0, TEXT_MUTED, &z).max_w(percentage(1.0)))
+        .child(pix(value, 11.0, TEXT, &z).max_w(percentage(1.0)))
 }
 
 fn folder_input(
@@ -465,10 +456,7 @@ fn footer(ui: &Ui) -> View {
             },
         ))
         .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(scaled(&z, 8.0))
+            wrap_row(&z, 8.0)
                 .child(when(
                     move || step.get() < LAST_STEP && !profile.with(ProfileStep::busy),
                     move || {

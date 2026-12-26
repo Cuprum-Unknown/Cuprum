@@ -13,8 +13,57 @@ use crate::palette::*;
 
 const WIDE_RAIL: f32 = 176.0;
 const NARROW_RAIL: f32 = 44.0;
+const AUTO_COLLAPSE_WIDTH: f32 = 440.0;
 const FOLD_RESPONSE_MS: f32 = 220.0;
 const FOLD_DAMPING: f32 = 0.8;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct AutoFold {
+    was_narrow: Option<bool>,
+    auto_folded: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FoldUpdate {
+    collapsed: bool,
+    animate: bool,
+}
+
+impl AutoFold {
+    fn sync(&mut self, logical_width: f32, collapsed: bool) -> Option<FoldUpdate> {
+        if logical_width <= 0.0 {
+            return None;
+        }
+        let narrow = logical_width < AUTO_COLLAPSE_WIDTH;
+        let previous = self.was_narrow.replace(narrow);
+        if previous == Some(narrow) {
+            return None;
+        }
+        let animate = previous.is_some();
+        if narrow {
+            if !collapsed {
+                self.auto_folded = true;
+                return Some(FoldUpdate {
+                    collapsed: true,
+                    animate,
+                });
+            }
+            return None;
+        }
+        if std::mem::take(&mut self.auto_folded) && collapsed {
+            return Some(FoldUpdate {
+                collapsed: false,
+                animate,
+            });
+        }
+        None
+    }
+
+    fn manual_toggle(&mut self, collapsed: bool) -> bool {
+        self.auto_folded = false;
+        !collapsed
+    }
+}
 
 fn rail_width(folded: bool) -> f32 {
     if folded { NARROW_RAIL } else { WIDE_RAIL }
@@ -29,11 +78,24 @@ fn fold_animation() -> LayoutAnimation {
     }
 }
 
-pub fn sidebar(ui: &Ui) -> impl IntoElement {
+pub fn sidebar(ui: &Ui, window_width: Signal<f32>) -> impl IntoElement {
     let z = ui.zoom;
     let keyboard = Keyboard::get();
     let area = element_ref();
     keyboard.track_area(area, Area::Sidebar);
+    let auto_fold = stored(AutoFold::default());
+    let collapsed = ui.nav_collapsed;
+    effect(move || {
+        let width = window_width.get();
+        let scale = f32::from(z.get());
+        let update = auto_fold.with(|state| state.sync(width / scale, collapsed.get_untracked()));
+        if let Some(update) = update {
+            if update.animate {
+                animate_layout(fold_animation());
+            }
+            collapsed.set(update.collapsed);
+        }
+    });
     let order_ui = ui.clone();
     effect(move || {
         let narrow = order_ui.nav_collapsed.get();
@@ -67,21 +129,21 @@ pub fn sidebar(ui: &Ui) -> impl IntoElement {
         .overflow_hidden()
         .child(when(
             move || !wide.nav_collapsed.get(),
-            move || wide_rail(wide.clone()),
+            move || wide_rail(wide.clone(), auto_fold),
         ))
         .child(when(
             move || narrow.nav_collapsed.get(),
-            move || narrow_rail(narrow.clone()),
+            move || narrow_rail(narrow.clone(), auto_fold),
         ))
 }
 
-fn wide_rail(ui: Ui) -> impl IntoElement {
+fn wide_rail(ui: Ui, auto_fold: Stored<AutoFold>) -> impl IntoElement {
     let z = ui.zoom;
     let keyboard = Keyboard::get();
     let mut list = view()
         .flex_col()
         .w_full()
-        .child(fold_toggle(ui.clone(), false));
+        .child(fold_toggle(ui.clone(), false, auto_fold));
     let mut previous: Option<&'static str> = None;
     for entry in nav::NAV.iter() {
         match entry.group {
@@ -123,13 +185,13 @@ fn wide_rail(ui: Ui) -> impl IntoElement {
         .child(footer(ui, false))
 }
 
-fn narrow_rail(ui: Ui) -> impl IntoElement {
+fn narrow_rail(ui: Ui, auto_fold: Stored<AutoFold>) -> impl IntoElement {
     let z = ui.zoom;
     let keyboard = Keyboard::get();
     let mut list = view()
         .flex_col()
         .w_full()
-        .child(fold_toggle(ui.clone(), true));
+        .child(fold_toggle(ui.clone(), true, auto_fold));
     let mut previous: Option<&'static str> = None;
     for entry in nav::NAV.iter() {
         if previous != entry.group {
@@ -158,7 +220,7 @@ fn narrow_rail(ui: Ui) -> impl IntoElement {
         .child(footer(ui, true))
 }
 
-fn fold_toggle(ui: Ui, narrow: bool) -> impl IntoElement {
+fn fold_toggle(ui: Ui, narrow: bool, auto_fold: Stored<AutoFold>) -> impl IntoElement {
     let z = ui.zoom;
     let press = ui.clone();
     let keyboard = Keyboard::get();
@@ -173,8 +235,9 @@ fn fold_toggle(ui: Ui, narrow: bool) -> impl IntoElement {
         .active(|s| s.bg(theme_color(BORDER_DIM)))
         .on_press(move || {
             animate_layout(fold_animation());
-            let folded = press.nav_collapsed.get();
-            press.nav_collapsed.set(!folded);
+            let next =
+                auto_fold.with(|state| state.manual_toggle(press.nav_collapsed.get_untracked()));
+            press.nav_collapsed.set(next);
             after_answer(move || keyboard.sidebar.focus("fold"));
         })
         .child(pixel_icon(
@@ -516,5 +579,83 @@ fn run_entry(ui: &Ui, entry: &'static NavEntry) {
     match entry.kind {
         NavKind::Page(_) => ui.page.set(entry.id),
         NavKind::Action(run) => run(ui),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auto_folds_on_narrow_viewport_and_restores_when_wide_again() {
+        let mut fold = AutoFold::default();
+        let mut collapsed = false;
+
+        assert_eq!(fold.sync(0.0, collapsed), None);
+        assert_eq!(fold.sync(550.0, collapsed), None);
+
+        let update = fold.sync(315.5, collapsed);
+        assert_eq!(
+            update,
+            Some(FoldUpdate {
+                collapsed: true,
+                animate: true,
+            })
+        );
+        collapsed = update.unwrap().collapsed;
+
+        assert_eq!(fold.sync(300.0, collapsed), None);
+
+        let update = fold.sync(480.0, collapsed);
+        assert_eq!(
+            update,
+            Some(FoldUpdate {
+                collapsed: false,
+                animate: true,
+            })
+        );
+    }
+
+    #[test]
+    fn initial_narrow_layout_folds_without_animation() {
+        let mut fold = AutoFold::default();
+        assert_eq!(
+            fold.sync(315.5, false),
+            Some(FoldUpdate {
+                collapsed: true,
+                animate: false,
+            })
+        );
+    }
+
+    #[test]
+    fn manual_toggle_overrides_auto_fold_until_crossing_threshold_again() {
+        let mut fold = AutoFold::default();
+        let mut collapsed = false;
+
+        // Manual collapse while wide stays collapsed after a narrow -> wide round trip.
+        assert_eq!(fold.sync(550.0, collapsed), None);
+        collapsed = fold.manual_toggle(collapsed);
+        assert!(collapsed);
+        assert_eq!(fold.sync(315.5, collapsed), None);
+        assert_eq!(fold.sync(550.0, collapsed), None);
+
+        // Manual expand while narrow stays expanded while resizing inside the narrow range.
+        collapsed = fold.manual_toggle(collapsed);
+        assert!(!collapsed);
+        let update = fold.sync(315.5, collapsed).unwrap();
+        collapsed = update.collapsed;
+        assert!(collapsed);
+        collapsed = fold.manual_toggle(collapsed);
+        assert!(!collapsed);
+        assert_eq!(fold.sync(280.0, collapsed), None);
+        assert_eq!(fold.sync(550.0, collapsed), None);
+        assert_eq!(
+            fold.sync(315.5, collapsed),
+            Some(FoldUpdate {
+                collapsed: true,
+                animate: true,
+            })
+        );
     }
 }

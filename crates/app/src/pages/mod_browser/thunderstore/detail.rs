@@ -4,7 +4,7 @@ use cuprum_core::thunderstore::Version;
 use nsh_core::prelude::*;
 
 use crate::app_state::{RemoteRow, Ui};
-use crate::components::{action_menu, action_menu_item, pix, primary_button, scaled};
+use crate::components::{action_menu, action_menu_item, pix, primary_button, scaled, wrap_row};
 use crate::palette::*;
 
 use super::super::cover::catalogue_cover;
@@ -68,28 +68,29 @@ fn summary(
             &z,
         ))
         .child(
-            view()
-                .flex_row()
-                .items_center()
-                .flex_wrap()
-                .gap(scaled(&z, 8.0))
-                .child(pix(
-                    move || {
-                        item.with(|row| {
-                            row.thunderstore
-                                .as_ref()
-                                .map(|p| p.owner.clone())
-                                .unwrap_or_default()
-                        })
-                    },
-                    11.0,
-                    TEXT_MUTED,
-                    &z,
-                ))
+            wrap_row(&z, 8.0)
+                .child(
+                    pix(
+                        move || {
+                            item.with(|row| {
+                                row.thunderstore
+                                    .as_ref()
+                                    .map(|p| p.owner.clone())
+                                    .unwrap_or_default()
+                            })
+                        },
+                        11.0,
+                        TEXT_MUTED,
+                        &z,
+                    )
+                    .max_w(percentage(1.0)),
+                )
                 .child(install_status(&z, item))
                 .child(when(
                     move || item.with(RemoteRow::deprecated),
-                    move || pix(move || t!("remote.deprecated"), 11.0, WARN, &z),
+                    move || {
+                        pix(move || t!("remote.deprecated"), 11.0, WARN, &z).max_w(percentage(1.0))
+                    },
                 )),
         )
         .child(version_actions(ui, item, chosen, version));

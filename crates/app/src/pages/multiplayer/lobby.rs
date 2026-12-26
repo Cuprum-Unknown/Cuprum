@@ -13,8 +13,16 @@ pub(super) fn forms(ui: &Ui) -> View {
         .flex_row()
         .flex_wrap()
         .gap(scaled(&z, 12.0))
-        .child(host_card(ui).min_w(scaled(&z, 220.0)))
-        .child(join_card(ui).min_w(scaled(&z, 220.0)))
+        .child(
+            host_card(ui)
+                .basis(scaled(&z, 220.0))
+                .max_w(percentage(1.0)),
+        )
+        .child(
+            join_card(ui)
+                .basis(scaled(&z, 220.0))
+                .max_w(percentage(1.0)),
+        )
 }
 
 pub(super) fn lobby_card(z: Signal<u8>, title: &'static str, accent: ColorRole) -> View {
@@ -161,6 +169,7 @@ fn port_input(z: &Signal<u8>, draft: Signal<String>) -> impl IntoElement {
         .value(draft)
         .placeholder(DEFAULT_GAME_PORT.to_string())
         .w(scaled(z, 90.0))
+        .max_w(percentage(1.0))
         .on_change(move |text: &str| draft.set(text.to_owned()))
 }
 

@@ -9,7 +9,7 @@ use super::connection::{state_color, state_label};
 use super::game::game_section;
 use super::lobby::lobby_card;
 use crate::app_state::{MultiplayerUi, Ui};
-use crate::components::{button, copy_button, danger_button, pix, pix_c, scaled};
+use crate::components::{button, copy_button, danger_button, pix, pix_c, scaled, wrap_row};
 use crate::palette::*;
 
 pub(super) fn room_card(ui: &Ui) -> View {
@@ -24,12 +24,11 @@ pub(super) fn room_card(ui: &Ui) -> View {
     });
     lobby_card(z, "multiplayer.room_panel", ACCENT)
         .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(scaled(&z, 8.0))
+            wrap_row(&z, 8.0)
                 .child(pix(move || t!("multiplayer.role"), 10.0, TEXT_DIM, &z))
-                .child(pix(move || role_label(mp.role.get()), 12.0, TEXT, &z)),
+                .child(
+                    pix(move || role_label(mp.role.get()), 12.0, TEXT, &z).max_w(percentage(1.0)),
+                ),
         )
         .child(when(
             move || mp.role.get() == RoomRole::Host,
@@ -92,13 +91,9 @@ pub(super) fn room_card(ui: &Ui) -> View {
 }
 
 fn room_code_row(z: &Signal<u8>, mp: MultiplayerUi) -> View {
-    view()
-        .flex_row()
-        .items_center()
-        .gap(scaled(z, 10.0))
-        .flex_wrap()
+    wrap_row(z, 10.0)
         .child(pix(move || t!("multiplayer.code"), 10.0, TEXT_DIM, z))
-        .child(pix(move || mp.room.get(), 22.0, REQUEST, z))
+        .child(pix(move || mp.room.get(), 22.0, REQUEST, z).max_w(percentage(1.0)))
         .child(copy_button(z, "multiplayer.copy", move || {
             let code = mp.room.get();
             (!code.is_empty()).then_some(code)
@@ -114,9 +109,7 @@ fn leave_confirm(confirm_ui: &Ui, cancel_ui: &Ui) -> View {
         .gap(scaled(&z, 8.0))
         .child(pix(move || t!("multiplayer.leave_warning"), 11.0, WARN, &z))
         .child(
-            view()
-                .flex_row()
-                .gap(scaled(&z, 8.0))
+            wrap_row(&z, 8.0)
                 .child(danger_button(
                     &z,
                     move || t!("multiplayer.leave_confirm"),
@@ -140,12 +133,9 @@ fn peer_row(ui: &Ui, member: &EasyTierMember) -> View {
         .map(|address| address.to_string())
         .unwrap_or_default();
     let local = member.is_local;
-    view()
-        .flex_row()
-        .items_center()
-        .gap(scaled(&z, 8.0))
-        .child(pix(name, 11.0, TEXT, &z))
-        .child(pix(address, 11.0, TEXT_MUTED, &z))
+    wrap_row(&z, 8.0)
+        .child(pix(name, 11.0, TEXT, &z).max_w(percentage(1.0)))
+        .child(pix(address, 11.0, TEXT_MUTED, &z).max_w(percentage(1.0)))
         .child(when(local, move || {
             pix(move || t!("multiplayer.peer_local"), 10.0, ACCENT, &z)
         }))

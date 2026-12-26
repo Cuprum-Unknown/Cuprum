@@ -1,5 +1,5 @@
 use crate::app_state::{CATALOGUE_PAGE_SIZE, CurPackageState, Ui, catalogue_page_count};
-use crate::components::{button, choice_button, pix, scaled};
+use crate::components::{button, choice_button, pix, scaled, wrap_row};
 use crate::palette::{DANGER, TEXT, TEXT_MUTED};
 use cuprum_core::cur::{Catalog, Category, Index, Release, Summary};
 use cuprum_core::version::HubVersion;
@@ -55,19 +55,11 @@ fn catalogue_header(ui: &Ui, help_open: Signal<bool>) -> View {
     let z = ui.zoom;
     let refresh = ui.clone();
     let busy = ui.cur_refreshing;
-    view()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
+    wrap_row(&z, 8.0)
         .justify_between()
-        .gap(scaled(&z, 8.0))
-        .child(pix(move || t!("cur.registry"), 12.0, TEXT, &z))
+        .child(pix(move || t!("cur.registry"), 12.0, TEXT, &z).max_w(percentage(1.0)))
         .child(
-            view()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap(scaled(&z, 8.0))
+            wrap_row(&z, 8.0)
                 .child(dynamic(move || {
                     let refresh = refresh.clone();
                     let refreshing = busy.get();
@@ -188,14 +180,13 @@ fn package_row(ui: &Ui, catalog: Arc<Catalog>, summary: Summary) -> View {
         .flex_col()
         .gap(scaled(&z, 4.0))
         .child(
-            view()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap(scaled(&z, 8.0))
+            wrap_row(&z, 8.0)
                 .child(
                     view()
                         .flex_1()
+                        .basis(scaled(&z, 140.0))
+                        .min_w(px(0.0))
+                        .max_w(percentage(1.0))
                         .flex_col()
                         .child(pix(move || title.clone(), 12.0, TEXT, &z))
                         .child(pix(
@@ -325,14 +316,13 @@ fn version_row(ui: &Ui, catalog: Arc<Catalog>, release: &Release) -> View {
         .flex_col()
         .gap(scaled(&z, 4.0))
         .child(
-            view()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap(scaled(&z, 8.0))
+            wrap_row(&z, 8.0)
                 .child(
                     view()
                         .flex_1()
+                        .basis(scaled(&z, 140.0))
+                        .min_w(px(0.0))
+                        .max_w(percentage(1.0))
                         .flex_col()
                         .child(pix(move || title.clone(), 12.0, TEXT, &z))
                         .child(pix(move || attribution.clone(), 12.0, TEXT_MUTED, &z)),

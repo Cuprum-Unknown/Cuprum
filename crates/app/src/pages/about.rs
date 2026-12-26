@@ -3,7 +3,7 @@
 use nsh_core::prelude::*;
 
 use crate::app_state::Ui;
-use crate::components::{button, panel, pix, rise_in, scaled};
+use crate::components::{button, panel, pix, rise_in, scaled, wrap_row};
 use crate::palette::*;
 
 mod echo_cave;
@@ -26,19 +26,13 @@ pub fn about(ui: &Ui) -> impl IntoElement {
                 .flex_col()
                 .gap(scaled(&z, 12.0))
                 .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(scaled(&z, 10.0))
-                        .child(pix(move || t!("app.name"), 18.0, ACCENT, &z))
+                    wrap_row(&z, 10.0)
+                        .child(pix(move || t!("app.name"), 18.0, ACCENT, &z).max_w(percentage(1.0)))
                         .child(pix(version, 11.0, TEXT_DIM, &z)),
                 )
                 .child(pix(move || t!("about.tagline"), 12.0, TEXT_MUTED, &z))
                 .child(
-                    view()
-                        .flex_row()
-                        .flex_wrap()
-                        .gap(scaled(&z, 8.0))
+                    wrap_row(&z, 8.0)
                         .child(link_button(ui, "about.repository", REPOSITORY, &z))
                         .child(link_button(ui, "about.report_issues", ISSUES, &z))
                         .child(link_button(ui, "about.license_link", LICENSE, &z)),

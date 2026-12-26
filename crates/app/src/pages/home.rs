@@ -2,7 +2,7 @@
 
 use super::settings::game_folder_path;
 use crate::app_state::Ui;
-use crate::components::{button, fade_in, pix, pix_c, pixel_icon, rise_in, scaled};
+use crate::components::{button, fade_in, pix, pix_c, pixel_icon, rise_in, scaled, wrap_row};
 use crate::palette::*;
 use crate::shell::nav;
 use cuprum_core::install::Status as BepInExStatus;
@@ -93,13 +93,29 @@ fn game_panel(ui: &Ui) -> View {
     let bridge = ui.bridge;
     let launch = ui.clone();
     let configure = ui.clone();
+    let multiplayer = ui.clone();
     let configured = move || !settings.get().game_path.trim().is_empty();
-    view()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
+    let running = move || bridge.get().game_running;
+    game_panel_view(
+        z,
+        configured,
+        running,
+        move || launch.launch_game(),
+        move || configure.page.set(nav::SETTINGS),
+        move || multiplayer.page.set(nav::MULTIPLAYER),
+    )
+}
+
+fn game_panel_view(
+    z: Signal<u8>,
+    configured: impl Fn() -> bool + Copy + 'static,
+    running: impl Fn() -> bool + Copy + 'static,
+    on_launch: impl Fn() + Clone + 'static,
+    on_configure: impl Fn() + Clone + 'static,
+    on_multiplayer: impl Fn() + 'static,
+) -> View {
+    wrap_row(&z, 12.0)
         .justify_between()
-        .gap(scaled(&z, 12.0))
         .p(scaled(&z, 16.0))
         .bg(theme_color(SURFACE_RAISED))
         .border(scaled(&z, 1.0))
@@ -110,11 +126,12 @@ fn game_panel(ui: &Ui) -> View {
             view()
                 .flex_col()
                 .min_w(px(0.0))
+                .max_w(percentage(1.0))
                 .gap(scaled(&z, 6.0))
                 .child(pix(move || t!("app.game"), 20.0, TEXT, &z))
                 .child(pix_c(
                     move || {
-                        if bridge.get().game_running {
+                        if running() {
                             t!("home.game_running")
                         } else if configured() {
                             t!("home.game_configured")
@@ -124,7 +141,7 @@ fn game_panel(ui: &Ui) -> View {
                     },
                     11.0,
                     theme_color_with(move || {
-                        if bridge.get().game_running {
+                        if running() {
                             ACCENT
                         } else if configured() {
                             TEXT_MUTED
@@ -136,33 +153,31 @@ fn game_panel(ui: &Ui) -> View {
                 )),
         )
         .child(
-            view()
-                .flex_row()
-                .flex_wrap()
-                .gap(scaled(&z, 8.0))
+            wrap_row(&z, 8.0)
                 .child(when(
-                    move || configured() && !bridge.get().game_running,
+                    move || configured() && !running(),
                     move || {
-                        let launch = launch.clone();
-                        button(
-                            &z,
-                            move || t!("topbar.launch"),
-                            true,
-                            move || launch.launch_game(),
-                        )
-                        .bg(theme_color(ACCENT_SURFACE))
-                        .border_color(theme_color(ACCENT))
-                    },
-                ))
-                .child(when(
-                    move || !configured() && !bridge.get().game_running,
-                    move || {
-                        page_button(&configure, nav::SETTINGS, "home.configure_game")
+                        let on_launch = on_launch.clone();
+                        button(&z, move || t!("topbar.launch"), true, on_launch)
                             .bg(theme_color(ACCENT_SURFACE))
                             .border_color(theme_color(ACCENT))
                     },
                 ))
-                .child(page_button(ui, nav::MULTIPLAYER, "nav.multiplayer")),
+                .child(when(
+                    move || !configured() && !running(),
+                    move || {
+                        let on_configure = on_configure.clone();
+                        button(&z, move || t!("home.configure_game"), true, on_configure)
+                            .bg(theme_color(ACCENT_SURFACE))
+                            .border_color(theme_color(ACCENT))
+                    },
+                ))
+                .child(button(
+                    &z,
+                    move || t!("nav.multiplayer"),
+                    true,
+                    on_multiplayer,
+                )),
         )
 }
 
@@ -193,7 +208,12 @@ fn tile(
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .child(pix(move || t!(tag), 11.0, TEXT_MUTED, &z))
+                .gap(scaled(&z, 6.0))
+                .child(
+                    pix(move || t!(tag), 11.0, TEXT_MUTED, &z)
+                        .flex_1()
+                        .min_w(px(0.0)),
+                )
                 .child(
                     pixel_icon(GRIP, theme_color(TEXT_DIM), &z)
                         .cursor(Cursor::Grab)
@@ -495,6 +515,58 @@ mod tests {
             Point::new(px(x), px(y)),
             Size::new(px(120.0), px(70.0)),
         ))
+    }
+
+    #[component]
+    fn NarrowGamePanelProbe() -> impl IntoElement {
+        let z = signal(2u8);
+        view().flex_col().size_full().child(game_panel_view(
+            z,
+            || true,
+            || false,
+            || {},
+            || {},
+            || {},
+        ))
+    }
+
+    #[test]
+    fn game_panel_keeps_title_and_actions_inside_narrow_card() {
+        use nsh_core::{MountItem, NodeId};
+        use std::collections::HashMap;
+
+        let mut core = nsh_core::Core::new(nsh_core::ApproxTextEngine, size(px(231.0), px(600.0)));
+        core.set_environment(Default::default());
+        core.mount_root(&nsh_core::element::Root::of::<NarrowGamePanelProbe>());
+        let batch = core.commit().expect("game panel layout batch");
+        let mut parents: HashMap<NodeId, NodeId> = HashMap::new();
+        let mut frames: HashMap<NodeId, Bounds<Points>> = HashMap::new();
+        for item in batch.items {
+            match item {
+                MountItem::Insert { parent, child, .. } => {
+                    parents.insert(child, parent);
+                }
+                MountItem::Frame { id, frame } => {
+                    frames.insert(id, frame);
+                }
+                _ => {}
+            }
+        }
+        assert!(!frames.is_empty());
+        for (&child, &parent) in &parents {
+            let (Some(child_frame), Some(parent_frame)) = (frames.get(&child), frames.get(&parent))
+            else {
+                continue;
+            };
+            let right = child_frame.origin.x.0 + child_frame.size.width.0;
+            assert!(
+                right <= parent_frame.size.width.0 + 0.5,
+                "game_panel child {child:?} (x={}, w={}) overflowed parent {parent:?} width {}",
+                child_frame.origin.x.0,
+                child_frame.size.width.0,
+                parent_frame.size.width.0,
+            );
+        }
     }
 
     #[test]

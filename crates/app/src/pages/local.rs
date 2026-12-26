@@ -2,7 +2,7 @@
 
 use super::bepinex::{bepinex_missing, bepinex_progress, start_bepinex};
 use crate::app_state::{LocalModRow, Ui};
-use crate::components::{button, focus_ring, pix, rise_in, scaled};
+use crate::components::{button, focus_ring, pix, rise_in, scaled, wrap_row};
 use crate::i18n;
 use crate::palette::*;
 use crate::shell::keyboard::{Area, FocusItem, Keyboard};
@@ -277,7 +277,9 @@ fn mod_row(
     let (status_key, color) = update_status(row);
     let mut identity = view()
         .flex_1()
-        .min_w(scaled(z, 120.0))
+        .basis(scaled(z, 120.0))
+        .min_w(px(0.0))
+        .max_w(percentage(1.0))
         .flex_row()
         .items_center()
         .gap(scaled(z, 5.0))
@@ -361,13 +363,9 @@ fn mod_row(
         .py(scaled(z, 5.))
         .hover(|s| s.bg(theme_color(SURFACE_RAISED)))
         .child(
-            view()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap(scaled(z, 8.0))
+            wrap_row(z, 8.0)
                 .child(identity)
-                .child(pix(move || t!(status_key), 10.0, color, z))
+                .child(pix(move || t!(status_key), 10.0, color, z).max_w(percentage(1.0)))
                 .child(row_actions(
                     z,
                     row,

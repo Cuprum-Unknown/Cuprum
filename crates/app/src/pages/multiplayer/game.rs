@@ -8,7 +8,7 @@ use crate::app_state::{
     GamePhase, HOST_ADDRESS, MpBusy, MultiplayerUi, Ui, bridge_color, bridge_text, detected_port,
     game_address, game_status_key,
 };
-use crate::components::{button, copy_button, pix, pix_c, scaled};
+use crate::components::{button, copy_button, pix, pix_c, scaled, wrap_row};
 use crate::palette::*;
 
 pub(super) fn bridge_bar(ui: &Ui) -> View {
@@ -22,18 +22,15 @@ pub(super) fn bridge_bar(ui: &Ui) -> View {
         .border_t(scaled(&z, 1.0))
         .border_t_color(theme_color(BORDER_DIM))
         .child(
-            view()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap(scaled(&z, 12.0))
-                .child(bridge_control(ui))
-                .child(pix_c(
+            wrap_row(&z, 12.0).child(bridge_control(ui)).child(
+                pix_c(
                     move || bridge_text(bridge.get()),
                     10.0,
                     theme_color_with(move || bridge_color(&bridge.get())),
                     &z,
-                )),
+                )
+                .max_w(percentage(1.0)),
+            ),
         )
         .child(when(
             move || !bridge.get().game_running,
@@ -53,29 +50,31 @@ fn bridge_control(ui: &Ui) -> View {
     let bridge = ui.bridge;
     let toggle_ui = ui.clone();
     let mp = ui.mp;
-    view()
-        .flex_row()
-        .items_center()
-        .flex_wrap()
-        .gap(scaled(&z, 8.0))
-        .child(pix(
-            move || t!("multiplayer.bridge_control"),
-            10.0,
-            TEXT_MUTED,
-            &z,
-        ))
-        .child(pix(
-            move || {
-                if bridge.get().control {
-                    t!("multiplayer.bridge_control_on")
-                } else {
-                    t!("multiplayer.bridge_control_off")
-                }
-            },
-            11.0,
-            TEXT,
-            &z,
-        ))
+    wrap_row(&z, 8.0)
+        .child(
+            pix(
+                move || t!("multiplayer.bridge_control"),
+                10.0,
+                TEXT_MUTED,
+                &z,
+            )
+            .max_w(percentage(1.0)),
+        )
+        .child(
+            pix(
+                move || {
+                    if bridge.get().control {
+                        t!("multiplayer.bridge_control_on")
+                    } else {
+                        t!("multiplayer.bridge_control_off")
+                    }
+                },
+                11.0,
+                TEXT,
+                &z,
+            )
+            .max_w(percentage(1.0)),
+        )
         .child(
             when(
                 move || !mp.is_busy(),
@@ -206,22 +205,22 @@ fn game_address_row(ui: &Ui) -> View {
     let z = ui.zoom;
     let mp = ui.mp;
     let bridge = ui.bridge;
-    view()
-        .flex_row()
-        .items_center()
-        .gap(scaled(&z, 8.0))
+    wrap_row(&z, 8.0)
         .child(pix(
             move || t!("multiplayer.game_address"),
             10.0,
             TEXT_DIM,
             &z,
         ))
-        .child(pix(
-            move || room_game_address(mp, &bridge.get()).unwrap_or_default(),
-            13.0,
-            ACCENT,
-            &z,
-        ))
+        .child(
+            pix(
+                move || room_game_address(mp, &bridge.get()).unwrap_or_default(),
+                13.0,
+                ACCENT,
+                &z,
+            )
+            .max_w(percentage(1.0)),
+        )
         .child(copy_button(&z, "multiplayer.copy", move || {
             room_game_address(mp, &bridge.get())
         }))
@@ -300,9 +299,7 @@ fn game_confirm(ui: &Ui) -> View {
             &z,
         ))
         .child(
-            view()
-                .flex_row()
-                .gap(scaled(&z, 8.0))
+            wrap_row(&z, 8.0)
                 .child(button(
                     &z,
                     move || t!("multiplayer.game_confirm"),

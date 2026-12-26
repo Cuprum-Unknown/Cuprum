@@ -13,7 +13,9 @@ use nsh_core::EllipsizeMode;
 use nsh_core::prelude::*;
 
 use crate::app_state::Ui;
-use crate::components::{ChoiceStyle, button, pix, rise_in, scaled, styled_choice, text_input};
+use crate::components::{
+    ChoiceStyle, button, pix, rise_in, scaled, styled_choice, text_input, wrap_row,
+};
 use crate::palette::*;
 
 type Category = (&'static str, fn(&Ui) -> View);
@@ -58,7 +60,7 @@ pub fn settings(ui: &Ui) -> impl IntoElement {
         .child(
             actions(&z)
                 .justify_between()
-                .child(pix(move || t!("panel.settings"), 18.0, TEXT, &z))
+                .child(pix(move || t!("panel.settings"), 18.0, TEXT, &z).max_w(percentage(1.0)))
                 .child(logs_button(ui)),
         )
         .child(tabs)
@@ -103,11 +105,7 @@ fn section(z: &Signal<u8>) -> View {
 }
 
 fn actions(z: &Signal<u8>) -> View {
-    view()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .gap(scaled(z, 8.0))
+    wrap_row(z, 8.0)
 }
 
 fn settings_input(z: &Signal<u8>, draft: Signal<String>, masked: bool) -> Input {

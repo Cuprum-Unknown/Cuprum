@@ -159,6 +159,7 @@ pub fn panel(
     let z = *zoom;
     view()
         .flex_col()
+        .min_w(px(0.0))
         .bg(theme_color(SURFACE))
         .border(scaled(&z, 1.0))
         .border_color(theme_color(BORDER_DIM))
@@ -176,11 +177,30 @@ pub fn panel(
                     view()
                         .w(scaled(&z, 3.))
                         .h(scaled(&z, 10.))
+                        .flex_shrink_0()
                         .bg(theme_color(ACCENT)),
                 )
-                .child(pix(title, 12., TEXT, &z).flex_1()),
+                .child(pix(title, 12., TEXT, &z).flex_1().min_w(px(0.0))),
         )
-        .child(view().flex_col().flex_1().p(scaled(&z, 9.0)).child(body))
+        .child(
+            view()
+                .flex_col()
+                .flex_1()
+                .min_w(px(0.0))
+                .p(scaled(&z, 9.0))
+                .child(body),
+        )
+}
+
+/// Wrapping horizontal row bounded to its parent width so nested rows still wrap
+/// under NSH's `flex_shrink: 0` default.
+pub fn wrap_row(zoom: &Signal<u8>, gap: f32) -> View {
+    view()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(scaled(zoom, gap))
+        .max_w(percentage(1.0))
 }
 
 pub fn confirmation_dialog(
@@ -233,6 +253,7 @@ fn button_frame(z: &Signal<u8>, label: Text) -> Text {
         .bg(theme_color_with(control_surface))
         .border(scaled(z, 1.0))
         .flex_shrink_0()
+        .max_w(percentage(1.0))
 }
 
 pub fn action_menu(z: &Signal<u8>, label: impl IntoReactive<SharedString>) -> MenuElement {
@@ -474,6 +495,126 @@ pub fn spinner(zoom: &Signal<u8>) -> View {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nsh_core::{MountItem, NodeId};
+    use std::collections::HashMap;
+
+    fn assert_no_horizontal_overflow(
+        root: &nsh_core::element::Root,
+        viewport_w: f32,
+        viewport_h: f32,
+    ) {
+        let mut core = nsh_core::Core::new(
+            nsh_core::ApproxTextEngine,
+            size(px(viewport_w), px(viewport_h)),
+        );
+        core.mount_root(root);
+        let batch = core.commit().expect("initial mount batch");
+        let mut parents: HashMap<NodeId, NodeId> = HashMap::new();
+        let mut frames: HashMap<NodeId, Bounds<Points>> = HashMap::new();
+        for item in batch.items {
+            match item {
+                MountItem::Insert { parent, child, .. } => {
+                    parents.insert(child, parent);
+                }
+                MountItem::Frame { id, frame } => {
+                    frames.insert(id, frame);
+                }
+                MountItem::Overflow {
+                    id,
+                    extent: Some(extent),
+                } => {
+                    if let Some(frame) = frames.get(&id) {
+                        assert!(
+                            extent.origin.x.0 >= -0.5
+                                && extent.origin.x.0 + extent.size.width.0
+                                    <= frame.size.width.0 + 0.5,
+                            "node {id:?} overflowed horizontally: extent={extent:?}, frame={frame:?}"
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert!(!frames.is_empty(), "expected laid out frames");
+        let mut checked = 0usize;
+        for (&child, &parent) in &parents {
+            let (Some(child_frame), Some(parent_frame)) = (frames.get(&child), frames.get(&parent))
+            else {
+                continue;
+            };
+            checked += 1;
+            let right = child_frame.origin.x.0 + child_frame.size.width.0;
+            assert!(
+                right <= parent_frame.size.width.0 + 0.5,
+                "child {child:?} (x={}, w={}) exceeded parent {parent:?} width {}",
+                child_frame.origin.x.0,
+                child_frame.size.width.0,
+                parent_frame.size.width.0,
+            );
+        }
+        assert!(checked > 0, "expected parent-child pairs to verify");
+    }
+
+    #[component]
+    fn NarrowWrapProbe() -> impl IntoElement {
+        let z = signal(2u8);
+        view()
+            .flex_col()
+            .size_full()
+            .gap(scaled(&z, 8.0))
+            .child(
+                wrap_row(&z, 12.0)
+                    .justify_between()
+                    .p(scaled(&z, 16.0))
+                    .child(
+                        view()
+                            .flex_col()
+                            .min_w(px(0.0))
+                            .max_w(percentage(1.0))
+                            .child(pix("Casualties: Unknown", 20.0, TEXT, &z))
+                            .child(pix("Game folder configured.", 11.0, TEXT_MUTED, &z)),
+                    )
+                    .child(
+                        wrap_row(&z, 8.0)
+                            .child(button(&z, "Launch Game", true, || {}))
+                            .child(button(&z, "Multiplayer", true, || {})),
+                    ),
+            )
+            .child(
+                view()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap(scaled(&z, 12.0))
+                    .child(
+                        view()
+                            .flex_col()
+                            .flex_1()
+                            .basis(scaled(&z, 220.0))
+                            .min_w(px(0.0))
+                            .max_w(percentage(1.0))
+                            .p(scaled(&z, 12.0))
+                            .child(button(&z, "Create a very long host button", true, || {})),
+                    )
+                    .child(
+                        view()
+                            .flex_col()
+                            .flex_1()
+                            .basis(scaled(&z, 220.0))
+                            .min_w(px(0.0))
+                            .max_w(percentage(1.0))
+                            .p(scaled(&z, 12.0))
+                            .child(button(&z, "Join room", true, || {})),
+                    ),
+            )
+    }
+
+    #[test]
+    fn wrap_row_buttons_and_basis_cards_stay_within_narrow_viewports() {
+        let root = nsh_core::element::Root::of::<NarrowWrapProbe>();
+        assert_no_horizontal_overflow(&root, 231.0, 600.0);
+        assert_no_horizontal_overflow(&root, 140.0, 600.0);
+        assert_no_horizontal_overflow(&root, 800.0, 600.0);
+    }
 
     #[test]
     fn patina_distinguishes_settings_from_plain_tabs() {

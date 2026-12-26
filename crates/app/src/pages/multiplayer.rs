@@ -14,7 +14,7 @@ use self::game::bridge_bar;
 use self::lobby::forms;
 use self::room::room_card;
 use crate::app_state::Ui;
-use crate::components::{button, pix, rise_in, scaled};
+use crate::components::{button, pix, rise_in, scaled, wrap_row};
 use crate::palette::*;
 use crate::shell::nav;
 
@@ -37,12 +37,11 @@ pub fn multiplayer(ui: &Ui) -> impl IntoElement {
             move || !mp.core_ready.get() && !mp.running(),
             move || {
                 let ui = setup_ui.clone();
-                view()
-                    .flex_row()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(scaled(&z, 8.0))
-                    .child(pix(move || t!("multiplayer.core_required"), 12.0, WARN, &z))
+                wrap_row(&z, 8.0)
+                    .child(
+                        pix(move || t!("multiplayer.core_required"), 12.0, WARN, &z)
+                            .max_w(percentage(1.0)),
+                    )
                     .child(button(
                         &z,
                         move || t!("multiplayer.open_settings"),
@@ -57,17 +56,11 @@ pub fn multiplayer(ui: &Ui) -> impl IntoElement {
         .child(when(
             move || !mp.running() && !mp.elevated.get(),
             move || {
-                view()
-                    .flex_row()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(scaled(&z, 8.0))
-                    .child(pix(
-                        move || t!("multiplayer.state_elevation"),
-                        11.0,
-                        WARN,
-                        &z,
-                    ))
+                wrap_row(&z, 8.0)
+                    .child(
+                        pix(move || t!("multiplayer.state_elevation"), 11.0, WARN, &z)
+                            .max_w(percentage(1.0)),
+                    )
                     .child(issue_button(&permission_ui, "multiplayer-permission"))
             },
         ))

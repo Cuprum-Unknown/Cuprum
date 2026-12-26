@@ -2,7 +2,7 @@
 
 use super::cupkg;
 use crate::app_state::{ProfileRow, Ui};
-use crate::components::{button, danger_button, panel, pix, rise_in, scaled, text_input};
+use crate::components::{button, danger_button, panel, pix, rise_in, scaled, text_input, wrap_row};
 use crate::palette::*;
 use crate::shell::nav;
 use nsh_core::prelude::*;
@@ -45,16 +45,17 @@ fn profile_panel(ui: &Ui) -> View {
             .flex_col()
             .gap(scaled(&z, 10.0))
             .child(
-                view()
-                    .flex_row()
-                    .items_center()
+                wrap_row(&z, 8.0)
                     .justify_between()
-                    .child(pix(
-                        move || t!("profiles.count", count = rows.get().len()),
-                        11.0,
-                        TEXT_MUTED,
-                        &z,
-                    ))
+                    .child(
+                        pix(
+                            move || t!("profiles.count", count = rows.get().len()),
+                            11.0,
+                            TEXT_MUTED,
+                            &z,
+                        )
+                        .max_w(percentage(1.0)),
+                    )
                     .child(button(
                         &z,
                         move || t!("common.refresh"),
@@ -114,22 +115,13 @@ fn profile_panel(ui: &Ui) -> View {
 fn setup_profile(ui: &Ui) -> View {
     let z = ui.zoom;
     let open = ui.clone();
-    view()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .gap(scaled(&z, 8.0))
+    wrap_row(&z, 8.0)
         .px(scaled(&z, 8.0))
         .py(scaled(&z, 8.0))
         .bg(theme_color(SURFACE_RAISED))
         .border(scaled(&z, 1.0))
         .border_color(theme_color(BORDER_DIM))
-        .child(pix(
-            move || t!("wizard.profile.later"),
-            11.0,
-            TEXT_MUTED,
-            &z,
-        ))
+        .child(pix(move || t!("wizard.profile.later"), 11.0, TEXT_MUTED, &z).max_w(percentage(1.0)))
         .child(button(
             &z,
             move || t!("wizard.profile.setup"),
@@ -172,18 +164,11 @@ fn profile_row(ui: &Ui, row: &ProfileRow) -> View {
         .border_b(scaled(&z, 1.0))
         .border_b_color(theme_color(BORDER_DIM))
         .child(
-            view()
-                .flex_row()
-                .items_center()
+            wrap_row(&z, 8.0)
                 .justify_between()
-                .flex_wrap()
-                .gap(scaled(&z, 8.0))
                 .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(scaled(&z, 8.0))
-                        .child(pix(name, 12.0, TEXT, &label_z))
+                    wrap_row(&z, 8.0)
+                        .child(pix(name, 12.0, TEXT, &label_z).max_w(percentage(1.0)))
                         .child(when(
                             move || active,
                             move || pix(move || t!("profiles.active"), 10.0, ACCENT, &z),
@@ -196,11 +181,7 @@ fn profile_row(ui: &Ui, row: &ProfileRow) -> View {
                         )),
                 )
                 .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(scaled(&z, 8.0))
-                        .flex_wrap()
+                    wrap_row(&z, 8.0)
                         .child(cupkg::export(ui, &row.name))
                         .child(button(
                             &z,
@@ -270,9 +251,7 @@ fn apply_confirm_block(ui: &Ui, name: &str) -> View {
             &z,
         ))
         .child(
-            view()
-                .flex_row()
-                .gap(scaled(&z, 8.0))
+            wrap_row(&z, 8.0)
                 .child(danger_button(
                     &z,
                     move || t!("profiles.apply"),
@@ -303,9 +282,7 @@ fn remove_confirm_block(ui: &Ui, name: &str) -> View {
             &z,
         ))
         .child(
-            view()
-                .flex_row()
-                .gap(scaled(&z, 8.0))
+            wrap_row(&z, 8.0)
                 .child(danger_button(
                     &z,
                     move || t!("common.delete"),
@@ -343,9 +320,7 @@ fn rename_block(ui: &Ui, name: &str) -> View {
                 .placeholder(move || t!("profiles.name_placeholder")),
         )
         .child(
-            view()
-                .flex_row()
-                .gap(scaled(&z, 8.0))
+            wrap_row(&z, 8.0)
                 .child(button(
                     &z,
                     move || t!("profiles.rename"),
@@ -379,9 +354,7 @@ fn create_block(ui: &Ui) -> View {
                 .placeholder(move || t!("profiles.name_placeholder")),
         )
         .child(
-            view()
-                .flex_row()
-                .gap(scaled(&z, 8.0))
+            wrap_row(&z, 8.0)
                 .child(button(
                     &z,
                     move || t!("profiles.create_snapshot"),
@@ -416,9 +389,7 @@ fn create_confirm_block(ui: &Ui) -> View {
             &z,
         ))
         .child(
-            view()
-                .flex_row()
-                .gap(scaled(&z, 8.0))
+            wrap_row(&z, 8.0)
                 .child(danger_button(
                     &z,
                     move || t!("profiles.overwrite"),

@@ -1,7 +1,9 @@
 //! BepInEx install and status overlay with its actions.
 
 use crate::app_state::Ui;
-use crate::components::{button, choice_button, confirmation_dialog, pix, pix_c, scaled, spinner};
+use crate::components::{
+    button, choice_button, confirmation_dialog, pix, pix_c, scaled, spinner, wrap_row,
+};
 use crate::palette::*;
 use crate::shell::nav;
 use cuprum_core::install::{Flavor, Mode};
@@ -28,10 +30,7 @@ pub fn bepinex_overlay(ui: &Ui) -> impl IntoElement {
                     &z,
                 ))
                 .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(scaled(&z, 8.0))
+                    wrap_row(&z, 8.0)
                         .child(
                             button(
                                 &z,
@@ -208,14 +207,11 @@ pub(super) fn bepinex_progress(z: &Signal<u8>, ui: &Ui) -> View {
     let text = ui.bepinex_status_text;
     let z_spinner = z;
     let z_text = z;
-    view()
-        .flex_row()
-        .items_center()
-        .gap(scaled(&z, 6.0))
+    wrap_row(&z, 6.0)
         .child(when(move || busy.get(), move || spinner(&z_spinner)))
         .child(when(
             move || !text.get().is_empty(),
-            move || pix(move || text.get(), 10.0, WARN, &z_text),
+            move || pix(move || text.get(), 10.0, WARN, &z_text).max_w(percentage(1.0)),
         ))
 }
 

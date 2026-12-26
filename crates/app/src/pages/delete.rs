@@ -1,7 +1,9 @@
 //! Delete confirmation overlay.
 
 use crate::app_state::Ui;
-use crate::components::{button, confirmation_dialog, danger_button, focus_ring, pix, scaled};
+use crate::components::{
+    button, confirmation_dialog, danger_button, focus_ring, pix, scaled, wrap_row,
+};
 use crate::palette::*;
 use crate::shell::keyboard::Keyboard;
 use nsh_core::prelude::*;
@@ -175,14 +177,7 @@ pub fn delete_overlay(ui: &Ui) -> impl IntoElement {
                             list
                         })),
                 )
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(scaled(&z, 8.0))
-                        .child(cancel)
-                        .child(confirm),
-                );
+                .child(wrap_row(&z, 8.0).child(cancel).child(confirm));
             let escape_ui = cancel_ui.clone();
             confirmation_dialog(&z, move || t!(title_key, name = title_name), body)
                 .on_open(move || cancel_ref.focus())

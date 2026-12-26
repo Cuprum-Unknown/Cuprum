@@ -1,7 +1,7 @@
 //! Shared retail translations, with an explicit per-file confirmation.
 use crate::{
     app_state::Ui,
-    components::{button, danger_button, focus_ring, panel, pix, rise_in, scaled},
+    components::{button, danger_button, focus_ring, panel, pix, rise_in, scaled, wrap_row},
     palette::*,
 };
 use cuprum_core::hub::{LanguageInfo, Localization, LocalizationPlan, LocalizationStatus};
@@ -32,11 +32,7 @@ pub fn localization(ui: &Ui) -> impl IntoElement {
 }
 
 fn actions(z: &Signal<u8>) -> View {
-    view()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .gap(scaled(z, 8.0))
+    wrap_row(z, 8.0)
 }
 
 fn content(ui: &Ui) -> View {
@@ -86,12 +82,15 @@ fn content(ui: &Ui) -> View {
             let shown = pack.clone();
             body = body.child(
                 actions(&z)
-                    .child(pix(
-                        format!("{} · {}", item.file, &item.sha256[..12]),
-                        12.0,
-                        TEXT,
-                        &z,
-                    ))
+                    .child(
+                        pix(
+                            format!("{} · {}", item.file, &item.sha256[..12]),
+                            12.0,
+                            TEXT,
+                            &z,
+                        )
+                        .max_w(percentage(1.0)),
+                    )
                     .child(button(
                         &z,
                         move || t!("lang.preview"),

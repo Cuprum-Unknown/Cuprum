@@ -226,7 +226,11 @@ fn card_description(z: &Signal<u8>, card: &TaskCard) -> View {
                 .items_center()
                 .gap(scaled(z, 5.0))
                 .child(spinner(z))
-                .child(pix(card.status.clone(), 9.0, TEXT_MUTED, z)),
+                .child(
+                    pix(card.status.clone(), 9.0, TEXT_MUTED, z)
+                        .flex_1()
+                        .min_w(px(0.0)),
+                ),
         );
     } else if !card.status.is_empty() {
         body = body.child(pix(card.status.clone(), 9.0, TEXT_MUTED, z));

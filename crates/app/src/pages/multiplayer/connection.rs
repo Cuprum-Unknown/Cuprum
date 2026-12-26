@@ -5,7 +5,7 @@ use cuprum_core::multiplayer::TunnelState;
 use nsh_core::prelude::*;
 
 use crate::app_state::{Ui, busy_key};
-use crate::components::{panel, pix, pix_c, scaled, spinner};
+use crate::components::{panel, pix, pix_c, scaled, spinner, wrap_row};
 use crate::palette::*;
 
 pub(super) fn status_card(ui: &Ui) -> View {
@@ -19,16 +19,16 @@ pub(super) fn status_card(ui: &Ui) -> View {
             .flex_col()
             .gap(scaled(&z, 8.0))
             .child(
-                view()
-                    .flex_row()
-                    .items_center()
-                    .gap(scaled(&z, 8.0))
-                    .child(pix_c(
-                        move || state_label(mp.state.get()),
-                        16.0,
-                        theme_color_with(move || state_color(mp.state.get())),
-                        &z,
-                    ))
+                wrap_row(&z, 8.0)
+                    .child(
+                        pix_c(
+                            move || state_label(mp.state.get()),
+                            16.0,
+                            theme_color_with(move || state_color(mp.state.get())),
+                            &z,
+                        )
+                        .max_w(percentage(1.0)),
+                    )
                     .child(when(move || mp.is_busy(), move || spinner(&z))),
             )
             .child(when(

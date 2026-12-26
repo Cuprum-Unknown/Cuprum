@@ -48,7 +48,10 @@ impl Controls {
                     .gap(scaled(&z, 6.0))
                     .child(when(
                         move || !self.compact.get(),
-                        move || pix(move || t!("nav.mod_browser"), 16.0, TEXT, &z),
+                        move || {
+                            pix(move || t!("nav.mod_browser"), 16.0, TEXT, &z)
+                                .max_w(percentage(1.0))
+                        },
                     ))
                     .child(choice_button(
                         &z,
@@ -101,7 +104,8 @@ impl Controls {
                         view()
                             .flex_row()
                             .flex_1()
-                            .min_w(scaled(&z, 142.0))
+                            .basis(scaled(&z, 142.0))
+                            .min_w(px(0.0))
                             .max_w(percentage(1.0))
                             .items_center()
                             .gap(scaled(&z, 4.0))

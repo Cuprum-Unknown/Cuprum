@@ -128,16 +128,12 @@ pub(super) fn toolbar(
         .pb(scaled(&z, 4.))
         .flex_shrink_0()
         .child(
-            view()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap(scaled(&z, 5.))
+            wrap_row(&z, 5.)
                 .element_ref(&keys.local.fallback)
                 .focusable(true)
                 .focus_visible(focus_ring(&z))
                 .label(move || t!("nav.local_mods"))
-                .child(pix(move || nav::title(nav::LOCAL), 14., TEXT, &z))
+                .child(pix(move || nav::title(nav::LOCAL), 14., TEXT, &z).max_w(percentage(1.0)))
                 .child(view().flex_1())
                 .child(import_button(&z, ui))
                 .child(when(
@@ -167,15 +163,13 @@ pub(super) fn toolbar(
                 )),
         )
         .child(
-            view()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap(scaled(&z, 5.))
+            wrap_row(&z, 5.)
                 .child(
                     text_input(&z)
                         .flex_1()
-                        .min_w(scaled(&z, 104.))
+                        .basis(scaled(&z, 104.))
+                        .min_w(px(0.0))
+                        .max_w(percentage(1.0))
                         .value(filters.query)
                         .placeholder(move || t!("local.search"))
                         .on_change(move |s: &str| filters.query.set(s.to_owned())),

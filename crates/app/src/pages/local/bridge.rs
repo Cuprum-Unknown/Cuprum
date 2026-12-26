@@ -7,7 +7,7 @@ use cuprum_core::hub::BridgeInstallStatus;
 use nsh_core::prelude::*;
 
 use crate::app_state::{LocalModRow, Ui, bridge_color, bridge_text};
-use crate::components::{button, pix, pix_c, scaled};
+use crate::components::{button, pix, pix_c, scaled, wrap_row};
 use crate::palette::*;
 
 pub(super) fn is_bridge_row(row: &LocalModRow, status: Option<&BridgeInstallStatus>) -> bool {
@@ -43,13 +43,12 @@ pub(super) fn bridge_section(z: &Signal<u8>, ui: &Ui) -> View {
         .border_l(scaled(&z, 2.0))
         .border_l_color(theme_color(LINK))
         .child(
-            view()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap(scaled(&z, 8.0))
-                .child(pix(move || t!("local.bridge_title"), 12.0, TEXT, &z))
-                .child(pix(move || t!("local.bridge_component"), 10.0, LINK, &z)),
+            wrap_row(&z, 8.0)
+                .child(pix(move || t!("local.bridge_title"), 12.0, TEXT, &z).max_w(percentage(1.0)))
+                .child(
+                    pix(move || t!("local.bridge_component"), 10.0, LINK, &z)
+                        .max_w(percentage(1.0)),
+                ),
         )
         .child(pix(move || install_state(&state), 11.0, TEXT, &z))
         .child(pix_c(

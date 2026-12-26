@@ -171,12 +171,15 @@ impl Selection {
                     }
                 },
             ))
-            .child(pix(
-                move || t!("local.selection", n = count(), total = total()),
-                11.,
-                TEXT,
-                &z,
-            ))
+            .child(
+                pix(
+                    move || t!("local.selection", n = count(), total = total()),
+                    11.,
+                    TEXT,
+                    &z,
+                )
+                .max_w(percentage(1.0)),
+            )
             .child(button(
                 &z,
                 move || t!("local.invert"),
@@ -195,11 +198,7 @@ impl Selection {
                 },
             ))
             .child(dynamic(move || {
-                let mut group = view()
-                    .flex_row()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(scaled(&z, 4.));
+                let mut group = wrap_row(&z, 4.);
                 if count() == 0 {
                     return group;
                 }

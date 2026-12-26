@@ -275,7 +275,11 @@ fn drawer_header(z: &Signal<u8>, ui: &Ui) -> View {
         .bg(theme_color(SURFACE_RAISED))
         .border_b(scaled(&z, 1.0))
         .border_b_color(theme_color(BORDER))
-        .child(pix(move || t!("task.title"), 12.0, TEXT, &z))
+        .child(
+            pix(move || t!("task.title"), 12.0, TEXT, &z)
+                .flex_1()
+                .min_w(px(0.0)),
+        )
         .child(
             button(
                 &z,

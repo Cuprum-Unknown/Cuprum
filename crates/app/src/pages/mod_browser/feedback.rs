@@ -1,6 +1,6 @@
 //! Catalogue and document failures keep diagnostics behind an explicit disclosure.
 
-use crate::components::{button, focus_ring, pix, scaled};
+use crate::components::{button, focus_ring, pix, scaled, wrap_row};
 use crate::palette::*;
 use nsh_core::prelude::*;
 
@@ -35,12 +35,7 @@ pub(super) fn failure(
     retry: Option<Text>,
 ) -> View {
     let expanded = signal(false);
-    let mut line = view()
-        .flex_row()
-        .items_center()
-        .flex_wrap()
-        .gap(scaled(&z, 6.0))
-        .child(pix(message, 11.0, WARN, &z));
+    let mut line = wrap_row(&z, 6.0).child(pix(message, 11.0, WARN, &z).max_w(percentage(1.0)));
     if let Some(retry) = retry {
         line = line.child(retry);
     }

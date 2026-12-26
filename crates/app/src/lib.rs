@@ -52,7 +52,11 @@ fn app_content() -> impl IntoElement {
     let mut root = view()
         .flex_col()
         .size_full()
-        .on_layout(move |bounds: &Bounds<Points>| window_width.set(bounds.size.width.0))
+        .on_layout(move |bounds: &Bounds<Points>| {
+            if window_width.get_untracked() != bounds.size.width.0 {
+                window_width.set(bounds.size.width.0);
+            }
+        })
         .bg(theme_color(BG))
         .child(shell::title_bar(&ui, window_width))
         .child(
@@ -61,7 +65,7 @@ fn app_content() -> impl IntoElement {
                     .flex_row()
                     .flex_1()
                     .min_h(px(0.0))
-                    .child(shell::sidebar(&shell_ui))
+                    .child(shell::sidebar(&shell_ui, window_width))
                     .child(view().flex_col().flex_1().child(shell::content(&shell_ui)))
                     .child(shell::notice_toast(&shell_ui))
             }),

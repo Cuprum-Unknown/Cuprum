@@ -1,5 +1,5 @@
 use crate::app_state::{LocalModRow, Ui};
-use crate::components::{action_menu, action_menu_item as menu_item_style, button, pix, scaled};
+use crate::components::{action_menu, action_menu_item as menu_item_style, button, pix, wrap_row};
 use crate::palette::*;
 use crate::shell::keyboard::Keyboard;
 use nsh_base::{MenuEvent, OpenChangeReason};
@@ -57,11 +57,7 @@ pub(super) fn row_actions(
     let locked_row = row.clone();
     let z = *z;
     let ui = ui.clone();
-    view()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .gap(scaled(&z, 6.0))
+    wrap_row(&z, 6.0)
         .child(
             when(
                 move || watch.mod_files_busy(),
@@ -77,11 +73,7 @@ pub(super) fn row_actions(
 }
 
 fn mod_buttons(z: &Signal<u8>, row: &LocalModRow, ui: &Ui, enabled: bool) -> View {
-    let mut buttons = view()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .gap(scaled(z, 6.0));
+    let mut buttons = wrap_row(z, 6.0);
     if row.target.is_none() {
         return buttons;
     }

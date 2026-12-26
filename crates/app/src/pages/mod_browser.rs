@@ -267,20 +267,23 @@ fn pager(
         .border_t_color(theme_color(BORDER_DIM));
     bar = bar
         .child(pager_button(&z, current, total, go_to.clone(), false))
-        .child(pix(
-            move || {
-                let total = total.get();
-                t!(
-                    "nexus.pager",
-                    page = current.get() + 1,
-                    pages = catalogue_page_count(total),
-                    total = total
-                )
-            },
-            10.0,
-            TEXT_MUTED,
-            &z,
-        ));
+        .child(
+            pix(
+                move || {
+                    let total = total.get();
+                    t!(
+                        "nexus.pager",
+                        page = current.get() + 1,
+                        pages = catalogue_page_count(total),
+                        total = total
+                    )
+                },
+                10.0,
+                TEXT_MUTED,
+                &z,
+            )
+            .max_w(percentage(1.0)),
+        );
     bar.child(pager_button(&z, current, total, go_to, true))
 }
 

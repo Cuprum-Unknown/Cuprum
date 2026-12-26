@@ -1,7 +1,7 @@
 //! CUR community packages.
 
 use crate::app_state::{Ui, catalogue_page_count};
-use crate::components::{button, panel, pix, rise_in, scaled, text_input};
+use crate::components::{button, panel, pix, rise_in, scaled, text_input, wrap_row};
 use crate::palette::TEXT_MUTED;
 use crate::shell::nav;
 use nsh_core::prelude::*;
@@ -38,29 +38,27 @@ fn pager(
     let z = *z;
     let prev = go_to.clone();
     let next = go_to;
-    view()
-        .flex_row()
-        .items_center()
+    wrap_row(&z, 6.0)
         .justify_between()
         .pt(scaled(&z, 4.0))
-        .child(pix(
-            move || {
-                t!(
-                    "remote.pager",
-                    page = page() + 1,
-                    pages = catalogue_page_count(total()),
-                    total = total()
-                )
-            },
-            10.0,
-            TEXT_MUTED,
-            &z,
-        ))
         .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(scaled(&z, 6.0))
+            pix(
+                move || {
+                    t!(
+                        "remote.pager",
+                        page = page() + 1,
+                        pages = catalogue_page_count(total()),
+                        total = total()
+                    )
+                },
+                10.0,
+                TEXT_MUTED,
+                &z,
+            )
+            .max_w(percentage(1.0)),
+        )
+        .child(
+            wrap_row(&z, 6.0)
                 .child(
                     when(
                         move || page() > 0,

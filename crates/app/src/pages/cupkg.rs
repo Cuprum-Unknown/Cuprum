@@ -1,7 +1,9 @@
 //! Inline package preview. The shell owns scrolling; long lists are paged.
 
 use crate::app_state::{CupkgSource, Ui};
-use crate::components::{button, danger_button, focus_ring, panel, pix, scaled, text_input};
+use crate::components::{
+    button, danger_button, focus_ring, panel, pix, scaled, text_input, wrap_row,
+};
 use crate::palette::*;
 use cuprum_core::hub::CupkgPlan;
 use nsh_core::prelude::*;
@@ -10,11 +12,7 @@ use std::sync::Arc;
 const PAGE_SIZE: usize = 8;
 
 fn actions(z: &Signal<u8>) -> View {
-    view()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .gap(scaled(z, 8.0))
+    wrap_row(z, 8.0)
 }
 
 pub(super) fn imports(ui: &Ui) -> View {
@@ -190,17 +188,20 @@ fn preview(ui: &Ui, export: bool) -> AnyElement {
                 body = body.child(item_row(&ui, &plan, index, export));
             } else {
                 let item = &plan.translations()[index - plan.items.len()];
-                let mut row = actions(&z).child(pix(
-                    format!(
-                        "{} · {} · {}",
-                        t!("nav.languages"),
-                        item.file,
-                        &item.sha256[..12]
-                    ),
-                    12.0,
-                    TEXT,
-                    &z,
-                ));
+                let mut row = actions(&z).child(
+                    pix(
+                        format!(
+                            "{} · {} · {}",
+                            t!("nav.languages"),
+                            item.file,
+                            &item.sha256[..12]
+                        ),
+                        12.0,
+                        TEXT,
+                        &z,
+                    )
+                    .max_w(percentage(1.0)),
+                );
                 if export {
                     let key = if item.included {
                         "cupkg.exclude"
