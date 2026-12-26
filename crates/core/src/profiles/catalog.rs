@@ -40,6 +40,10 @@ pub struct ModVersion {
     pub dependencies: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cur: Option<crate::cur::Relations>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub metapack: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_plugin_unit: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -297,6 +301,8 @@ impl ProfileCatalog {
                 automatic: entry.automatic,
                 dependencies: entry.dependencies.clone(),
                 cur: entry.cur.clone(),
+                metapack: entry.metapack,
+                no_plugin_unit: entry.no_plugin_unit,
             })
             .collect()
     }
@@ -318,6 +324,8 @@ impl ProfileCatalog {
                 automatic: entry.automatic,
                 dependencies: entry.dependencies.clone(),
                 cur: entry.cur.clone(),
+                metapack: entry.metapack,
+                no_plugin_unit: entry.no_plugin_unit,
             })
             .collect();
         input

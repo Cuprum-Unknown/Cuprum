@@ -219,3 +219,10 @@
 - Bridge 0.1.3 保留 Cuprum 最低版本 0.1.0，以协议范围 `>=1.0.0,<2.0.0` 表达兼容性。旧发布记录不变。
 - 仅在同源显式升级时允许被替换版本的宿主约束失配。保留原档案，使用现有求解、确认和部署复核完整目标。
 - 不整体跳过预检，也不因宿主升级自动改写锁定依赖或替换模组。
+
+### CUR v3 声明式配方与类 AUR 自由度（已实现，待实机复核）
+
+- 现状：原 CUR v2 写死单一官方源、单条 GitHub Releases `.zip`、固定 `BepInEx/plugins/` + 必含 DLL 布局，无 `pkgrel`、跨源依赖与非插件载荷，上游不按 Cuprum 格式重打包就无法收录。
+- 改法：已分四阶段实现零脚本、纯文件级声明式 CUR v3 配方（本地支持 `toml` 仅启用 `parse` 特性，远端索引继续 JSON）并统一收口官方源、第三方源与本地配方（移除旧 v2）：① Phase 1：统一 v3 Schema、`revision (pkgrel)`、多源命名空间（官方 `cur:<ns>/<name>`、第三方 `cur:<repo>/<ns>/<name>`、本地 `cur:local/<ns>/<name>`）、多 `sources`（`zip`/`7z`/`rar`/单文件 + `manual`）、分级主机信任（Tier 1 内置白名单 + Tier 2 外域高亮逐次确认 + 防 SSRF 与 Nexus CDN 拦截）、文件级声明式组装与本地配方直装；② Phase 2：跨源 `thunderstore:*` 依赖、`bepinex` 宿主虚拟版本、`optdepends`、范围与跨源 `conflicts` 及 `replaces`；③ Phase 3：`StoreEntry` `layout_version: 2` 多目标域载荷，Profile v2 运行目录部署 `patchers`、`config`（基线追踪 + `.cur-new` 防覆盖）、`sprites` 及复用 `Localizations.json` 的 `lang` 翻译事务；④ Phase 4：设置页第三方只读 CUR v3 源管理、独立缓存与命名空间防冒充校验、CUR 浏览页来源/类型/标签筛选。
+- 影响：官方目录切换至不可变 `cur-v3` 分支（`cur/v3/catalog.json` + 提交锁定的按包分片），既有 `CuprumBridge` 已迁移为 v3 配方；`StoreEntry` 与 `Profile v2` 向后兼容既有数据、官方 ID 与档案。
+- 替代：引入嵌入式打包脚本（Lua/Rhai/WASM）带来 RCE 与审阅成本，不采用；仅放宽单归档路径探测无法覆盖多源叠加与多载荷类型。详见 [CUR 模块文档](core/cur/overview.md#v3-声明式配方)。

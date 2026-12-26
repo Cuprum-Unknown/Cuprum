@@ -27,7 +27,7 @@ fn activate_stubs(fixture: &Fixture, entries: Vec<ProfileEntry>) {
     for entry in &entries {
         let dir = fixture.root.join(&entry.mod_id);
         fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join(format!("{}.dll", entry.mod_id)), b"old").unwrap();
+        fs::write(dir.join(format!("{}.dll", entry.mod_id)), b"MZold").unwrap();
         fixture
             .hub
             .store
@@ -42,10 +42,11 @@ fn activate_stubs(fixture: &Fixture, entries: Vec<ProfileEntry>) {
     activate(fixture, entries);
 }
 
-fn compatible_release(id: &str) -> Value {
-    let mut record = release(id, "0.1.3");
-    record["package"]["dependencies"] =
-        json!(["cuprum>=0.1.0", "cuprum-bridge-protocol>=1.0.0,<2.0.0"]);
+fn compatible_recipe(id: &str) -> Value {
+    let mut record = recipe_json(id, "0.1.3");
+    record["relations"] = json!({
+        "depends": ["cuprum>=0.1.0", "cuprum-bridge-protocol>=1.0.0,<2.0.0"]
+    });
     record
 }
 
@@ -56,11 +57,11 @@ fn only_explicit_newer_same_source_can_repair_a_host_mismatch() {
     let hub = &fixture.hub;
     let before = hub.active_runtime(true).unwrap().unwrap();
     assert!(hub.validate_generation_dependencies(&before.1).is_err());
-    let index = parse(&[
-        release(BRIDGE_ID, "0.1.1"),
-        release(BRIDGE_ID, "0.1.2"),
-        compatible_release(BRIDGE_ID),
-        compatible_release(EXAMPLE),
+    let recipes = parse(&[
+        recipe_json(BRIDGE_ID, "0.1.1"),
+        recipe_json(BRIDGE_ID, "0.1.2"),
+        compatible_recipe(BRIDGE_ID),
+        compatible_recipe(EXAMPLE),
     ])
     .unwrap();
     for (id, version) in [
@@ -68,10 +69,13 @@ fn only_explicit_newer_same_source_can_repair_a_host_mismatch() {
         (BRIDGE_ID, "0.1.2"),
         (EXAMPLE, "0.1.3"),
     ] {
-        assert!(hub.preview_cur_with(id, version, |_| Ok(&index)).is_err());
+        assert!(
+            hub.preview_cur_with(id, version, |_| Ok(recipes.clone()))
+                .is_err()
+        );
     }
     let plan = hub
-        .preview_cur_with(BRIDGE_ID, "0.1.3", |_| Ok(&index))
+        .preview_cur_with(BRIDGE_ID, "0.1.3", |_| Ok(recipes))
         .unwrap();
     assert_eq!(plan.before, before.1);
     assert_eq!(plan.changes[0].action, PackageAction::Upgrade);
@@ -81,18 +85,18 @@ fn only_explicit_newer_same_source_can_repair_a_host_mismatch() {
         "cuprum-bridge-protocol>=2.0.0",
         "cur:test/missing",
     ] {
-        let mut bad = compatible_release(BRIDGE_ID);
-        bad["package"]["dependencies"] = json!([dependency]);
+        let mut bad = compatible_recipe(BRIDGE_ID);
+        bad["relations"]["depends"] = json!([dependency]);
         let changed = parse(&[bad]).unwrap();
         assert!(
-            hub.preview_cur_with(BRIDGE_ID, "0.1.3", |_| Ok(&changed))
+            hub.preview_cur_with(BRIDGE_ID, "0.1.3", |_| Ok(changed.clone()))
                 .is_err()
         );
         let result = hub.apply_cur_with(
             &plan,
             &AtomicBool::new(false),
             |_, _, _| Ok(changed),
-            |_| panic!("a conflicting target must not reach import"),
+            &mut |_| panic!("a conflicting target must not reach import"),
         );
         assert!(matches!(
             result,
@@ -104,7 +108,7 @@ fn only_explicit_newer_same_source_can_repair_a_host_mismatch() {
 
 #[test]
 fn upgrade_does_not_exempt_other_packages_or_missing_cur_dependencies() {
-    let index = parse(&[compatible_release(BRIDGE_ID)]).unwrap();
+    let recipes = parse(&[compatible_recipe(BRIDGE_ID)]).unwrap();
     let mut other = installed_bridge();
     other.mod_id = "cur.test.example".into();
     other.source = Some(EXAMPLE.into());
@@ -115,7 +119,7 @@ fn upgrade_does_not_exempt_other_packages_or_missing_cur_dependencies() {
         activate_stubs(&fixture, entries);
         let result = fixture
             .hub
-            .preview_cur_with(BRIDGE_ID, "0.1.3", |_| Ok(&index));
+            .preview_cur_with(BRIDGE_ID, "0.1.3", |_| Ok(recipes.clone()));
         assert!(matches!(result, Err(HubError::Plan(_))));
     }
 }
@@ -133,76 +137,34 @@ fn confirmed_cur_upgrade_replaces_stale_protocol_dependency() {
             ..installed_bridge()
         }],
     );
-    let zip = fixture.zip("upgrade.zip", &[("BepInEx/plugins/Example.dll", b"new")]);
-    let mut record = compatible_release(EXAMPLE);
-    record["publication"]["sha256"] =
+    let zip = fixture.zip("upgrade.zip", &[("BepInEx/plugins/Example.dll", b"MZnew")]);
+    let mut record = compatible_recipe(EXAMPLE);
+    record["sources"][0]["sha256"] =
         json!(format!("{:x}", Sha256::digest(fs::read(&zip).unwrap())));
-    let index = parse(&[record]).unwrap();
+    let recipes = parse(&[record]).unwrap();
     let plan = hub
-        .preview_cur_with(EXAMPLE, "0.1.3", |_| Ok(&index))
+        .preview_cur_with(EXAMPLE, "0.1.3", |_| Ok(recipes.clone()))
         .unwrap();
     let old = hub.active_runtime(true).unwrap().unwrap();
     let cancel = AtomicBool::new(false);
-    let failed = hub.apply_cur_with(
-        &plan,
-        &cancel,
-        |_, _, _| Ok(index.clone()),
-        |_| Err(HubError::Cancelled),
-    );
+    let failed = hub.apply_cur_with(&plan, &cancel, |_, _, _| Ok(recipes.clone()), &mut |_| {
+        Err(HubError::Cancelled)
+    });
     assert!(matches!(failed, Err(HubError::Cancelled)));
     assert_eq!(hub.active_runtime(true).unwrap().unwrap(), old);
+    let stage = fixture.root.join("stage");
     hub.apply_cur_with(
         &plan,
         &cancel,
-        |_, _, _| Ok(index),
-        |release| hub.import_cur_zip(release, &zip, &fixture.root.join("stage")),
+        |_, _, _| Ok(recipes),
+        &mut |item| match item {
+            CurImport::Recipe(recipe) => import_zip_for_recipe(hub, recipe, &zip, &stage),
+            CurImport::Thunderstore(_) => panic!("no ts"),
+        },
     )
     .unwrap();
     let (runtime, profile) = hub.active_runtime(true).unwrap().unwrap();
     assert_ne!(runtime, old.0);
-    assert_eq!(profile.entries, plan.after.entries);
-    hub.validate_generation_dependencies(&profile).unwrap();
-}
-
-#[test]
-#[ignore = "requires the original 0.1.2 and compatible 0.1.3 CUR releases and ZIPs"]
-fn upgrades_published_bridge_with_stale_host_bound() {
-    let fixture = Fixture::new();
-    let hub = &fixture.hub;
-    let index =
-        Index::parse(&fs::read(std::env::var_os("CUPRUM_CUR_TEST_INDEX").unwrap()).unwrap())
-            .unwrap();
-    let old = PathBuf::from(std::env::var_os("CUPRUM_CUR_TEST_OLD_ZIP").unwrap());
-    let new = PathBuf::from(std::env::var_os("CUPRUM_CUR_TEST_ZIP").unwrap());
-    let release = index
-        .available()
-        .find(|r| r.package.id == BRIDGE_ID && r.package.version == "0.1.2")
-        .unwrap();
-    let entry = installed_bridge();
-    assert_eq!(release.package.dependencies, entry.dependencies);
-    hub.import_cur_zip(release, &old, &fixture.root.join("old"))
-        .unwrap();
-    activate(&fixture, vec![entry]);
-    assert_eq!(
-        hub.bridge_install_status().unwrap().version.as_deref(),
-        Some("0.1.2")
-    );
-    let plan = hub
-        .preview_cur_with(BRIDGE_ID, "0.1.3", |_| Ok(&index))
-        .unwrap();
-    assert_eq!(plan.changes[0].action, PackageAction::Upgrade);
-    hub.apply_cur_with(
-        &plan,
-        &AtomicBool::new(false),
-        |_, _, _| Ok(index),
-        |release| hub.import_cur_zip(release, &new, &fixture.root.join("new")),
-    )
-    .unwrap();
-    assert_eq!(
-        hub.bridge_install_status().unwrap().version.as_deref(),
-        Some("0.1.3")
-    );
-    let (_, profile) = hub.active_runtime(true).unwrap().unwrap();
     assert_eq!(profile.entries, plan.after.entries);
     hub.validate_generation_dependencies(&profile).unwrap();
 }
@@ -220,12 +182,12 @@ fn installed_library_outside_range_is_previewed_but_host_and_missing_stay_strict
             ..Default::default()
         }],
     );
-    let mut root = release(EXAMPLE, "1.0.0");
-    root["package"]["dependencies"] = json!(["cur:test/library<2.0.0"]);
-    let index = parse(&[root.clone()]).unwrap();
+    let mut root = recipe_json(EXAMPLE, "1.0.0");
+    root["relations"] = json!({ "depends": ["cur:test/library<2.0.0"] });
+    let recipes = parse(&[root.clone()]).unwrap();
     let plan = fixture
         .hub
-        .preview_cur_with(EXAMPLE, "1.0.0", |_| Ok(&index))
+        .preview_cur_with(EXAMPLE, "1.0.0", |_| Ok(recipes))
         .unwrap();
     assert!(plan.can_force_install());
     assert_eq!(plan.dependencies[0].requirement, "cur:test/library<2.0.0");
@@ -247,7 +209,7 @@ fn installed_library_outside_range_is_previewed_but_host_and_missing_stay_strict
         "cuprum>=99.0.0",
         "cuprum-bridge-protocol>=99.0.0",
     ] {
-        root["package"]["dependencies"] = json!(["cur:test/library<2.0.0", other]);
+        root["relations"]["depends"] = json!(["cur:test/library<2.0.0", other]);
         assert!(
             fixture
                 .hub

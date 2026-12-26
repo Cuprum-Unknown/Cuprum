@@ -225,6 +225,7 @@ fn build_into(
     if let Some(root) = previous_root {
         runtime_data::inherit(root, staging, &generation, store)?;
     }
+    cur_targets::apply_targets(staging, previous_root, profile, store)?;
     let record_path = staging.join("deployment.json");
     generation.write_manifest(&record_path)?;
     if read_json::<Generation>(&record_path)? != generation {

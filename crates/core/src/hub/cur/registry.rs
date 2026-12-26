@@ -1,10 +1,9 @@
-//! Fetch the CUR directory and shards pinned to its immutable revision.
+//! Fetch CUR v3 catalogs and per-package recipe shards (official and third-party).
 
 use super::{Hub, HubError};
-use crate::cur::{CATALOG_URL, Catalog, Index, MAX_INDEX_BYTES};
+use crate::cur::{CATALOG_URL, CurSourceConfig, MAX_INDEX_BYTES, Recipe, RepoCatalog};
 use crate::logs::Logs;
 use crate::network::{Fetch, Network};
-use crate::profiles::Profile;
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -15,20 +14,78 @@ pub(super) const REGISTRY_HOST: &str = "raw.githubusercontent.com";
 #[derive(Clone)]
 pub struct CurRegistry {
     cache: PathBuf,
+    cache_dir: PathBuf,
     logs: Arc<Logs>,
 }
 
 impl Hub {
     pub fn cur_registry(&self) -> CurRegistry {
+        let cache_dir = self.app_data().join("Cache");
         CurRegistry {
-            cache: self.app_data().join("Cache").join("CurCatalog-v2.json"),
+            cache: cache_dir.join("CurCatalog-v3.json"),
+            cache_dir,
             logs: Arc::clone(&self.logs),
         }
+    }
+
+    pub fn add_cur_source(&mut self, id: String, catalog_url: String) -> Result<(), HubError> {
+        let config = CurSourceConfig {
+            id: id.trim().to_ascii_lowercase(),
+            catalog_url: catalog_url.trim().to_owned(),
+            enabled: true,
+        };
+        config.validate().map_err(HubError::Plan)?;
+        if self.settings.cur_sources.len() >= 16 {
+            return Err(HubError::Plan(
+                "At most 16 custom CUR repositories can be configured".into(),
+            ));
+        }
+        if self
+            .settings
+            .cur_sources
+            .iter()
+            .any(|existing| existing.id == config.id)
+        {
+            return Err(HubError::Plan(format!(
+                "CUR repository '{}' already exists",
+                config.id
+            )));
+        }
+        let mut next = self.settings.clone();
+        next.cur_sources.push(config);
+        self.save_settings(&next).map_err(HubError::Io)
+    }
+
+    pub fn toggle_cur_source(&mut self, id: &str, enabled: bool) -> Result<(), HubError> {
+        let mut next = self.settings.clone();
+        let Some(entry) = next.cur_sources.iter_mut().find(|source| source.id == id) else {
+            return Err(HubError::Plan(format!("Unknown CUR repository '{id}'")));
+        };
+        entry.enabled = enabled;
+        self.save_settings(&next).map_err(HubError::Io)
+    }
+
+    pub fn remove_cur_source(&mut self, id: &str) -> Result<(), HubError> {
+        let mut next = self.settings.clone();
+        let before = next.cur_sources.len();
+        next.cur_sources.retain(|source| source.id != id);
+        if next.cur_sources.len() == before {
+            return Err(HubError::Plan(format!("Unknown CUR repository '{id}'")));
+        }
+        self.save_settings(&next).map_err(HubError::Io)?;
+        if crate::cur::valid_repo_id(id) {
+            let _ = std::fs::remove_file(
+                self.app_data()
+                    .join("Cache")
+                    .join(format!("CurCatalog-v3-{id}.json")),
+            );
+        }
+        Ok(())
     }
 }
 
 impl CurRegistry {
-    pub fn fetch_catalog(&self) -> Result<Catalog, HubError> {
+    pub fn fetch_catalog(&self) -> Result<RepoCatalog, HubError> {
         let network = Network::same_host(REGISTRY_HOST)?;
         self.refresh_with(|| fetch_catalog_bytes(&network))
     }
@@ -36,7 +93,7 @@ impl CurRegistry {
     pub(super) fn refresh_with(
         &self,
         fetch: impl FnOnce() -> Result<Vec<u8>, HubError>,
-    ) -> Result<Catalog, HubError> {
+    ) -> Result<RepoCatalog, HubError> {
         let body = fetch()?;
         let catalog = parse_catalog(&body)?;
         if let Err(error) = crate::atomic::replace(&self.cache, &body) {
@@ -48,34 +105,83 @@ impl CurRegistry {
         Ok(catalog)
     }
 
-    pub fn cached_catalog(&self) -> Result<Option<Catalog>, HubError> {
+    pub fn cached_catalog(&self) -> Result<Option<RepoCatalog>, HubError> {
         let body = match File::open(&self.cache) {
             Ok(file) => read_catalog_file(file, &self.cache)?,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(cache_error(&self.cache, &error)),
         };
-        Catalog::parse(&body)
+        RepoCatalog::parse(None, &body)
             .map(Some)
             .map_err(|error| cache_error(&self.cache, &error))
     }
 
-    pub fn fetch_package(&self, catalog: &Catalog, id: &str) -> Result<Index, HubError> {
+    pub fn fetch_package(&self, catalog: &RepoCatalog, id: &str) -> Result<Vec<Recipe>, HubError> {
         fetch_package(&Network::same_host(REGISTRY_HOST)?, catalog, id)
     }
 
-    pub(super) fn load_candidates(
+    pub fn fetch_repo_catalog(&self, source: &CurSourceConfig) -> Result<RepoCatalog, HubError> {
+        source.validate().map_err(HubError::CurRegistry)?;
+        let network = Network::cur_source(&source.catalog_url, false)?;
+        let body = fetched(network.get_with_headers(
+            &source.catalog_url,
+            &[("Cache-Control", "no-cache")],
+            MAX_INDEX_BYTES,
+        )?)?;
+        let catalog = RepoCatalog::parse(Some(&source.id), &body).map_err(|error| {
+            HubError::CurRegistry(format!("Invalid CUR repository {}: {error}", source.id))
+        })?;
+        let cache = self.repo_cache_path(&source.id);
+        if let Err(error) = crate::atomic::replace(&cache, &body) {
+            self.logs.error(
+                &format!("Could not save CUR repository cache {}", cache.display()),
+                &error,
+            );
+        }
+        Ok(catalog)
+    }
+
+    pub fn cached_repo_catalog(&self, repo_id: &str) -> Result<Option<RepoCatalog>, HubError> {
+        if !crate::cur::valid_repo_id(repo_id) {
+            return Err(HubError::CurRegistry(format!(
+                "Invalid CUR repository ID {repo_id:?}"
+            )));
+        }
+        let path = self.repo_cache_path(repo_id);
+        let body = match File::open(&path) {
+            Ok(file) => read_catalog_file(file, &path)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(cache_error(&path, &error)),
+        };
+        RepoCatalog::parse(Some(repo_id), &body)
+            .map(Some)
+            .map_err(|error| cache_error(&path, &error))
+    }
+
+    pub fn fetch_repo_package(
         &self,
-        catalog: &Catalog,
+        source: &CurSourceConfig,
+        catalog: &RepoCatalog,
         id: &str,
-        version: &str,
-        before: &Profile,
-        mut check: impl FnMut() -> Result<(), HubError>,
-    ) -> Result<Index, HubError> {
-        let network = Network::same_host(REGISTRY_HOST)?;
-        catalog.resolve_index_for_profile(id, version, before, |id| {
-            check()?;
-            fetch_package(&network, catalog, id)
+    ) -> Result<Vec<Recipe>, HubError> {
+        source.validate().map_err(HubError::CurRegistry)?;
+        let url = catalog
+            .package_url(&source.catalog_url, id)
+            .ok_or_else(|| {
+                HubError::CurRegistry(format!("Package {id} is not in repository {}", source.id))
+            })?;
+        let network = Network::cur_source(&url, false)?;
+        let body = fetched(network.get(&url, None, None, MAX_INDEX_BYTES)?)?;
+        catalog.parse_package(id, &body).map_err(|error| {
+            HubError::CurRegistry(format!(
+                "Invalid CUR v3 shard {id} in {}: {error}",
+                source.id
+            ))
         })
+    }
+
+    fn repo_cache_path(&self, repo_id: &str) -> PathBuf {
+        self.cache_dir.join(format!("CurCatalog-v3-{repo_id}.json"))
     }
 }
 
@@ -87,17 +193,17 @@ pub(super) fn fetch_catalog_bytes(network: &Network) -> Result<Vec<u8>, HubError
     )?)
 }
 
-pub(super) fn parse_catalog(body: &[u8]) -> Result<Catalog, HubError> {
-    Catalog::parse(body)
+pub(super) fn parse_catalog(body: &[u8]) -> Result<RepoCatalog, HubError> {
+    RepoCatalog::parse(None, body)
         .map_err(|error| HubError::CurRegistry(format!("Invalid CUR catalogue: {error}")))
 }
 
 pub(super) fn fetch_package(
     network: &Network,
-    catalog: &Catalog,
+    catalog: &RepoCatalog,
     id: &str,
-) -> Result<Index, HubError> {
-    let url = catalog.package_url(id).ok_or_else(|| {
+) -> Result<Vec<Recipe>, HubError> {
+    let url = catalog.official_package_url(id).ok_or_else(|| {
         HubError::CurRegistry(format!("Package {id} is not in the CUR catalogue"))
     })?;
     let body = fetched(network.get(&url, None, None, MAX_INDEX_BYTES)?)?;

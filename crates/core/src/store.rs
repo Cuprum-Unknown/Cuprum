@@ -34,6 +34,26 @@ pub struct StoreEntry {
     pub files: Vec<StoreFile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub directories: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin_directory: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout_version: Option<u32>,
+}
+
+impl StoreEntry {
+    pub fn is_v2_layout(&self) -> bool {
+        self.layout_version == Some(2)
+    }
+
+    pub fn has_plugin_files(&self) -> bool {
+        if self.is_v2_layout() {
+            self.files
+                .iter()
+                .any(|file| file.path.starts_with("plugins/"))
+        } else {
+            !self.files.is_empty()
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,8 +136,40 @@ impl Store {
         version: &str,
         source: &str,
     ) -> Result<StoredMod, StoreError> {
+        self.import_dir_with_plugin_directory(src, mod_id, version, source, None)
+    }
+
+    pub fn import_dir_with_plugin_directory(
+        &self,
+        src: &Path,
+        mod_id: &str,
+        version: &str,
+        source: &str,
+        plugin_directory: Option<String>,
+    ) -> Result<StoredMod, StoreError> {
+        self.import_dir_with_layout(src, mod_id, version, source, plugin_directory, None)
+    }
+
+    pub fn import_dir_with_layout(
+        &self,
+        src: &Path,
+        mod_id: &str,
+        version: &str,
+        source: &str,
+        plugin_directory: Option<String>,
+        layout_version: Option<u32>,
+    ) -> Result<StoredMod, StoreError> {
         let (files, directories) = scan_tree(src)?;
-        self.import_files(files, Some(directories), src, mod_id, version, source)
+        self.import_files(
+            files,
+            Some(directories),
+            plugin_directory,
+            layout_version,
+            src,
+            mod_id,
+            version,
+            source,
+        )
     }
 
     pub fn import_file(
@@ -151,13 +203,16 @@ impl Store {
             relative: name.to_owned(),
             absolute: src.to_path_buf(),
         }];
-        self.import_files(files, None, src, mod_id, version, source)
+        self.import_files(files, None, None, None, src, mod_id, version, source)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn import_files(
         &self,
         files: Vec<SourceFile>,
         directories: Option<Vec<String>>,
+        plugin_directory: Option<String>,
+        layout_version: Option<u32>,
         src: &Path,
         mod_id: &str,
         version: &str,
@@ -205,6 +260,8 @@ impl Store {
             installed_at: Utc::now().to_rfc3339(),
             files: manifest,
             directories,
+            plugin_directory,
+            layout_version,
         };
         if let Err(error) = write_entry(&version_dir, &entry) {
             discard(&version_dir);

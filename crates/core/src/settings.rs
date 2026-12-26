@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::bridge::command::BridgeSettings;
+use crate::cur::CurSourceConfig;
 
 const SETTINGS_FILE: &str = "Settings.json";
 const THEME_FILE: &str = "Theme.toml";
@@ -43,6 +44,8 @@ pub struct Settings {
     pub home_order: Vec<String>,
     pub setup_completed: bool,
     pub bridge: BridgeSettings,
+    #[serde(default)]
+    pub cur_sources: Vec<CurSourceConfig>,
 }
 
 impl Default for Settings {
@@ -71,6 +74,7 @@ impl Default for Settings {
             home_order: Vec::new(),
             setup_completed: false,
             bridge: BridgeSettings::default(),
+            cur_sources: Vec::new(),
         }
     }
 }

@@ -66,6 +66,8 @@ impl Case {
             staging,
             files: packaged,
             single,
+            plugin_directory: None,
+            layout_version: None,
             warnings: Vec::new(),
         }
     }

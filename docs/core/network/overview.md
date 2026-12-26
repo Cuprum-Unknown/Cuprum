@@ -26,6 +26,7 @@ core 里唯一允许发起 HTTP 的模块。app 不联网，也不调用 nsh 的
 - 不保存 cookie，普通请求不自动重试，不跟随非 https 重定向，不把响应头写日志。
 - 所有远端内容仍是不可信输入；本模块只负责传输，不解析、不执行。
 - `network/release.rs` 仅在调用方启用且提供 SHA-256 时为公开 GitHub Release ZIP 提供备用线路。连接失败后用独立客户端匿名请求原始地址，不转发签名重定向、参数或凭据。只允许 HTTPS 同域重定向至 `gh-proxy.org`，沿用大小、超时、进度和取消约束。HTTP 状态码、取消、本地错误和摘要错误均不触发重试。
+- `Network::cur_source(url, direct)` 为 CUR v3 来源下载和第三方 CUR v3 仓库抓取构造受限客户端：按 `cur::hosts` 执行分层主机白名单（Tier 1 内置平台、Tier 2 公开外部 HTTPS 仅允许同域最多 3 跳重定向、硬拦截 Nexus CDN 与非公开主机），并在发起请求前同步校验 DNS 解析结果不含回环、私网、链路本地、CGNAT 或保留 IP（防 SSRF）。
 - GitHub API 请求只允许在 `api.github.com` 上重定向。
 
 ## 边界与失败模式

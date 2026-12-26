@@ -92,27 +92,37 @@ impl Network {
         )
     }
 
-    pub(crate) fn cur_artifacts() -> Result<Self, NetworkError> {
-        Self::cur_artifacts_client(false)
-    }
+    /// Builds a scoped HTTP client for a single CUR v3 `https` source URL,
+    /// enforcing tiered host trust, SSRF public-DNS checks, and redirect rules.
+    pub(crate) fn cur_source(url: &str, direct: bool) -> Result<Self, NetworkError> {
+        use crate::cur::hosts::{
+            HostTrust, classify_https_source, redirect_allowed, verify_public_dns,
+        };
 
-    pub(crate) fn cur_artifacts_direct() -> Result<Self, NetworkError> {
-        Self::cur_artifacts_client(true)
-    }
-
-    fn cur_artifacts_client(direct: bool) -> Result<Self, NetworkError> {
+        let (parsed, trust) =
+            classify_https_source(url).ok_or_else(|| NetworkError::InvalidUrl(url.to_owned()))?;
+        if trust == HostTrust::Blocked {
+            return Err(NetworkError::InvalidUrl(url.to_owned()));
+        }
+        let initial_host = parsed
+            .host_str()
+            .ok_or_else(|| NetworkError::InvalidUrl(url.to_owned()))?
+            .to_ascii_lowercase();
+        verify_public_dns(&initial_host).map_err(NetworkError::InvalidUrl)?;
         Self::with_redirect(
             concat!("Cuprum/", env!("CARGO_PKG_VERSION")),
-            Policy::custom(|attempt| {
-                let url = attempt.url();
+            Policy::custom(move |attempt| {
+                let target = attempt.url();
                 if attempt.previous().len() >= MAX_REDIRECTS
-                    || url.scheme() != "https"
-                    || url.host_str() != Some("release-assets.githubusercontent.com")
-                    || url.port().is_some()
-                    || !url.username().is_empty()
-                    || url.password().is_some()
+                    || !redirect_allowed(&initial_host, trust, target)
                 {
-                    return attempt.error("redirect left GitHub Release assets");
+                    return attempt.error("redirect left the authorized CUR source host");
+                }
+                if let Some(host) = target.host_str()
+                    && !host.eq_ignore_ascii_case(&initial_host)
+                    && verify_public_dns(host).is_err()
+                {
+                    return attempt.error("redirect resolved to a non-public address");
                 }
                 attempt.follow()
             }),

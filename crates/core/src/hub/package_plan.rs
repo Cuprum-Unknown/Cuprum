@@ -196,6 +196,8 @@ impl Hub {
             staging: staged.staging_root.clone(),
             files,
             single: matches!(deployment, profiles::Deployment::File(_)),
+            plugin_directory: None,
+            layout_version: None,
             warnings,
         };
         if self.catalogs.identities.for_alias(source).is_some() {

@@ -1,8 +1,10 @@
-use cuprum_core::cur::{BRIDGE_ID, Catalog, Index};
+use cuprum_core::cur::{BRIDGE_ID, CurSourceConfig, Recipe, RepoCatalog, SourceOrigin};
 use cuprum_core::hub::{CurRegistry, Hub, HubError};
 use cuprum_core::transactions::TransactionPlan;
+use nsh_core::file_dialog::{FileFilter, OpenDialog};
 use nsh_core::prelude::*;
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use super::{Ui, state::RemoteWork, tasks::DownloadTracker};
@@ -10,19 +12,19 @@ use super::{Ui, state::RemoteWork, tasks::DownloadTracker};
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum CurPackageState {
     Loading,
-    Ready(Arc<Index>),
+    Ready(Arc<Vec<Recipe>>),
     Failed(String),
 }
 
 #[derive(Clone, Copy)]
 pub(crate) struct CurBrowser {
     state: Signal<CurBrowserState>,
-    pub catalog: Memo<Option<Arc<Catalog>>>,
+    pub catalog: Memo<Option<Arc<RepoCatalog>>>,
 }
 
 #[derive(Clone, Default, PartialEq, Eq)]
 struct CurBrowserState {
-    catalog: Option<Arc<Catalog>>,
+    catalog: Option<Arc<RepoCatalog>>,
     details: BTreeMap<String, CurPackageState>,
 }
 
@@ -35,7 +37,7 @@ impl CurBrowser {
         }
     }
 
-    fn replace(&self, catalog: Catalog) {
+    fn replace(&self, catalog: RepoCatalog) {
         if self
             .state
             .with(|state| state.catalog.as_deref() == Some(&catalog))
@@ -48,7 +50,7 @@ impl CurBrowser {
         });
     }
 
-    fn contains(&self, catalog: &Arc<Catalog>) -> bool {
+    fn contains(&self, catalog: &Arc<RepoCatalog>) -> bool {
         self.state.with(|state| {
             state
                 .catalog
@@ -57,14 +59,14 @@ impl CurBrowser {
         })
     }
 
-    fn package(&self, catalog: &Arc<Catalog>, id: &str) -> Option<CurPackageState> {
+    fn package(&self, catalog: &Arc<RepoCatalog>, id: &str) -> Option<CurPackageState> {
         if !self.contains(catalog) {
             return None;
         }
         self.state.with(|state| state.details.get(id).cloned())
     }
 
-    fn start(&self, catalog: &Arc<Catalog>, id: &str) -> bool {
+    fn start(&self, catalog: &Arc<RepoCatalog>, id: &str) -> bool {
         if !self.contains(catalog)
             || matches!(
                 self.package(catalog, id),
@@ -81,7 +83,7 @@ impl CurBrowser {
         true
     }
 
-    fn finish(&self, catalog: &Arc<Catalog>, id: String, result: CurPackageState) {
+    fn finish(&self, catalog: &Arc<RepoCatalog>, id: String, result: CurPackageState) {
         if self.contains(catalog) {
             self.state.update(|state| {
                 state.details.insert(id, result);
@@ -119,11 +121,11 @@ impl Ui {
         });
     }
 
-    pub fn cur_package(&self, catalog: &Arc<Catalog>, id: &str) -> Option<CurPackageState> {
+    pub fn cur_package(&self, catalog: &Arc<RepoCatalog>, id: &str) -> Option<CurPackageState> {
         self.cur_browser.package(catalog, id)
     }
 
-    pub fn load_cur_package(&self, catalog: Arc<Catalog>, id: String) {
+    pub fn load_cur_package(&self, catalog: Arc<RepoCatalog>, id: String) {
         if !self.cur_browser.start(&catalog, &id) {
             return;
         }
@@ -135,7 +137,7 @@ impl Ui {
             let result =
                 blocking(move || cur_registry(&hub).fetch_package(&snapshot, &request_id)).await;
             let state = match result {
-                Ok(Ok(index)) => CurPackageState::Ready(Arc::new(index)),
+                Ok(Ok(recipes)) => CurPackageState::Ready(Arc::new(recipes)),
                 Ok(Err(error)) => CurPackageState::Failed(error.to_string()),
                 Err(error) => CurPackageState::Failed(error.to_string()),
             };
@@ -143,17 +145,255 @@ impl Ui {
         });
     }
 
-    pub fn preview_cur(&self, catalog: Arc<Catalog>, id: String, version: String) {
+    pub fn add_cur_source(&self, id: String, catalog_url: String) -> bool {
+        let result = self
+            .hub
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .add_cur_source(id, catalog_url);
+        match result {
+            Ok(()) => {
+                let updated = self
+                    .hub
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .settings()
+                    .clone();
+                self.settings.set(updated);
+                true
+            }
+            Err(error) => {
+                self.notice.set(error.to_string());
+                false
+            }
+        }
+    }
+
+    pub fn toggle_cur_source(&self, id: String, enabled: bool) {
+        let result = self
+            .hub
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .toggle_cur_source(&id, enabled);
+        match result {
+            Ok(()) => {
+                let updated = self
+                    .hub
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .settings()
+                    .clone();
+                self.settings.set(updated);
+            }
+            Err(error) => self.notice.set(error.to_string()),
+        }
+    }
+
+    pub fn remove_cur_source(&self, id: String) {
+        let result = self
+            .hub
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove_cur_source(&id);
+        match result {
+            Ok(()) => {
+                let updated = self
+                    .hub
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .settings()
+                    .clone();
+                self.settings.set(updated);
+            }
+            Err(error) => self.notice.set(error.to_string()),
+        }
+    }
+
+    pub fn fetch_cur_repo_catalog(
+        &self,
+        source: CurSourceConfig,
+        target: Signal<Option<Result<Arc<RepoCatalog>, String>>>,
+        busy: Signal<bool>,
+    ) {
+        if busy.get() {
+            return;
+        }
+        busy.set(true);
+        let ui = self.clone();
+        self.spawn_worker(async move {
+            let cached_hub = ui.hub.clone();
+            let repo_id = source.id.clone();
+            if target.with(Option::is_none)
+                && let Ok(Ok(Some(catalog))) =
+                    blocking(move || cur_registry(&cached_hub).cached_repo_catalog(&repo_id)).await
+            {
+                target.set(Some(Ok(Arc::new(catalog))));
+            }
+            let hub = ui.hub.clone();
+            let fetched = blocking(move || cur_registry(&hub).fetch_repo_catalog(&source)).await;
+            match fetched {
+                Ok(Ok(catalog)) => target.set(Some(Ok(Arc::new(catalog)))),
+                Ok(Err(error)) => target.set(Some(Err(error.to_string()))),
+                Err(error) => target.set(Some(Err(error.to_string()))),
+            }
+            busy.set(false);
+        });
+    }
+
+    pub fn fetch_cur_repo_package(
+        &self,
+        source: CurSourceConfig,
+        catalog: Arc<RepoCatalog>,
+        id: String,
+        target: Signal<Option<Result<Arc<Vec<Recipe>>, String>>>,
+    ) {
+        let ui = self.clone();
+        self.spawn_worker(async move {
+            let hub = ui.hub.clone();
+            let result =
+                blocking(move || cur_registry(&hub).fetch_repo_package(&source, &catalog, &id))
+                    .await;
+            let state = match result {
+                Ok(Ok(recipes)) => Ok(Arc::new(recipes)),
+                Ok(Err(error)) => Err(error.to_string()),
+                Err(error) => Err(error.to_string()),
+            };
+            target.set(Some(state));
+        });
+    }
+
+    pub fn preview_cur_repo(
+        &self,
+        source: CurSourceConfig,
+        catalog: Arc<RepoCatalog>,
+        id: String,
+        version: String,
+    ) {
+        if self.mod_files_busy() || self.profiles.is_busy() {
+            return;
+        }
+        self.cur_manual_files.set(BTreeMap::new());
+        let ui = self.clone();
+        self.remote_busy.set(Some(RemoteWork::CurPreview));
+        self.spawn_worker(async move {
+            let hub = ui.hub.clone();
+            let result = blocking(move || {
+                hub.lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .preview_cur_repo_recipe(&source, &catalog, &id, &version)
+                    .map_err(|error| error.to_string())
+            })
+            .await;
+            ui.remote_busy.set(None);
+            ui.joint_rollback.set(None);
+            ui.joint_preview
+                .set(Some(result.unwrap_or_else(|error| Err(error.to_string()))));
+            ui.task_focus.set(Some("joint-preview"));
+            ui.task_open.set(true);
+        });
+    }
+
+    pub fn pick_local_cur_recipe(&self) {
+        if self.mod_files_busy() || self.profiles.is_busy() {
+            return;
+        }
+        let title = t!("cur.local_recipe_dialog");
+        let picked = pick_paths(
+            OpenDialog::files()
+                .filter(FileFilter::new(title.clone(), ["toml", "json"]))
+                .title(title),
+        );
+        let ui = self.clone();
+        self.spawn_worker(async move {
+            match picked.await {
+                Ok(Some(paths)) => {
+                    if let Some(path) = paths.into_iter().next() {
+                        ui.preview_local_cur_recipe(path);
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => ui.notice.set(error),
+            }
+        });
+    }
+
+    pub fn preview_local_cur_recipe(&self, path: PathBuf) {
+        if self.mod_files_busy() || self.profiles.is_busy() {
+            return;
+        }
+        let ui = self.clone();
+        self.cur_manual_files.set(BTreeMap::new());
+        self.remote_busy.set(Some(RemoteWork::CurPreview));
+        self.spawn_worker(async move {
+            let hub = ui.hub.clone();
+            let result = blocking(move || {
+                hub.lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .preview_cur_local_recipe(&path)
+                    .map_err(|error| error.to_string())
+            })
+            .await;
+            ui.remote_busy.set(None);
+            ui.joint_rollback.set(None);
+            ui.joint_preview
+                .set(Some(result.unwrap_or_else(|error| Err(error.to_string()))));
+            ui.task_focus.set(Some("joint-preview"));
+            ui.task_open.set(true);
+        });
+    }
+
+    pub fn pick_cur_manual_source(&self, index: usize) {
+        if self.mod_files_busy() || self.profiles.is_busy() {
+            return;
+        }
+        let target = self.joint_preview.with(|preview| {
+            let Some(Ok(plan)) = preview else {
+                return None;
+            };
+            plan.cur_recipes
+                .iter()
+                .flat_map(|recipe| recipe.manual_sources())
+                .nth(index)
+                .map(|source| {
+                    let hint = match &source.origin {
+                        SourceOrigin::Manual { filename_hint, .. } => filename_hint.clone(),
+                        SourceOrigin::Https { .. } => source.id.clone(),
+                    };
+                    (source.id.clone(), hint)
+                })
+        });
+        let Some((source_id, hint)) = target else {
+            return;
+        };
+        let picked =
+            pick_paths(OpenDialog::files().title(t!("cur.pick_manual_source", hint = hint)));
+        let ui = self.clone();
+        self.spawn_worker(async move {
+            match picked.await {
+                Ok(Some(paths)) => {
+                    if let Some(path) = paths.into_iter().next() {
+                        ui.cur_manual_files.update(|files| {
+                            files.insert(source_id, path);
+                        });
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => ui.notice.set(error),
+            }
+        });
+    }
+
+    pub fn preview_cur(&self, catalog: Arc<RepoCatalog>, id: String, version: String) {
         self.preview_cur_impl(catalog, id, version, true);
     }
 
-    pub(super) fn preview_cur_bridge(&self, catalog: Arc<Catalog>, version: String) {
+    pub(super) fn preview_cur_bridge(&self, catalog: Arc<RepoCatalog>, version: String) {
         self.preview_cur_impl(catalog, BRIDGE_ID.into(), version, false);
     }
 
     fn preview_cur_impl(
         &self,
-        catalog: Arc<Catalog>,
+        catalog: Arc<RepoCatalog>,
         id: String,
         version: String,
         current_only: bool,
@@ -164,6 +404,7 @@ impl Ui {
         {
             return;
         }
+        self.cur_manual_files.set(BTreeMap::new());
         let ui = self.clone();
         self.remote_busy.set(Some(RemoteWork::CurPreview));
         self.spawn_worker(async move {
@@ -192,20 +433,35 @@ impl Ui {
         let ui = self.clone();
         let hub = self.hub.clone();
         let cancel = self.joint_cancel.clone();
+        let manual_files = self.cur_manual_files.get();
         cancel.store(false, std::sync::atomic::Ordering::Relaxed);
         self.remote_busy.set(Some(RemoteWork::JointApply));
         self.spawn_worker(async move {
             let mut tracker = DownloadTracker::start("CUR");
             let result = blocking(move || {
-                hub.lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .apply_cur_transaction(&plan, &mut |progress| tracker.report(progress), &cancel)
+                let locked = hub.lock().unwrap_or_else(|error| error.into_inner());
+                if plan.cur_local_recipe_path.is_some() {
+                    locked.apply_cur_local_recipe(
+                        &plan,
+                        &manual_files,
+                        &mut |progress| tracker.report(progress),
+                        &cancel,
+                    )
+                } else {
+                    locked.apply_cur_transaction(
+                        &plan,
+                        &manual_files,
+                        &mut |progress| tracker.report(progress),
+                        &cancel,
+                    )
+                }
             })
             .await;
             ui.remote_busy.set(None);
             match result {
                 Ok(Ok(())) => {
                     ui.joint_preview.set(None);
+                    ui.cur_manual_files.set(BTreeMap::new());
                     ui.refresh_mods();
                     ui.profiles_refresh();
                     ui.notice.set(t!("remote.joint_applied"));
@@ -216,6 +472,7 @@ impl Ui {
                         HubError::Profile(cuprum_core::profiles::ProfileError::PlanChanged)
                     ) {
                         ui.joint_preview.set(None);
+                        ui.cur_manual_files.set(BTreeMap::new());
                     }
                     ui.notice.set(t!("remote.apply_failed", error = error));
                 }
@@ -236,10 +493,10 @@ mod tests {
     use super::*;
     use nsh_core::element::reactive::{Runtime, create_root};
 
-    fn catalog(revision: char) -> Catalog {
+    fn catalog(revision: char) -> RepoCatalog {
         let revision = revision.to_string().repeat(40);
-        let document = format!(r#"{{"schema_version":2,"revision":"{revision}","packages":[]}}"#);
-        Catalog::parse(document.as_bytes()).unwrap()
+        let document = format!(r#"{{"schema_version":3,"revision":"{revision}","packages":[]}}"#);
+        RepoCatalog::parse(None, document.as_bytes()).unwrap()
     }
 
     #[test]

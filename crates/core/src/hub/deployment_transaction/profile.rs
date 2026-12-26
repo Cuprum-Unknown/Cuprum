@@ -251,14 +251,11 @@ impl Hub {
         plan: &TransactionPlan,
     ) -> Result<(), HubError> {
         let profile = &plan.after;
-        let declared: Vec<_> = profile
-            .entries
-            .iter()
-            .filter(|entry| entry.cur.is_some())
-            .collect();
-        for (index, first) in declared.iter().enumerate() {
-            for second in &declared[index + 1..] {
-                if crate::cur::conflicts(first, second) {
+        for (index, first) in profile.entries.iter().enumerate() {
+            for second in &profile.entries[index + 1..] {
+                if (first.cur.is_some() || second.cur.is_some())
+                    && crate::cur::conflicts(first, second)
+                {
                     return Err(plan_error(format!(
                         "{} conflicts with {}",
                         first.source.as_deref().unwrap_or(&first.mod_id),
@@ -267,6 +264,7 @@ impl Hub {
                 }
             }
         }
+        let mut bepinex_cache: Option<crate::install::Status> = None;
         for edge in &plan.dependencies {
             if plan.accepts_mismatch(edge) {
                 continue;
@@ -276,6 +274,21 @@ impl Hub {
                 DependencyState::Matched { .. } | DependencyState::ExternalVerified { .. }
             ) {
                 continue;
+            }
+            if let Some(dep) = crate::cur::Dependency::parse(&edge.requirement)
+                && dep.is_bepinex()
+            {
+                let status = match &bepinex_cache {
+                    Some(status) => status,
+                    None => bepinex_cache.insert(self.bepinex_status()?),
+                };
+                let triplet = crate::cur::bepinex_version_triplet(status);
+                if dep
+                    .matches_bepinex(triplet)
+                    .is_some_and(|(matched, _)| matched)
+                {
+                    continue;
+                }
             }
             if edge
                 .requirement

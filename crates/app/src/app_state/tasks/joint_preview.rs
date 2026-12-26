@@ -1,7 +1,10 @@
 use super::{TaskAction, TaskButton, TaskCard, TaskKind};
 use crate::palette::*;
+use cuprum_core::cur::{PackageKind, SourceOrigin};
 use cuprum_core::transactions::{DependencyState, PackageAction, TransactionPlan};
 use nsh_core::prelude::*;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Preview {
@@ -15,6 +18,15 @@ pub(super) fn card(
     busy: bool,
     preview: Preview,
 ) -> TaskCard {
+    card_with_manual(result, busy, preview, &BTreeMap::new())
+}
+
+pub(super) fn card_with_manual(
+    result: Result<TransactionPlan, String>,
+    busy: bool,
+    preview: Preview,
+    manual_files: &BTreeMap<String, PathBuf>,
+) -> TaskCard {
     let rollback = matches!(preview, Preview::Rollback(_));
     let enable = preview == Preview::Enable;
     let force = result
@@ -24,6 +36,12 @@ pub(super) fn card(
         plan.request
             .as_ref()
             .is_some_and(|(id, _)| id.starts_with(cuprum_core::cur::PREFIX))
+    });
+    let missing_manual = result.as_ref().is_ok_and(|plan| {
+        plan.cur_recipes
+            .iter()
+            .flat_map(|recipe| recipe.manual_sources())
+            .any(|source| !manual_files.contains_key(&source.id))
     });
     let can_apply = result.as_ref().is_ok_and(|plan| {
         (rollback || plan.generation_active)
@@ -41,6 +59,24 @@ pub(super) fn card(
         label: t!("common.close"),
         enabled: !busy,
     }];
+    if let Ok(plan) = &result {
+        for (index, source) in plan
+            .cur_recipes
+            .iter()
+            .flat_map(|recipe| recipe.manual_sources())
+            .enumerate()
+        {
+            let hint = match &source.origin {
+                SourceOrigin::Manual { filename_hint, .. } => filename_hint.clone(),
+                SourceOrigin::Https { .. } => source.id.clone(),
+            };
+            buttons.push(TaskButton {
+                action: TaskAction::PickCurManualSource(index),
+                label: t!("cur.pick_manual_source", hint = hint),
+                enabled: !busy,
+            });
+        }
+    }
     if can_apply {
         buttons.insert(
             0,
@@ -59,7 +95,7 @@ pub(super) fn card(
                 } else {
                     t!("remote.joint_apply")
                 },
-                enabled: !busy,
+                enabled: !busy && !missing_manual,
             },
         );
     }
@@ -133,6 +169,31 @@ pub(super) fn card(
                     format!("{name}: {old} → {new} · {enabled_change}")
                 };
                 lines.push((line, TEXT));
+            }
+            for host in &plan.cur_external_hosts {
+                lines.push((t!("cur.external_host_warning", host = host.clone()), DANGER));
+            }
+            for recipe in &plan.cur_recipes {
+                if recipe.package.kind == PackageKind::Metapack {
+                    lines.push((t!("cur.recipe_metapack"), TEXT_MUTED));
+                } else if let Some(dir) = recipe.plugin_directory() {
+                    lines.push((t!("cur.recipe_directory", dir = dir.to_owned()), TEXT_MUTED));
+                }
+                for source in recipe.manual_sources() {
+                    let hint = match &source.origin {
+                        SourceOrigin::Manual { filename_hint, .. } => filename_hint.clone(),
+                        SourceOrigin::Https { .. } => source.id.clone(),
+                    };
+                    if let Some(selected) = manual_files.get(&source.id) {
+                        let name = selected
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| selected.display().to_string());
+                        lines.push((t!("cur.manual_source_selected", file = name), TEXT_MUTED));
+                    } else {
+                        lines.push((t!("cur.manual_source_missing", hint = hint), DANGER));
+                    }
+                }
             }
             for path in &plan.unmanaged {
                 let name = path
@@ -321,6 +382,11 @@ mod tests {
             ),
             ("remote.gc_history", &["path", "count", "size"][..]),
             ("remote.gc_done", &["count", "history"][..]),
+            ("cur.external_host_warning", &["host"][..]),
+            ("cur.recipe_directory", &["dir"][..]),
+            ("cur.manual_source_missing", &["hint"][..]),
+            ("cur.manual_source_selected", &["file"][..]),
+            ("cur.pick_manual_source", &["hint"][..]),
         ];
         let locales = [
             ("en", include_str!("../../../../../locales/en.yml")),
@@ -491,6 +557,84 @@ mod tests {
             assert!(evidence.contains("unchanged-thunderstore-mod"));
             assert!(preview.copy_details.unwrap().contains(evidence));
             assert_eq!(preview.buttons[0].label, t!("remote.joint_apply"));
+        });
+    }
+
+    #[test]
+    fn cur_local_recipe_preview_highlights_external_hosts_and_gates_manual_files() {
+        let sha = "a".repeat(64);
+        let toml = format!(
+            r#"
+[package]
+id = "cur:local/alice/demo"
+version = "1.0.0"
+kind = "assets"
+name = "Demo"
+upstream = "https://mods.example.org/demo"
+license = "MIT"
+
+[[sources]]
+id = "ext"
+kind = "file"
+filename = "a.png"
+sha256 = "{sha}"
+[sources.origin]
+type = "https"
+url = "https://mods.example.org/files/a.png"
+
+[[sources]]
+id = "local_zip"
+kind = "archive"
+format = "zip"
+sha256 = "{sha}"
+[sources.origin]
+type = "manual"
+page_url = "https://mods.example.org/download"
+filename_hint = "demo.zip"
+
+[[install]]
+from = "ext"
+target = "plugins"
+directory = "DemoDir"
+
+[[install]]
+from = "local_zip"
+target = "plugins"
+directory = "DemoDir"
+"#
+        );
+        let recipe = cuprum_core::cur::Recipe::parse_toml(&toml).unwrap();
+        let before = Profile::new("Default");
+        let mut after = before.clone();
+        after.entries.push(ProfileEntry {
+            mod_id: recipe.store_id(),
+            version: recipe.version_key(),
+            source: Some(recipe.package.id.clone()),
+            ..Default::default()
+        });
+        let mut plan = TransactionPlan::between(&before, &after).unwrap();
+        plan.generation_active = true;
+        plan.request = Some((recipe.package.id.clone(), recipe.version_key()));
+        plan.cur_external_hosts = recipe.external_hosts();
+        plan.cur_recipes.push(recipe);
+
+        with_card_environment(move || {
+            let missing =
+                card_with_manual(Ok(plan.clone()), false, Preview::Install, &BTreeMap::new());
+            assert!(!missing.buttons[0].enabled);
+            assert!(missing.lines.iter().any(|(line, color)| {
+                *line == t!("cur.external_host_warning", host = "mods.example.org")
+                    && *color == DANGER
+            }));
+            assert!(
+                missing
+                    .buttons
+                    .iter()
+                    .any(|b| b.action == TaskAction::PickCurManualSource(0))
+            );
+            let supplied = BTreeMap::from([("local_zip".into(), PathBuf::from("/tmp/demo.zip"))]);
+            let ready = card_with_manual(Ok(plan.clone()), false, Preview::Install, &supplied);
+            assert!(ready.buttons[0].enabled);
         });
     }
 }

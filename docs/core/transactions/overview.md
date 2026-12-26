@@ -20,4 +20,10 @@ Thunderstore 联合安装与同源升级在确认时重算整个计划。按精�
 
 CUR 显式同源升级只在旧档案预检时排除目标旧包失配的宿主约束。这些约束不产生外部提供者。求解器仍以未修改的档案为基准，必须选中请求的新版本并验证完整目标，提交前在锁内重算。
 
-CUR 支持唯一受限的跨源替换：显式选择较新版本的 CuprumBridge，可由旧 `cuprum:bridge` 迁移至 `cur:cuprum/cuprumbridge`。任务预览明确标记替换来源，确认后重新求解、校验哈希与 DLL 协议，再提交事务。其他来源仍拒绝冲突。
+CUR 支持唯一受限的跨源替换（官方旧桥迁移）：显式选择较新版本的 CuprumBridge，可由旧 `cuprum:bridge` 迁移至 `cur:cuprum/cuprumbridge`。任务预览明确标记替换来源，确认后重新求解、校验哈希与 DLL 协议，再提交事务。
+
+CUR v3 事务在现有 Resolvo 求解器之上进一步支持：
+- **版本修订序（`pkgrel`）**：按 `CurVersion(major, minor, patch, revision)` 排序（`1.4.0-2 > 1.4.0`），避免 SemVer 预发布序反转。
+- **跨源依赖与宿主检查**：CUR v3 配方的 `depends`、`optdepends`、`conflicts` 与显式 `replaces` 可同时引用 CUR（官方及第三方仓库）、`thunderstore:<Owner>-<Name>` 与 `bepinex` 虚拟能力；第三方仓库内采用同源 BFS 递归展开传递依赖。
+- **范围冲突与显式替换**：`conflicts` 支持版本范围和跨源包；`replaces` 仅在用户显式安装新包并于任务中心确认后移除被替代包。
+- **本地配方与第三方仓库事务**：本机配方（`cur:local/<ns>/<name>`）与第三方 CUR v3 仓库事务沿用相同的两阶段预览/确认、哈希复核与部署锁边界；含 `lang` 目标的配方在释放档案部署锁后再经正式版翻译管线写入，避免自锁。

@@ -344,11 +344,13 @@ fn press_action(ui: &Ui, action: TaskAction) {
             ui.task_focus.set(None);
         }
         TaskAction::ApplyJointPreview => ui.apply_joint_upgrade(),
+        TaskAction::PickCurManualSource(index) => ui.pick_cur_manual_source(index),
         TaskAction::ApplyJointRollback => ui.apply_joint_rollback(),
         TaskAction::SelectRollback(index) => ui.select_rollback(index),
         TaskAction::DismissJointPreview => {
             ui.joint_preview.set(None);
             ui.joint_rollback.set(None);
+            ui.cur_manual_files.set(std::collections::BTreeMap::new());
             ui.task_focus.set(None);
         }
         TaskAction::ApplyBepInEx => ui.apply_bepinex(),

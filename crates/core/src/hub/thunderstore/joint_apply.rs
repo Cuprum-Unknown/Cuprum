@@ -91,69 +91,79 @@ impl Hub {
                 _ => return Err(changed()),
             }
             let entry = change.after.as_ref().ok_or_else(changed)?;
-            let source = entry
-                .source
-                .as_deref()
-                .and_then(|s| s.strip_prefix(SOURCE_PREFIX))
-                .ok_or_else(changed)?;
-            let package = catalogue
-                .iter()
-                .find(|p| p.full_name.eq_ignore_ascii_case(source))
-                .ok_or_else(changed)?;
-            let version = package
-                .versions
-                .iter()
-                .find(|v| v.version_number == entry.version)
-                .ok_or_else(changed)?;
-            let cache = self.joint_verified_cache(entry, version)?;
-            if let Some(manifest) = self.store.read_entry(&entry.mod_id, &entry.version)
-                && self
-                    .store
-                    .resolve(&entry.mod_id, &entry.version)
-                    .is_some_and(|payload| {
-                        Some(&manifest.source) == entry.source.as_ref()
-                            && crate::store::verify_payload(&payload, &manifest).is_ok()
-                            && fs::read(&cache).is_ok_and(|bytes| {
-                                serde_json::to_vec(&manifest)
-                                    .is_ok_and(|expected| expected == bytes)
-                            })
-                    })
-            {
-                continue;
-            }
-            let dir = unique_download_dir(&self.download_cache())?;
-            let staged = self.stage_thunderstore_control(package, version, &dir, progress, cancel);
-            let _ = fs::remove_dir_all(dir);
-            let staged = staged?;
-            let result = (|| {
-                if staged.mod_id != entry.mod_id
-                    || Some(&staged.source) != entry.source.as_ref()
-                    || staged.dependencies != entry.dependencies
-                {
-                    return Err(changed());
-                }
-                self.check_identity_conflicts(&staged, &[])?;
-                packages::import_package(&staged, &self.store)?;
-                if !self
-                    .store
-                    .read_entry(&entry.mod_id, &entry.version)
-                    .is_some_and(|m| Some(&m.source) == entry.source.as_ref())
-                {
-                    return Err(changed());
-                }
-                let manifest = self
-                    .store
-                    .read_entry(&entry.mod_id, &entry.version)
-                    .ok_or_else(changed)?;
-                crate::atomic::replace(&cache, &serde_json::to_vec(&manifest)?)
-                    .map_err(HubError::Io)?;
-                Ok(())
-            })();
-            self.discard_staging(&staged.staging);
-            result?;
+            self.stage_thunderstore_entry(entry, &catalogue, progress, cancel)?;
         }
         Ok(())
     }
+
+    pub(in crate::hub) fn stage_thunderstore_entry(
+        &self,
+        entry: &crate::profiles::ProfileEntry,
+        catalogue: &[Package],
+        progress: &mut dyn FnMut(DownloadProgress),
+        cancel: Option<&std::sync::atomic::AtomicBool>,
+    ) -> Result<(), HubError> {
+        let source = entry
+            .source
+            .as_deref()
+            .and_then(|s| s.strip_prefix(SOURCE_PREFIX))
+            .ok_or_else(changed)?;
+        let package = catalogue
+            .iter()
+            .find(|p| p.full_name.eq_ignore_ascii_case(source))
+            .ok_or_else(changed)?;
+        let version = package
+            .versions
+            .iter()
+            .find(|v| v.version_number == entry.version)
+            .ok_or_else(changed)?;
+        let cache = self.joint_verified_cache(entry, version)?;
+        if let Some(manifest) = self.store.read_entry(&entry.mod_id, &entry.version)
+            && self
+                .store
+                .resolve(&entry.mod_id, &entry.version)
+                .is_some_and(|payload| {
+                    Some(&manifest.source) == entry.source.as_ref()
+                        && crate::store::verify_payload(&payload, &manifest).is_ok()
+                        && fs::read(&cache).is_ok_and(|bytes| {
+                            serde_json::to_vec(&manifest).is_ok_and(|expected| expected == bytes)
+                        })
+                })
+        {
+            return Ok(());
+        }
+        let dir = unique_download_dir(&self.download_cache())?;
+        let staged = self.stage_thunderstore_control(package, version, &dir, progress, cancel);
+        let _ = fs::remove_dir_all(dir);
+        let staged = staged?;
+        let result = (|| {
+            if staged.mod_id != entry.mod_id
+                || Some(&staged.source) != entry.source.as_ref()
+                || staged.dependencies != entry.dependencies
+            {
+                return Err(changed());
+            }
+            self.check_identity_conflicts(&staged, &[])?;
+            packages::import_package(&staged, &self.store)?;
+            if !self
+                .store
+                .read_entry(&entry.mod_id, &entry.version)
+                .is_some_and(|m| Some(&m.source) == entry.source.as_ref())
+            {
+                return Err(changed());
+            }
+            let manifest = self
+                .store
+                .read_entry(&entry.mod_id, &entry.version)
+                .ok_or_else(changed)?;
+            crate::atomic::replace(&cache, &serde_json::to_vec(&manifest)?)
+                .map_err(HubError::Io)?;
+            Ok(())
+        })();
+        let _ = fs::remove_dir_all(&staged.staging);
+        result
+    }
+
     pub(super) fn joint_verified_cache(
         &self,
         entry: &profiles::ProfileEntry,

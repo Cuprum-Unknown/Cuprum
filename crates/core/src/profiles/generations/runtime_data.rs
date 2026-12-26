@@ -297,20 +297,26 @@ impl Generation {
                 .profile
                 .entries
                 .iter()
-                .filter(|e| e.enabled)
+                .filter(|e| e.enabled && e.has_plugin_unit())
                 .map(|e| (&e.mod_id, &e.version))
                 .eq(self.units.iter().map(|u| (&u.mod_id, &u.version)))
         {
             return Err(invalid(path, "invalid runtime deployment manifest"));
         }
         seen.clear();
-        let enabled = self.profile.entries.iter().filter(|e| e.enabled);
+        let enabled = self
+            .profile
+            .entries
+            .iter()
+            .filter(|e| e.enabled && e.has_plugin_unit());
         for (unit, entry) in self.units.iter().zip(enabled) {
+            let is_cur = entry.source.as_deref().is_some_and(crate::cur::valid_id);
             if !is_valid_name(&unit.target)
                 || !crate::install::is_safe_component(&unit.target)
                 || !seen.insert(unit.target.to_lowercase())
                 || unit.mutable_link
                 || (unit.directory
+                    && !is_cur
                     && unit.target != directory_name(&unit.mod_id, entry.source.as_deref()))
                 || (!unit.directory && !matches!(unit.files.as_slice(), [f] if f.path==unit.target))
             {

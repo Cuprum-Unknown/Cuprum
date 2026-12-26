@@ -11,8 +11,33 @@ pub(crate) fn entry_target(
     store: &Store,
     plugins_root: &Path,
 ) -> Option<PathBuf> {
+    if !entry.has_plugin_unit() {
+        return None;
+    }
     let manifest = store.read_entry(&entry.mod_id, &entry.version)?;
-    Some(manifest_deployment(&manifest).target(&entry.mod_id, &manifest.source, plugins_root))
+    if !manifest.has_plugin_files() {
+        return None;
+    }
+    Some(manifest_target(&entry.mod_id, &manifest, plugins_root))
+}
+
+pub(crate) fn manifest_target(mod_id: &str, manifest: &StoreEntry, plugins_root: &Path) -> PathBuf {
+    let layout = manifest_deployment(manifest);
+    match layout {
+        Deployment::File(name) => plugins_root.join(name),
+        Deployment::Directory => plugins_root.join(manifest_directory_name(mod_id, manifest)),
+    }
+}
+
+pub(crate) fn manifest_directory_name<'a>(mod_id: &'a str, manifest: &'a StoreEntry) -> &'a str {
+    if let Some(dir) = manifest
+        .plugin_directory
+        .as_deref()
+        .filter(|dir| is_valid_name(dir) && crate::install::is_safe_component(dir))
+    {
+        return dir;
+    }
+    directory_name(mod_id, Some(&manifest.source))
 }
 
 pub(crate) enum Deployment {
@@ -30,6 +55,17 @@ impl Deployment {
 }
 
 pub(crate) fn manifest_deployment(manifest: &StoreEntry) -> Deployment {
+    if manifest.plugin_directory.is_some() {
+        return Deployment::Directory;
+    }
+    if manifest.is_v2_layout() {
+        return deployment_from_paths(
+            manifest
+                .files
+                .iter()
+                .filter_map(|file| file.path.strip_prefix("plugins/")),
+        );
+    }
     match manifest.source.as_str() {
         "legacy:directory" | "legacy:preserved-directory" | "cuprum:bridge" => {
             Deployment::Directory
@@ -47,9 +83,14 @@ pub(crate) fn verified_deployment_source(
 ) -> Result<(Deployment, PathBuf), PathBuf> {
     crate::store::verify_payload(&payload, manifest)?;
     let layout = manifest_deployment(manifest);
+    let base = if manifest.is_v2_layout() {
+        payload.join("plugins")
+    } else {
+        payload
+    };
     let source = match &layout {
-        Deployment::File(name) => payload.join(name),
-        Deployment::Directory => payload,
+        Deployment::File(name) => base.join(name),
+        Deployment::Directory => base,
     };
     Ok((layout, source))
 }

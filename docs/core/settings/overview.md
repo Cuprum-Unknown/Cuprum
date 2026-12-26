@@ -6,7 +6,7 @@ Settings.json 的模型、默认值、容错加载与原子保存。UI 只读写
 
 ## 输入输出
 
-- Settings：docs/FEATURES.md P6 列出的字段，JSON 键为 camelCase，缩进输出；language 存界面语言（"system" 跟随设备，或 BCP 47 标签），缺省 "system"；theme 存主题 ID，缺省 "copper"；setupCompleted 记录向导是否完成或跳过（旧 JSON 缺键按 false）；homeOrder 保存主页磁贴顺序（字符串数组，默认空；app 读取时按固定 id 表忽略未知项、去重并补齐缺失项）。
+- Settings：docs/FEATURES.md P6 列出的字段，JSON 键为 camelCase，缩进输出；language 存界面语言（"system" 跟随设备，或 BCP 47 标签），缺省 "system"；theme 存主题 ID，缺省 "copper"；setupCompleted 记录向导是否完成或跳过（旧 JSON 缺键按 false）；homeOrder 保存主页磁贴顺序（字符串数组，默认空；app 读取时按固定 id 表忽略未知项、去重并补齐缺失项）；`curSources` 保存用户配置的只读第三方 CUR v3 仓库列表（`{ id, catalogUrl, enabled }`，默认空，写入前校验 `id` 不得为 `official`/`local` 且 `catalogUrl` 为干净公开 HTTPS `/catalog.json` 地址）。
 - SettingsStore::new(app_data) 绑定 app_data/Settings.json；load() 返回 LoadedSettings { settings, created, warning }；save(&Settings) 写盘。
 - `Settings::setup_due()`：`!setupCompleted`；只有为真时 app 首启打开设置向导，向导逻辑不在 core。
 

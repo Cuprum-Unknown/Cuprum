@@ -26,6 +26,8 @@ fn selects_and_rolls_back_runtimes_per_installation_after_profile_rename() {
                 automatic: false,
                 dependencies: Vec::new(),
                 cur: None,
+                metapack: false,
+                no_plugin_unit: false,
             }],
         )
         .unwrap();

@@ -233,6 +233,8 @@ impl Locked {
             dependencies: self.dependencies.clone(),
             source: Some(self.source.clone()),
             cur: self.cur.clone(),
+            metapack: false,
+            no_plugin_unit: false,
         })
     }
 
@@ -287,9 +289,13 @@ impl Locked {
                         && r.provides
                             .iter()
                             .all(|p| cur::exact(p).is_some_and(|(id, _)| id != source))
-                        && r.conflicts
-                            .iter()
-                            .all(|id| cur::valid_id(id) && id != source)
+                        && r.conflicts.iter().all(|rule| {
+                            cur::Dependency::parse(rule).is_some_and(|dep| {
+                                dep.system_match().is_none()
+                                    && !dep.is_bepinex()
+                                    && dep.package() != source
+                            })
+                        })
                 });
         }
         if self.cur.is_some() {

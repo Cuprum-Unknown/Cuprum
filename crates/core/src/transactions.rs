@@ -52,7 +52,10 @@ pub struct TransactionPlan {
     pub after: Profile,
     pub changes: Vec<PackageChange>,
     pub dependencies: Vec<DependencyEdge>,
-    pub cur_releases: Vec<crate::cur::Release>,
+    pub cur_recipes: Vec<crate::cur::Recipe>,
+    pub cur_external_hosts: std::collections::BTreeSet<String>,
+    pub cur_local_recipe_path: Option<std::path::PathBuf>,
+    pub cur_selected_optdepends: Vec<String>,
     pub unmanaged: Vec<std::path::PathBuf>,
 }
 
@@ -82,7 +85,10 @@ impl TransactionPlan {
             after: after.clone(),
             changes,
             dependencies: dependency_edges(after),
-            cur_releases: Vec::new(),
+            cur_recipes: Vec::new(),
+            cur_external_hosts: std::collections::BTreeSet::new(),
+            cur_local_recipe_path: None,
+            cur_selected_optdepends: Vec::new(),
             unmanaged: Vec::new(),
         })
     }
@@ -136,6 +142,13 @@ fn classify(before: Option<&ProfileEntry>, after: Option<&ProfileEntry>) -> Pack
             PackageAction::Replace
         }
         (Some(old), Some(new)) if old.version != new.version && old.source.is_some() => {
+            if old.source.as_deref().is_some_and(crate::cur::valid_id) {
+                return match crate::cur::compare_versions(&old.version, &new.version) {
+                    Some(std::cmp::Ordering::Less) => PackageAction::Upgrade,
+                    Some(std::cmp::Ordering::Greater) => PackageAction::Downgrade,
+                    _ => PackageAction::Change,
+                };
+            }
             match HubVersion::parse_external(&old.version)
                 .zip(HubVersion::parse_external(&new.version))
             {
@@ -201,18 +214,22 @@ fn dependency_edges(profile: &Profile) -> Vec<DependencyEdge> {
 type CurProviders<'a> = BTreeMap<&'a str, Vec<(&'a str, &'a str)>>;
 
 pub(crate) fn cur_edges(profile: &Profile) -> Vec<DependencyEdge> {
-    let entries = profile.entries.iter().filter_map(|entry| {
+    let cur_entries = profile.entries.iter().filter_map(|entry| {
         let source = entry.source.as_deref()?;
         (entry.enabled && crate::cur::valid_id(source)).then_some((source, entry))
     });
     let mut providers = CurProviders::new();
-    for (source, entry) in entries.clone() {
-        providers
-            .entry(source)
-            .or_default()
-            .push((&entry.version, &entry.mod_id));
+    for entry in profile.entries.iter().filter(|entry| entry.enabled) {
+        if let Some(source) = entry.source.as_deref()
+            && (crate::cur::valid_id(source) || source.starts_with(SOURCE_PREFIX))
+        {
+            providers
+                .entry(source)
+                .or_default()
+                .push((&entry.version, &entry.mod_id));
+        }
     }
-    for (source, entry) in entries.clone().filter(|(_, entry)| !entry.automatic) {
+    for (source, entry) in cur_entries.clone().filter(|(_, entry)| !entry.automatic) {
         for (alias, version) in entry
             .cur
             .iter()
@@ -227,7 +244,7 @@ pub(crate) fn cur_edges(profile: &Profile) -> Vec<DependencyEdge> {
             }
         }
     }
-    entries
+    cur_entries
         .flat_map(|(_, entry)| {
             let providers = &providers;
             entry
@@ -259,9 +276,21 @@ fn cur_dependency_state(raw: &str, providers: &CurProviders<'_>) -> DependencySt
             }
         };
     }
-    let Some(candidates) = providers.get(name) else {
+    if requirement.is_bepinex() {
         return DependencyState::NoManagedProvider;
+    }
+    let candidates: Vec<(&str, &str)> = if requirement.thunderstore_package().is_some() {
+        providers
+            .iter()
+            .filter(|(src, _)| src.eq_ignore_ascii_case(name))
+            .flat_map(|(_, list)| list.iter().copied())
+            .collect()
+    } else {
+        providers.get(name).cloned().unwrap_or_default()
     };
+    if candidates.is_empty() {
+        return DependencyState::NoManagedProvider;
+    }
     if let Some(&(_, provider)) = candidates
         .iter()
         .find(|(version, _)| requirement.matches(name, version))

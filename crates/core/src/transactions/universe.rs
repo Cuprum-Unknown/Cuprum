@@ -32,29 +32,51 @@ pub struct CandidateUniverse {
     pub(crate) required_ids: BTreeSet<String>,
     pub(crate) requested: Vec<ExactRequirement>,
     pub(crate) external: Vec<VerifiedProvider>,
+    pub(crate) bepinex_version: Option<[u32; 3]>,
     pub(crate) conflicts: BTreeSet<(usize, usize)>,
 }
 
 impl CandidateUniverse {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn build_cur(
         before: &Profile,
-        index: &crate::cur::Index,
+        recipes: &[crate::cur::Recipe],
+        thunderstore_catalogue: &[Package],
         request: ExactRequirement,
         external: Vec<VerifiedProvider>,
+        bepinex_version: Option<[u32; 3]>,
         identities: &PackageIdentities,
     ) -> Result<Self, String> {
-        let mut universe = Self::build(before, &[], vec![request.clone()], external, identities)?;
-        let mut releases: Vec<_> = index.available().collect();
-        releases.sort_by_cached_key(|release| {
-            (
-                release.package.id.as_str(),
-                Reverse(HubVersion::parse(&release.package.version)),
-            )
+        let mut universe = Self::build(
+            before,
+            thunderstore_catalogue,
+            vec![request.clone()],
+            external,
+            identities,
+        )?;
+        universe.bepinex_version = bepinex_version;
+        let mut available: Vec<&crate::cur::Recipe> =
+            recipes.iter().filter(|recipe| recipe.available()).collect();
+        available.sort_by(|a, b| {
+            a.package
+                .id
+                .cmp(&b.package.id)
+                .then_with(|| Reverse(a.parsed_version()).cmp(&Reverse(b.parsed_version())))
         });
-        for release in releases {
-            let package = &release.package;
-            let mod_id = package.store_id();
-            let requested = package.id == request.package && package.version == request.version;
+        for recipe in available {
+            let id = recipe.package.id.clone();
+            let version = recipe.version_key();
+            let mod_id = recipe.store_id();
+            let dependencies = recipe.relations.depends.clone();
+            let relations = recipe.profile_relations();
+            let replaces = &recipe.relations.replaces;
+            let metapack = recipe.package.kind == crate::cur::PackageKind::Metapack;
+            let has_plugins = recipe
+                .install
+                .iter()
+                .any(|rule| rule.target == crate::cur::InstallTarget::Plugins);
+            let no_plugin_unit = !metapack && !has_plugins;
+            let requested = id == request.package && version == request.version;
             let old = before
                 .entries
                 .iter()
@@ -62,43 +84,71 @@ impl CandidateUniverse {
             if let Some(old) = old {
                 // Only an explicit Bridge request may replace its historical local source.
                 let legacy_bridge = requested
-                    && package.id == crate::cur::BRIDGE_ID
+                    && id == crate::cur::BRIDGE_ID
                     && old.source.as_deref() == Some("cuprum:bridge");
-                if old.source.as_deref() != Some(package.id.as_str()) && !legacy_bridge {
+                if old.source.as_deref() != Some(id.as_str()) && !legacy_bridge {
                     if requested {
                         return Err(format!("Store ID already in use: {mod_id}"));
                     }
                     continue;
                 }
                 if requested && !old.enabled {
-                    return Err(format!("Enable {} before updating it", package.id));
+                    return Err(format!("Enable {id} before updating it"));
                 }
                 if legacy_bridge
-                    && HubVersion::parse(&package.version) <= HubVersion::parse(&old.version)
+                    && crate::cur::compare_versions(&version, &old.version)
+                        != Some(std::cmp::Ordering::Greater)
                 {
                     return Err(
                         "Choose a newer CUR Bridge version to migrate the local package".into(),
                     );
                 }
-                if !requested || old.version == package.version {
+                if !requested || old.version == version {
                     continue;
                 }
-                if HubVersion::parse(&package.version) <= HubVersion::parse(&old.version) {
-                    return Err(format!("Cannot downgrade {}", package.id));
+                if crate::cur::compare_versions(&version, &old.version)
+                    != Some(std::cmp::Ordering::Greater)
+                {
+                    return Err(format!("Cannot downgrade {id}"));
                 }
             }
+            let new_idx = universe.candidates.len();
             universe.candidates.push(candidate(
                 ProfileEntry {
                     mod_id,
-                    version: package.version.clone(),
-                    source: Some(package.id.clone()),
+                    version,
+                    source: Some(id),
                     automatic: !requested,
-                    dependencies: package.dependencies.clone(),
-                    cur: Some(package.relations.clone()),
+                    dependencies,
+                    cur: Some(relations),
+                    metapack,
+                    no_plugin_unit,
                     ..Default::default()
                 },
                 false,
             )?);
+            // Explicitly requested packages may replace installed enabled packages listed in `replaces`.
+            if requested && !replaces.is_empty() {
+                let mut replaced_indices = Vec::new();
+                for (cand_idx, cand) in universe.candidates.iter().enumerate() {
+                    if cand.installed
+                        && cand.entry.enabled
+                        && cand.entry.source.as_deref().is_some_and(|src| {
+                            replaces.iter().any(|rep| rep.eq_ignore_ascii_case(src))
+                        })
+                    {
+                        universe
+                            .required_ids
+                            .remove(&cand.entry.mod_id.to_ascii_lowercase());
+                        replaced_indices.push(cand_idx);
+                    }
+                }
+                for cand_idx in replaced_indices {
+                    universe
+                        .conflicts
+                        .insert((cand_idx.min(new_idx), cand_idx.max(new_idx)));
+                }
+            }
         }
         universe.check_unique()?;
         universe.record_cur_conflicts();
@@ -139,6 +189,7 @@ impl CandidateUniverse {
             required_ids: BTreeSet::new(),
             requested,
             external,
+            bepinex_version: None,
             conflicts: BTreeSet::new(),
         };
         for entry in &before.entries {
@@ -204,32 +255,25 @@ impl CandidateUniverse {
     }
 
     fn record_cur_conflicts(&mut self) {
-        let mut by_source = std::collections::BTreeMap::<_, Vec<_>>::new();
-        for (index, candidate) in self.candidates.iter().enumerate() {
-            if candidate.entry.enabled
-                && let Some(source) = candidate
-                    .entry
-                    .source
-                    .as_deref()
-                    .filter(|source| crate::cur::valid_id(source))
-            {
-                by_source.entry(source).or_default().push(index);
-            }
-        }
-        for (index, candidate) in self.candidates.iter().enumerate() {
-            if !candidate.entry.enabled {
+        let len = self.candidates.len();
+        for i in 0..len {
+            if !self.candidates[i].entry.enabled {
                 continue;
             }
-            if let Some(relations) = &candidate.entry.cur {
-                for other in relations
-                    .conflicts
-                    .iter()
-                    .filter_map(|source| by_source.get(source.as_str()))
-                    .flatten()
-                    .copied()
-                    .filter(|other| *other != index)
+            for j in (i + 1)..len {
+                if !self.candidates[j].entry.enabled
+                    || self.candidates[i]
+                        .entry
+                        .mod_id
+                        .eq_ignore_ascii_case(&self.candidates[j].entry.mod_id)
                 {
-                    self.conflicts.insert((index.min(other), index.max(other)));
+                    continue;
+                }
+                if (self.candidates[i].entry.cur.is_some()
+                    || self.candidates[j].entry.cur.is_some())
+                    && crate::cur::conflicts(&self.candidates[i].entry, &self.candidates[j].entry)
+                {
+                    self.conflicts.insert((i, j));
                 }
             }
         }
@@ -343,9 +387,14 @@ impl CandidateUniverse {
             DependencyRequirement::Exact(requirement) => self.external.iter().any(|provider| {
                 provider.requirement == *requirement && !provider.evidence.trim().is_empty()
             }),
-            DependencyRequirement::Cur(requirement) => requirement
-                .system_match()
-                .is_some_and(|(matches, _)| matches),
+            DependencyRequirement::Cur(requirement) => {
+                requirement
+                    .system_match()
+                    .is_some_and(|(matches, _)| matches)
+                    || requirement
+                        .matches_bepinex(self.bepinex_version)
+                        .is_some_and(|(matches, _)| matches)
+            }
         }
     }
 
@@ -411,10 +460,17 @@ impl CandidateUniverse {
             }
         }
         for requirement in requirements {
-            if !provided.get(requirement.package()).is_some_and(|versions| {
+            let direct_key = match &requirement {
+                DependencyRequirement::Cur(cur_dep) => cur_dep
+                    .thunderstore_package()
+                    .map(str::to_ascii_lowercase)
+                    .unwrap_or_else(|| requirement.package().to_owned()),
+                DependencyRequirement::Exact(_) => requirement.package().to_owned(),
+            };
+            if !provided.get(&direct_key).is_some_and(|versions| {
                 versions
                     .iter()
-                    .any(|version| requirement.matches(requirement.package(), version))
+                    .any(|version| requirement.matches(&direct_key, version))
             }) && !self.external_satisfies(&requirement)
             {
                 return Err(format!("Unsatisfied dependency: {requirement}"));

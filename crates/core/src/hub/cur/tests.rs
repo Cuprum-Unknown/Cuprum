@@ -1,55 +1,93 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
+use crate::cur::BRIDGE_ID;
 use crate::transactions::solver::SolveError;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{io::Write, path::PathBuf};
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
 
-fn release(id: &str, version: &str) -> Value {
+fn recipe_json(id: &str, version: &str) -> Value {
     json!({
+        "schema_version": 3,
         "package": {
             "id": id,
             "version": version,
+            "revision": 1,
+            "kind": "mod",
             "name": "Fixture",
-            "category": "mod",
-            "source": "https://github.com/test/example",
+            "upstream": "https://github.com/test/example",
             "license": "MIT"
         },
+        "sources": [{
+            "id": "release",
+            "kind": "archive",
+            "format": "zip",
+            "origin": {
+                "type": "https",
+                "url": "https://github.com/test/example/releases/download/v1/example.zip"
+            },
+            "sha256": "a".repeat(64)
+        }],
+        "install": [{
+            "from": "release",
+            "strip_prefix": "BepInEx/plugins",
+            "target": "plugins"
+        }],
         "publication": {
-            "artifact": "https://github.com/test/example/releases/download/v1/example.zip",
-            "sha256": "a".repeat(64),
             "published_at": "2026-12-08T00:00:00Z"
         }
     })
 }
 
-fn parse(releases: &[Value]) -> Result<Index, String> {
-    Index::parse(
-        &serde_json::to_vec(&json!({ "schema_version": 1, "releases": releases })).unwrap(),
-    )
+fn parse(values: &[Value]) -> Result<Vec<Recipe>, String> {
+    let mut seen = BTreeSet::new();
+    let mut recipes = Vec::with_capacity(values.len());
+    for value in values {
+        let recipe = Recipe::parse_json(&serde_json::to_vec(value).unwrap())?;
+        if !seen.insert((recipe.package.id.clone(), recipe.version_key())) {
+            return Err("Duplicate recipe".into());
+        }
+        recipes.push(recipe);
+    }
+    Ok(recipes)
+}
+
+fn import_zip_for_recipe(
+    hub: &Hub,
+    recipe: &Recipe,
+    zip: &Path,
+    stage: &Path,
+) -> Result<(), HubError> {
+    let mut map = BTreeMap::new();
+    map.insert("release".to_owned(), zip.to_path_buf());
+    hub.import_assembled_recipe(recipe, &map, stage)
 }
 
 #[test]
-fn index_checks_identity_attribution_hash_and_revocation() {
-    let mut first = release("cur:test/example", "1.2.3");
+fn recipe_checks_identity_attribution_hash_and_revocation() {
+    let mut first = recipe_json("cur:test/example", "1.2.3");
     assert!(parse(&[first.clone(), first.clone()]).is_err());
-    for (table, field, value) in [
-        ("package", "id", "../example"),
-        ("package", "license", ""),
-        ("package", "version", "01.2.3"),
-        ("publication", "sha256", "abc"),
-        (
-            "publication",
-            "artifact",
-            "https://example.test/example.zip",
-        ),
-    ] {
+    for (field, value) in [("id", "../example"), ("license", ""), ("version", "01.2.3")] {
         let mut invalid = first.clone();
-        invalid[table][field] = json!(value);
+        invalid["package"][field] = json!(value);
         assert!(parse(&[invalid]).is_err(), "{field}");
     }
+    let mut bad_sha = first.clone();
+    bad_sha["sources"][0]["sha256"] = json!("abc");
+    assert!(parse(&[bad_sha]).is_err());
+
+    let mut bad_nexus = first.clone();
+    bad_nexus["sources"][0]["origin"]["url"] =
+        json!("https://cf-files.nexusmods.com/1/2/example.zip");
+    assert!(parse(&[bad_nexus]).is_err());
+
     first["publication"]["revoked_at"] = json!("2026-12-08T00:00:01Z");
-    assert_eq!(parse(&[first]).unwrap().available().count(), 0);
+    let parsed = parse(&[first]).unwrap();
+    assert_eq!(parsed.iter().filter(|r| r.available()).count(), 0);
 }
 
 #[test]
@@ -58,22 +96,23 @@ fn exact_request_never_selects_a_fork_by_alias() {
     let hub = &fixture.hub;
     let empty = Profile::new("Default");
     let empty = TransactionPlan::between(&empty, &empty).unwrap();
-    let upstream = release("cur:test/upstream", "1.0.0");
-    let mut fork = release("cur:fork/upstream", "9.0.0");
-    fork["package"]["category"] = json!("fork");
+    let upstream = recipe_json("cur:test/upstream", "1.0.0");
+    let mut fork = recipe_json("cur:fork/upstream", "9.0.0");
+    fork["package"]["kind"] = json!("fork");
     fork["package"]["fork_of"] = json!("cur:test/upstream");
-    fork["package"]["relations"] = json!({
+    fork["relations"] = json!({
         "provides": ["cur:test/upstream@1.0.0"],
         "conflicts": ["cur:test/upstream"]
     });
-    let mut dependent = release("cur:test/patch", "1.0.0");
-    dependent["package"]["dependencies"] =
-        json!(["cur:test/upstream>=1.0.0,<2.0.0", "cur:test/upstream@1.0.0",]);
-    let index = parse(&[upstream, fork.clone(), dependent.clone()]).unwrap();
+    let mut dependent = recipe_json("cur:test/patch", "1.0.0");
+    dependent["relations"] = json!({
+        "depends": ["cur:test/upstream>=1.0.0,<2.0.0", "cur:test/upstream@1.0.0"]
+    });
+    let recipes = parse(&[upstream, fork.clone(), dependent.clone()]).unwrap();
     let plan = hub
-        .solve_cur(&index, &empty, "cur:test/patch", "1.0.0")
+        .solve_cur(&recipes, &empty, "cur:test/patch", "1.0.0")
         .unwrap();
-    assert_eq!(plan.cur_releases.len(), 2);
+    assert_eq!(plan.cur_recipes.len(), 2);
     assert!(
         plan.after
             .entries
@@ -88,10 +127,10 @@ fn exact_request_never_selects_a_fork_by_alias() {
         Err(HubError::DependencyResolution(SolveError::Conflict(_)))
     ));
     let selected = hub
-        .solve_cur(&index, &empty, "cur:fork/upstream", "9.0.0")
+        .solve_cur(&recipes, &empty, "cur:fork/upstream", "9.0.0")
         .unwrap();
     let plan = hub
-        .solve_cur(&index, &selected, "cur:test/patch", "1.0.0")
+        .solve_cur(&recipes, &selected, "cur:test/patch", "1.0.0")
         .unwrap();
     assert_eq!(
         plan.dependencies[0].state,
@@ -101,7 +140,7 @@ fn exact_request_never_selects_a_fork_by_alias() {
     );
     assert_eq!(plan.dependencies[1].state, plan.dependencies[0].state);
     assert!(matches!(
-        hub.solve_cur(&index, &selected, "cur:test/upstream", "1.0.0"),
+        hub.solve_cur(&recipes, &selected, "cur:test/upstream", "1.0.0"),
         Err(HubError::DependencyResolution(SolveError::Conflict(_)))
     ));
 }
@@ -110,13 +149,13 @@ fn exact_request_never_selects_a_fork_by_alias() {
 fn cur_ranges_intersect_across_the_dependency_graph() {
     let fixture = Fixture::new();
     let hub = &fixture.hub;
-    let mut root = release("cur:test/root", "1.0.0");
-    root["package"]["dependencies"] = json!(["cur:test/library>=1.2.0,<3.0.0", "cur:test/helper"]);
-    let mut helper = release("cur:test/helper", "1.0.0");
-    helper["package"]["dependencies"] = json!(["cur:test/library>1.2.0,<=1.10.0"]);
-    let versions =
-        ["2.0.0", "1.2.0", "1.10.0", "1.9.0"].map(|version| release("cur:test/library", version));
-    let index = parse(
+    let mut root = recipe_json("cur:test/root", "1.0.0");
+    root["relations"] = json!({ "depends": ["cur:test/library>=1.2.0,<3.0.0", "cur:test/helper"] });
+    let mut helper = recipe_json("cur:test/helper", "1.0.0");
+    helper["relations"] = json!({ "depends": ["cur:test/library>1.2.0,<=1.10.0"] });
+    let versions = ["2.0.0", "1.2.0", "1.10.0", "1.9.0"]
+        .map(|version| recipe_json("cur:test/library", version));
+    let recipes = parse(
         &[root.clone(), helper.clone()]
             .into_iter()
             .chain(versions.clone())
@@ -124,7 +163,7 @@ fn cur_ranges_intersect_across_the_dependency_graph() {
     )
     .unwrap();
     let plan = hub
-        .preview_cur_with("cur:test/root", "1.0.0", |_| Ok(&index))
+        .preview_cur_with("cur:test/root", "1.0.0", |_| Ok(recipes.clone()))
         .unwrap();
     assert_eq!(
         plan.after
@@ -161,7 +200,7 @@ fn cur_ranges_intersect_across_the_dependency_graph() {
     ])
     .unwrap();
     let error = hub
-        .preview_cur_with("cur:test/root", "1.0.0", |_| Ok(&exhausted))
+        .preview_cur_with("cur:test/root", "1.0.0", |_| Ok(exhausted))
         .unwrap_err();
     let HubError::DependencyResolution(SolveError::Conflict(report)) = error else {
         panic!("expected solver conflict");
@@ -179,11 +218,15 @@ fn cur_ranges_intersect_across_the_dependency_graph() {
 fn virtual_version_mismatch_cannot_be_satisfied_by_an_index_package() {
     let fixture = Fixture::new();
     let hub = &fixture.hub;
-    let mut root = release("cur:test/root", "1.0.0");
-    root["package"]["dependencies"] = json!(["cuprum-bridge-protocol<0.0.0"]);
-    let index = parse(&[root, release("cur:test/cuprum-bridge-protocol", "1.0.0")]).unwrap();
+    let mut root = recipe_json("cur:test/root", "1.0.0");
+    root["relations"] = json!({ "depends": ["cuprum-bridge-protocol<0.0.0"] });
+    let recipes = parse(&[
+        root,
+        recipe_json("cur:test/cuprum-bridge-protocol", "1.0.0"),
+    ])
+    .unwrap();
     let error = hub
-        .preview_cur_with("cur:test/root", "1.0.0", |_| Ok(&index))
+        .preview_cur_with("cur:test/root", "1.0.0", |_| Ok(recipes))
         .unwrap_err();
     let HubError::DependencyResolution(SolveError::Conflict(report)) = error else {
         panic!("expected solver conflict");
@@ -241,7 +284,7 @@ fn cur_catalog_cache_keeps_last_valid_directory_after_failed_refresh() {
     let registry = fixture.hub.cur_registry();
     let revision = "a".repeat(40);
     let body = serde_json::to_vec(&json!({
-        "schema_version": 2, "revision": revision, "packages": []
+        "schema_version": 3, "revision": revision, "packages": []
     }))
     .unwrap();
     assert!(registry.cached_catalog().unwrap().is_none());
@@ -267,9 +310,9 @@ fn cur_confirmation_rechecks_revocation_and_preserves_registry_error() {
     let fixture = Fixture::new();
     let hub = &fixture.hub;
     let id = "cur:test/example";
-    let mut record = release(id, "1.0.0");
-    let index = parse(&[record.clone()]).unwrap();
-    let plan = hub.preview_cur_with(id, "1.0.0", |_| Ok(&index)).unwrap();
+    let mut record = recipe_json(id, "1.0.0");
+    let recipes = parse(&[record.clone()]).unwrap();
+    let plan = hub.preview_cur_with(id, "1.0.0", |_| Ok(recipes)).unwrap();
     let cancel = AtomicBool::new(false);
     let failure = hub.apply_cur_with(
         &plan,
@@ -278,17 +321,14 @@ fn cur_confirmation_rechecks_revocation_and_preserves_registry_error() {
             assert_eq!((actual_id, version), (id, "1.0.0"));
             Err(HubError::CurRegistry("Invalid CUR package index".into()))
         },
-        |_| panic!("broken index cannot reach import"),
+        &mut |_| panic!("broken index cannot reach import"),
     );
     assert!(matches!(failure, Err(HubError::CurRegistry(_))));
     record["publication"]["revoked_at"] = json!("2026-12-08T00:00:01Z");
     let fresh = parse(&[record]).unwrap();
-    let failure = hub.apply_cur_with(
-        &plan,
-        &cancel,
-        |_, _, _| Ok(fresh),
-        |_| panic!("revoked release cannot reach import"),
-    );
+    let failure = hub.apply_cur_with(&plan, &cancel, |_, _, _| Ok(fresh), &mut |_| {
+        panic!("revoked release cannot reach import")
+    });
     assert!(matches!(
         failure,
         Err(HubError::Profile(ProfileError::PlanChanged))
@@ -306,26 +346,28 @@ fn verified_zip_installs_transactionally_and_retains_user_config() {
     let artifact = fixture.zip(
         "package.zip",
         &[
-            ("BepInEx/plugins/Example.dll", b"fixture"),
+            ("BepInEx/plugins/Example.dll", b"MZ\x90\x00fixture"),
             ("BepInEx/plugins/resources/readme.txt", b"resource"),
         ],
     );
-    let bad = fixture.zip("bad.zip", &[("BepInEx/plugins/Example.dll", b"wrong")]);
-    let mut record = release("cur:test/example", "1.0.0");
-    record["package"]["dependencies"] = json!([
-        "cuprum>=0.2.0,<0.3.0",
-        "cuprum-bridge-protocol>=1.0.0,<2.0.0"
-    ]);
-    record["publication"]["sha256"] = json!(format!(
+    let bad = fixture.zip("bad.zip", &[("BepInEx/plugins/Example.dll", b"MZwrong")]);
+    let mut record = recipe_json("cur:test/example", "1.0.0");
+    record["relations"] = json!({
+        "depends": [
+            "cuprum>=0.2.0,<0.3.0",
+            "cuprum-bridge-protocol>=1.0.0,<2.0.0"
+        ]
+    });
+    record["sources"][0]["sha256"] = json!(format!(
         "{:x}",
         Sha256::digest(fs::read(&artifact).unwrap())
     ));
-    let index = parse(&[record.clone()]).unwrap();
+    let recipes = parse(&[record.clone()]).unwrap();
     let plan = hub
-        .preview_cur_with("cur:test/example", "1.0.0", |_| Ok(&index))
+        .preview_cur_with("cur:test/example", "1.0.0", |_| Ok(recipes.clone()))
         .unwrap();
     assert_eq!(plan.after.entries.len(), 1);
-    assert_eq!(plan.cur_releases.len(), 1);
+    assert_eq!(plan.cur_recipes.len(), 1);
     assert_eq!(plan.dependencies.len(), 2);
     assert!(
         plan.dependencies
@@ -333,15 +375,12 @@ fn verified_zip_installs_transactionally_and_retains_user_config() {
             .all(|edge| matches!(edge.state, DependencyState::ExternalVerified { .. }))
     );
     let cancel = AtomicBool::new(false);
-    record["publication"]["sha256"] = json!("a".repeat(64));
+    record["sources"][0]["sha256"] = json!("a".repeat(64));
     let changed = parse(&[record]).unwrap();
     assert!(matches!(
-        hub.apply_cur_with(
-            &plan,
-            &cancel,
-            |_, _, _| Ok(changed),
-            |_| panic!("plan changed")
-        ),
+        hub.apply_cur_with(&plan, &cancel, |_, _, _| Ok(changed), &mut |_| panic!(
+            "plan changed"
+        ),),
         Err(HubError::Profile(ProfileError::PlanChanged))
     ));
     let stage = fixture.root.join("stage");
@@ -349,8 +388,11 @@ fn verified_zip_installs_transactionally_and_retains_user_config() {
         hub.apply_cur_with(
             &plan,
             &cancel,
-            |_, _, _| Ok(index.clone()),
-            |release| { hub.import_cur_zip(release, &bad, &stage) }
+            |_, _, _| Ok(recipes.clone()),
+            &mut |item| match item {
+                CurImport::Recipe(recipe) => import_zip_for_recipe(hub, recipe, &bad, &stage),
+                CurImport::Thunderstore(_) => panic!("no ts"),
+            },
         )
         .is_err()
     );
@@ -359,8 +401,11 @@ fn verified_zip_installs_transactionally_and_retains_user_config() {
     hub.apply_cur_with(
         &plan,
         &cancel,
-        |_, _, _| Ok(index),
-        |release| hub.import_cur_zip(release, &artifact, &stage),
+        |_, _, _| Ok(recipes),
+        &mut |item| match item {
+            CurImport::Recipe(recipe) => import_zip_for_recipe(hub, recipe, &artifact, &stage),
+            CurImport::Thunderstore(_) => panic!("no ts"),
+        },
     )
     .unwrap();
     let current = hub.plugins_dir().unwrap();
@@ -382,70 +427,6 @@ fn verified_zip_installs_transactionally_and_retains_user_config() {
 }
 
 #[test]
-#[ignore = "requires a Store-generated v2 snapshot and the compatible Bridge 0.1.3 ZIP"]
-fn installs_bridge_from_a_store_generated_v2_snapshot() {
-    let fixture = Fixture::new();
-    let hub = &fixture.hub;
-    let snapshot = PathBuf::from(std::env::var_os("CUPRUM_CUR_TEST_SNAPSHOT").unwrap());
-    let zip = PathBuf::from(std::env::var_os("CUPRUM_CUR_TEST_ZIP").unwrap());
-    let catalog = Catalog::parse(&fs::read(snapshot.join("catalog.json")).unwrap()).unwrap();
-    let load = |before: &Profile, id: &str, version: &str| {
-        catalog.resolve_index_for_profile(id, version, before, |package| {
-            let slug = package.strip_prefix(PREFIX).unwrap();
-            let path = snapshot.join("packages").join(format!("{slug}.json"));
-            let bytes = fs::read(path).map_err(HubError::Io)?;
-            catalog
-                .parse_package(package, &bytes)
-                .map_err(HubError::CurRegistry)
-        })
-    };
-    let version = "0.1.3";
-    let plan = hub
-        .preview_cur_with(BRIDGE_ID, version, |before| {
-            load(before, BRIDGE_ID, version)
-        })
-        .unwrap();
-    let stage = fixture.root.join("stage");
-    hub.apply_cur_with(&plan, &AtomicBool::new(false), load, |release| {
-        hub.import_cur_zip(release, &zip, &stage)
-    })
-    .unwrap();
-    let (_, profile) = hub.active_profile().unwrap();
-    assert_eq!(profile.entries.len(), 1);
-    assert_eq!(profile.entries[0].source.as_deref(), Some(BRIDGE_ID));
-    assert_eq!(profile.entries[0].version, version);
-}
-
-#[test]
-#[ignore = "requires the local test index and the published CuprumBridge ZIP"]
-fn installs_the_published_bridge_as_the_only_test_package() {
-    let fixture = Fixture::new();
-    let hub = &fixture.hub;
-    let index_path = std::env::var_os("CUPRUM_CUR_TEST_INDEX").unwrap();
-    let zip = PathBuf::from(std::env::var_os("CUPRUM_CUR_TEST_ZIP").unwrap());
-    let index = Index::parse(&fs::read(index_path).unwrap()).unwrap();
-    let releases: Vec<_> = index.available().collect();
-    assert_eq!(releases.len(), 1);
-    let bridge = &releases[0].package;
-    assert_eq!(bridge.id, BRIDGE_ID);
-    let version = bridge.version.clone();
-    let plan = hub
-        .preview_cur_with(BRIDGE_ID, &version, |_| Ok(&index))
-        .unwrap();
-    let stage = fixture.root.join("stage");
-    hub.apply_cur_with(
-        &plan,
-        &AtomicBool::new(false),
-        |_, _, _| Ok(index),
-        |release| hub.import_cur_zip(release, &zip, &stage),
-    )
-    .unwrap();
-    let status = hub.bridge_install_status().unwrap();
-    assert!(status.installed);
-    assert_eq!(status.version.as_deref(), Some(version.as_str()));
-}
-
-#[test]
 fn explicit_bridge_request_can_migrate_only_the_legacy_source_to_newer_version() {
     let fixture = Fixture::new();
     let mut before = Profile::new("Default");
@@ -455,16 +436,16 @@ fn explicit_bridge_request_can_migrate_only_the_legacy_source_to_newer_version()
         source: Some("cuprum:bridge".into()),
         ..Default::default()
     });
-    let index = parse(&[release(BRIDGE_ID, "0.1.2")]).unwrap();
+    let recipes = parse(&[recipe_json(BRIDGE_ID, "0.1.2")]).unwrap();
     let current = TransactionPlan::between(&before, &before).unwrap();
     let plan = fixture
         .hub
-        .solve_cur(&index, &current, BRIDGE_ID, "0.1.2")
+        .solve_cur(&recipes, &current, BRIDGE_ID, "0.1.2")
         .unwrap();
-    assert_eq!(plan.cur_releases.len(), 1);
+    assert_eq!(plan.cur_recipes.len(), 1);
     assert_eq!(plan.changes[0].action, PackageAction::Replace);
     assert_eq!(plan.after.entries[0].source.as_deref(), Some(BRIDGE_ID));
-    let older = parse(&[release(BRIDGE_ID, "0.1.1")]).unwrap();
+    let older = parse(&[recipe_json(BRIDGE_ID, "0.1.1")]).unwrap();
     assert!(
         fixture
             .hub
@@ -476,61 +457,8 @@ fn explicit_bridge_request_can_migrate_only_the_legacy_source_to_newer_version()
     assert!(
         fixture
             .hub
-            .solve_cur(&index, &current, BRIDGE_ID, "0.1.2")
+            .solve_cur(&recipes, &current, BRIDGE_ID, "0.1.2")
             .is_err()
-    );
-}
-
-#[test]
-#[ignore = "requires local old and new CuprumBridge ZIPs"]
-fn migrates_legacy_bridge_through_confirmed_cur_transaction() {
-    let fixture = Fixture::new();
-    let old = PathBuf::from(std::env::var_os("CUPRUM_CUR_TEST_OLD_ZIP").unwrap());
-    let new = PathBuf::from(std::env::var_os("CUPRUM_CUR_TEST_ZIP").unwrap());
-    let index_path = std::env::var_os("CUPRUM_CUR_TEST_INDEX").unwrap();
-    let index = Index::parse(&fs::read(index_path).unwrap()).unwrap();
-    let version = index.available().next().unwrap().package.version.clone();
-    let staged = crate::install::stage_archive(&old, &fixture.root.join("old")).unwrap();
-    let payload = crate::install::plan_package(&staged).unwrap();
-    let checked = crate::bridge::install::validate_payload(&payload).unwrap();
-    let old_version = crate::mods::read_mod_version(&checked.plugin).unwrap();
-    let id = crate::bridge::install::BRIDGE_DIR;
-    fixture
-        .hub
-        .store
-        .import_dir(
-            checked.plugin.parent().unwrap(),
-            id,
-            &old_version,
-            "cuprum:bridge",
-        )
-        .unwrap();
-    let mut profile = Profile::new("Default");
-    profile.entries.push(crate::profiles::ProfileEntry {
-        mod_id: id.into(),
-        version: old_version,
-        source: Some("cuprum:bridge".into()),
-        ..Default::default()
-    });
-    crate::hub::profile_catalog::activate_profile_fixture(&fixture.hub, &profile);
-    let hub = &fixture.hub;
-    let plan = hub
-        .preview_cur_with(BRIDGE_ID, &version, |_| Ok(&index))
-        .unwrap();
-    assert_eq!(plan.changes[0].action, PackageAction::Replace);
-    let stage = fixture.root.join("stage");
-    hub.apply_cur_with(
-        &plan,
-        &AtomicBool::new(false),
-        |_, _, _| Ok(index),
-        |release| hub.import_cur_zip(release, &new, &stage),
-    )
-    .unwrap();
-    let status = hub.bridge_install_status().unwrap();
-    assert_eq!(status.version.as_deref(), Some(version.as_str()));
-    assert_eq!(
-        hub.active_profile().unwrap().1.entries[0].source.as_deref(),
-        Some(BRIDGE_ID)
     );
 }
 

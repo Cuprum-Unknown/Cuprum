@@ -11,6 +11,7 @@ pub(super) fn services(ui: &Ui) -> View {
         .gap(scaled(&ui.zoom, 16.0))
         .child(nexus(ui))
         .child(github_proxy(ui))
+        .child(cur_sources(ui))
         .child(github(ui))
 }
 
@@ -95,6 +96,94 @@ fn github_proxy(ui: &Ui) -> View {
                 true,
                 move || proxy.toggle_github_proxy_fallback(),
             ))),
+    )
+}
+
+fn cur_sources(ui: &Ui) -> View {
+    let z = ui.zoom;
+    let id_draft = signal(String::new());
+    let url_draft = signal(String::new());
+    let add_ui = ui.clone();
+    let list_ui = ui.clone();
+    let settings = ui.settings;
+    panel(
+        &z,
+        move || t!("cur.sources_title"),
+        section(&z)
+            .child(pix(move || t!("cur.sources_note"), 11.0, TEXT_MUTED, &z))
+            .child(
+                settings_input(&z, id_draft, false)
+                    .placeholder(move || t!("cur.sources_id_placeholder")),
+            )
+            .child(
+                settings_input(&z, url_draft, false)
+                    .placeholder(move || t!("cur.sources_url_placeholder")),
+            )
+            .child(actions(&z).child(button(
+                &z,
+                move || t!("cur.sources_add"),
+                true,
+                move || {
+                    if add_ui.add_cur_source(id_draft.get(), url_draft.get()) {
+                        id_draft.set(String::new());
+                        url_draft.set(String::new());
+                    }
+                },
+            )))
+            .child(dynamic(move || {
+                let sources = settings.get().cur_sources;
+                if sources.is_empty() {
+                    return view().child(pix(
+                        move || t!("cur.sources_empty"),
+                        11.0,
+                        TEXT_MUTED,
+                        &z,
+                    ));
+                }
+                let mut rows = view().flex_col().gap(scaled(&z, 6.0));
+                for source in sources {
+                    let toggle_ui = list_ui.clone();
+                    let remove_ui = list_ui.clone();
+                    let toggle_id = source.id.clone();
+                    let remove_id = source.id.clone();
+                    let enabled = source.enabled;
+                    let label = format!("cur:{}/ · {}", source.id, source.catalog_url);
+                    rows = rows.child(
+                        actions(&z)
+                            .justify_between()
+                            .child(pix(
+                                move || label.clone(),
+                                11.0,
+                                if enabled { TEXT } else { TEXT_MUTED },
+                                &z,
+                            ))
+                            .child(
+                                actions(&z)
+                                    .child(button(
+                                        &z,
+                                        move || {
+                                            if enabled {
+                                                t!("cur.sources_disable")
+                                            } else {
+                                                t!("cur.sources_enable")
+                                            }
+                                        },
+                                        true,
+                                        move || {
+                                            toggle_ui.toggle_cur_source(toggle_id.clone(), !enabled)
+                                        },
+                                    ))
+                                    .child(danger_button(
+                                        &z,
+                                        move || t!("cur.sources_remove"),
+                                        true,
+                                        move || remove_ui.remove_cur_source(remove_id.clone()),
+                                    )),
+                            ),
+                    );
+                }
+                rows
+            })),
     )
 }
 

@@ -22,6 +22,8 @@ pub struct PackagePlan {
     pub staging: PathBuf,
     pub files: Vec<PackageFile>,
     pub single: bool,
+    pub plugin_directory: Option<String>,
+    pub layout_version: Option<u32>,
     pub warnings: Vec<String>,
     pub dependencies: Vec<String>,
 }
@@ -159,7 +161,14 @@ pub(crate) fn import_package(plan: &PackagePlan, store: &Store) -> Result<Stored
         let _ = fs::remove_dir_all(&temporary);
         return Err(error);
     }
-    let imported = store.import_dir(&temporary, &plan.mod_id, &plan.version, &plan.source);
+    let imported = store.import_dir_with_layout(
+        &temporary,
+        &plan.mod_id,
+        &plan.version,
+        &plan.source,
+        plan.plugin_directory.clone(),
+        plan.layout_version,
+    );
     let _ = fs::remove_dir_all(&temporary);
     match imported {
         Ok(stored) => Ok(stored),
@@ -171,6 +180,15 @@ pub(crate) fn import_package(plan: &PackagePlan, store: &Store) -> Result<Stored
                 .read_entry(&plan.mod_id, &plan.version)
                 .ok_or_else(|| PackageError::MissingPayload(path.clone()))?;
             verify_payload(&path, &entry).map_err(PackageError::StoreChanged)?;
+            if entry.plugin_directory != plan.plugin_directory
+                || entry.layout_version != plan.layout_version
+            {
+                return Err(PackageError::PayloadConflict {
+                    mod_id: plan.mod_id.clone(),
+                    version: plan.version.clone(),
+                    file: "layout".into(),
+                });
+            }
             if let Some(file) = payload_difference(plan, &entry)? {
                 return Err(PackageError::PayloadConflict {
                     mod_id: plan.mod_id.clone(),

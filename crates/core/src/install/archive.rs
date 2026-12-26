@@ -151,6 +151,14 @@ pub fn stage_archive(
 ) -> Result<StagedArchive, ArchiveError> {
     let format = ArchiveFormat::from_path(archive_path)
         .ok_or_else(|| ArchiveError::UnsupportedFormat(archive_path.to_path_buf()))?;
+    stage_archive_with_format(archive_path, format, staging_root)
+}
+
+pub fn stage_archive_with_format(
+    archive_path: &Path,
+    format: ArchiveFormat,
+    staging_root: &Path,
+) -> Result<StagedArchive, ArchiveError> {
     if staging_root.exists() {
         return Err(ArchiveError::StagingExists(staging_root.to_path_buf()));
     }

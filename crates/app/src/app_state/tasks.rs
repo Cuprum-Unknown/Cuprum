@@ -50,6 +50,7 @@ pub enum TaskAction {
     ApplyStoreGc,
     DismissStoreGc,
     ApplyJointPreview,
+    PickCurManualSource(usize),
     CancelJointPreparation,
     ApplyJointRollback,
     SelectRollback(usize),
@@ -220,7 +221,8 @@ pub fn cards(ui: &Ui) -> Vec<TaskCard> {
         ));
     }
     if let Some(result) = ui.joint_preview.get() {
-        let mut card = joint_preview::card(
+        let manual_files = ui.cur_manual_files.get();
+        let mut card = joint_preview::card_with_manual(
             result,
             ui.mod_files_busy() || ui.profiles.is_busy(),
             ui.joint_rollback.with(|value| {
@@ -228,6 +230,7 @@ pub fn cards(ui: &Ui) -> Vec<TaskCard> {
                     joint_preview::Preview::Rollback(r.position())
                 })
             }),
+            &manual_files,
         );
         if ui.remote_busy.get() == Some(super::state::RemoteWork::JointApply) {
             card.buttons.push(TaskButton {

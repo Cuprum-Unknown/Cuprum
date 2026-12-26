@@ -63,6 +63,17 @@ impl Hub {
         } else if confirmed.is_some() {
             return Err(ProfileError::PlanChanged.into());
         }
+        let multi_target_changed = target.changes.iter().any(|change| {
+            change.action != crate::transactions::PackageAction::Keep
+                && change.after.as_ref().is_some_and(|entry| {
+                    self.store
+                        .read_entry(&entry.mod_id, &entry.version)
+                        .is_some_and(|manifest| manifest.is_v2_layout())
+                })
+        });
+        if multi_target_changed {
+            return self.publish_v2(Some(before), &target.after, || Ok(()));
+        }
         let transaction = toggle::Toggle::prepare(
             install.clone(),
             runtime,

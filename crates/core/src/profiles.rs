@@ -72,6 +72,16 @@ pub struct ProfileEntry {
     pub dependencies: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cur: Option<crate::cur::Relations>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub metapack: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_plugin_unit: bool,
+}
+
+impl ProfileEntry {
+    pub(crate) fn has_plugin_unit(&self) -> bool {
+        !self.metapack && !self.no_plugin_unit
+    }
 }
 
 impl Default for Profile {
@@ -182,6 +192,8 @@ impl Default for ProfileEntry {
             automatic: false,
             dependencies: Vec::new(),
             cur: None,
+            metapack: false,
+            no_plugin_unit: false,
         }
     }
 }

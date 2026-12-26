@@ -10,7 +10,7 @@
 
 ## 部署与提交
 
-安装预览、运行目录构建、停用项定位和清单校验共用[部署目录映射](../../../crates/core/src/profiles/deployment/directories.rs)。[内置表](../../../crates/core/src/profiles/deployment/thunderstore_directories.json)只改变 Plugins 下的单层目录名，保留 Store、档案和依赖身份。单 DLL 保留文件名。若目标与其他部署单元或未托管目录重名（忽略大小写），部署停止，保留原文件。
+安装预览、运行目录构建、停用项定位和清单校验共用[部署目录映射](../../../crates/core/src/profiles/deployment/directories.rs)。[内置表](../../../crates/core/src/profiles/deployment/thunderstore_directories.json)只改变 Plugins 下的单层目录名，保留 Store、档案和依赖身份；CUR v3 配方也可在 Store 清单中声明单段安全 `plugin_directory` 覆盖目录名，`metapack` 条目不生成磁盘插件单元，仅参与依赖求解与档案记录。单 DLL 保留文件名。若目标与其他部署单元或未托管目录重名（忽略大小写），部署停止，保留原文件。
 
 [部署协调器](../../../crates/core/src/hub/deployment_transaction/runtime.rs)统一编排 v2 构建、校验、发布和选择；档案目录负责档案与选择记录的读写。切档、单包与整合包共用部署事务锁，磁盘锁文件仍为 `Thunderstore.lock`。
 

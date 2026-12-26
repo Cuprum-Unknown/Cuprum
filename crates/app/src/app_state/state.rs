@@ -27,6 +27,7 @@ use std::fs;
 use std::future::Future;
 use std::io;
 use std::path::Path;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use super::batch::BatchProgress;
@@ -75,6 +76,7 @@ pub struct Ui {
     pub(crate) cur_browser: super::cur::CurBrowser,
     pub cur_refreshing: Signal<bool>,
     pub cur_error: Signal<Option<String>>,
+    pub cur_manual_files: Signal<BTreeMap<String, PathBuf>>,
     pub remote_all: Signal<Vec<RemoteRow>>,
     pub remote_query: Signal<String>,
     pub announcement: Signal<Option<String>>,
@@ -246,6 +248,7 @@ impl Ui {
             cur_browser: super::cur::CurBrowser::new(),
             cur_refreshing: signal(false),
             cur_error: signal(None),
+            cur_manual_files: signal(BTreeMap::new()),
             remote_query: signal(String::new()),
             announcement: signal(announcement),
             joint_cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),

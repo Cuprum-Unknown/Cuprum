@@ -4,7 +4,6 @@ use std::sync::Arc;
 
 use cuprum_core::cur::BRIDGE_ID;
 use cuprum_core::hub::HubError;
-use cuprum_core::version::HubVersion;
 use nsh_core::prelude::*;
 
 use super::{cur::cur_registry, state::Ui};
@@ -50,9 +49,10 @@ impl Ui {
                 {
                     registry
                         .fetch_package(&catalog, BRIDGE_ID)?
-                        .available()
-                        .max_by_key(|release| HubVersion::parse(&release.package.version))
-                        .map(|release| release.package.version.clone())
+                        .into_iter()
+                        .filter(|recipe| recipe.available())
+                        .max_by_key(|recipe| recipe.parsed_version())
+                        .map(|recipe| recipe.version_key())
                 } else {
                     None
                 };

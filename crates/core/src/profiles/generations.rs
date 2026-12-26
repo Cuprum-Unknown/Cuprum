@@ -9,11 +9,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use super::deployment::directory_name;
+use super::deployment::{directory_name, manifest_directory_name};
 use super::{Deployment, Profile, ProfileError, is_valid_name, verified_deployment_source};
 use crate::store::{self, Store, StoreEntry, StoreFile};
 use crate::{links, mods, paths};
 
+pub(crate) mod cur_targets;
 mod delete_drift;
 pub(crate) use delete_drift::FileDrift;
 pub(crate) mod history;
@@ -94,6 +95,9 @@ fn stage_plugins<'a>(
         if !mods.insert(entry.mod_id.to_ascii_lowercase()) {
             return Err(ProfileError::DuplicateMod(entry.mod_id.clone()));
         }
+        if !entry.has_plugin_unit() {
+            continue;
+        }
         let store = store_for(entry);
         if let Some(source) = &entry.source
             && !store
@@ -150,19 +154,38 @@ fn deployment_unit(
         .map_err(|path| invalid(&path, "Store payload failed verification"))?;
     let (target, directory) = match layout {
         Deployment::File(name) => (name, false),
-        Deployment::Directory => (directory_name(id, Some(&manifest.source)).to_owned(), true),
+        Deployment::Directory => (manifest_directory_name(id, &manifest).to_owned(), true),
     };
     if !crate::install::is_safe_component(&target) {
         return Err(invalid(&source, "unsafe deployment target"));
     }
+    let (files, directories) = if manifest.is_v2_layout() {
+        let files = manifest
+            .files
+            .into_iter()
+            .filter_map(|mut file| {
+                let rel = file.path.strip_prefix("plugins/")?.to_owned();
+                file.path = rel;
+                Some(file)
+            })
+            .collect();
+        let directories = manifest.directories.map(|dirs| {
+            dirs.into_iter()
+                .filter_map(|dir| dir.strip_prefix("plugins/").map(str::to_owned))
+                .collect()
+        });
+        (files, directories)
+    } else {
+        (manifest.files, manifest.directories)
+    };
     Ok((
         Unit {
             mod_id: id.to_owned(),
             version: version.to_owned(),
             target,
             directory,
-            files: manifest.files,
-            directories: manifest.directories,
+            files,
+            directories,
             mutable_link: false,
         },
         source,
@@ -297,6 +320,8 @@ fn verify_unit(target: &Path, unit: &Unit) -> Result<(), ProfileError> {
                 installed_at: String::new(),
                 files: unit.files.clone(),
                 directories: unit.directories.clone(),
+                plugin_directory: None,
+                layout_version: None,
             },
         )
         .map_err(|path| invalid(&path, "deployment has changed"));

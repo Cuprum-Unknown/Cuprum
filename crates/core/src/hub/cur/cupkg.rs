@@ -1,12 +1,13 @@
-//! Resolve one locked CUR release and import only into the supplied temporary Store.
+//! Resolve one locked CUR v3 recipe and import only into the supplied temporary Store.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use super::{Hub, HubError, registry, unique_download_dir};
-use crate::cur::{self, Index, Release};
+use crate::cur::{self, PackageKind, Recipe, SourceKind, SourceOrigin};
 use crate::install;
 use crate::network::{Network, ReleaseAsset};
 use crate::profiles::cupkg::Locked;
@@ -20,40 +21,72 @@ impl Hub {
         store: &Store,
         cancel: Option<&AtomicBool>,
     ) -> Result<String, HubError> {
-        if !cur::valid_id(&locked.source) || !cur::valid_version(&locked.version) {
+        if !cur::valid_official_id(&locked.source) || !cur::valid_version(&locked.version) {
             return Err(HubError::Plan(
                 "Invalid locked CUR identity or version".into(),
             ));
         }
         let network = Network::same_host_direct(registry::REGISTRY_HOST)?;
         let catalog = registry::parse_catalog(&registry::fetch_catalog_bytes(&network)?)?;
-        let package = registry::fetch_package(&network, &catalog, &locked.source)?;
-        let release = locked_release(&package, locked)?;
+        let recipes = registry::fetch_package(&network, &catalog, &locked.source)?;
+        let recipe = locked_recipe(&recipes, locked)?;
+        if recipe.package.kind == PackageKind::Metapack {
+            return Ok(recipe.store_id());
+        }
         if let Some(cancel) = cancel {
             super::check_cancel(cancel)?;
         }
-        let network =
-            Network::cur_artifacts_direct()?.with_github_proxy(self.settings.github_proxy_fallback);
         let directory = unique_download_dir(scratch)?;
         let result = (|| {
-            let archive = directory.join("artifact.zip");
-            network
-                .download_release(
-                    ReleaseAsset {
-                        url: &release.publication.artifact,
-                        sha256: &release.publication.sha256,
-                    },
-                    &archive,
-                    install::MAX_ARCHIVE_BYTES,
-                    Duration::from_secs(180),
-                    &mut |_| {},
-                    cancel,
-                )
-                .map_err(|error| error.without_url_parameters())?;
+            let mut local_sources = BTreeMap::new();
+            for source in &recipe.sources {
+                if let Some(cancel) = cancel {
+                    super::check_cancel(cancel)?;
+                }
+                match &source.origin {
+                    SourceOrigin::Https { url } => {
+                        let is_github = reqwest::Url::parse(url)
+                            .ok()
+                            .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
+                            .as_deref()
+                            == Some("github.com");
+                        let net = Network::cur_source(url, true)?
+                            .with_github_proxy(is_github && self.settings.github_proxy_fallback);
+                        let ext = match source.kind {
+                            SourceKind::Archive => {
+                                source.format.map_or("bin", |f| f.extension()).to_owned()
+                            }
+                            SourceKind::File => "bin".to_owned(),
+                        };
+                        let dest = directory
+                            .join("downloads")
+                            .join(format!("{}.{ext}", source.id));
+                        net.download_release(
+                            ReleaseAsset {
+                                url,
+                                sha256: &source.sha256,
+                            },
+                            &dest,
+                            install::MAX_ARCHIVE_BYTES,
+                            Duration::from_secs(180),
+                            &mut |_| {},
+                            cancel,
+                        )
+                        .map_err(|error| error.without_url_parameters())?;
+                        local_sources.insert(source.id.clone(), dest);
+                    }
+                    SourceOrigin::Manual { filename_hint, .. } => {
+                        return Err(HubError::Plan(format!(
+                            "Locked CUR recipe {}@{} requires manual source '{}' ({filename_hint})",
+                            locked.source, locked.version, source.id
+                        )));
+                    }
+                }
+            }
             if let Some(cancel) = cancel {
                 super::check_cancel(cancel)?;
             }
-            self.import_cur_zip_into(release, &archive, &directory, store, || {
+            self.import_assembled_recipe_into(recipe, &local_sources, &directory, store, || {
                 Ok(directory.join("target"))
             })
         })();
@@ -62,11 +95,13 @@ impl Hub {
     }
 }
 
-fn locked_release<'a>(index: &'a Index, locked: &Locked) -> Result<&'a Release, HubError> {
-    let release = index
-        .available()
-        .find(|release| {
-            release.package.id == locked.source && release.package.version == locked.version
+fn locked_recipe<'a>(recipes: &'a [Recipe], locked: &Locked) -> Result<&'a Recipe, HubError> {
+    let recipe = recipes
+        .iter()
+        .find(|recipe| {
+            recipe.available()
+                && recipe.package.id == locked.source
+                && recipe.version_key() == locked.version
         })
         .ok_or_else(|| {
             HubError::CurRegistry(format!(
@@ -74,11 +109,10 @@ fn locked_release<'a>(index: &'a Index, locked: &Locked) -> Result<&'a Release, 
                 locked.source, locked.version
             ))
         })?;
-    let package = &release.package;
-    if !same_declarations(&package.dependencies, &locked.dependencies)
+    if !same_declarations(&recipe.relations.depends, &locked.dependencies)
         || !locked.cur.as_ref().is_some_and(|relations| {
-            same_declarations(&package.relations.provides, &relations.provides)
-                && same_declarations(&package.relations.conflicts, &relations.conflicts)
+            same_declarations(&recipe.relations.provides, &relations.provides)
+                && same_declarations(&recipe.relations.conflicts, &relations.conflicts)
         })
     {
         return Err(HubError::Plan(format!(
@@ -86,7 +120,7 @@ fn locked_release<'a>(index: &'a Index, locked: &Locked) -> Result<&'a Release, 
             locked.source, locked.version
         )));
     }
-    Ok(release)
+    Ok(recipe)
 }
 
 fn same_declarations(left: &[String], right: &[String]) -> bool {

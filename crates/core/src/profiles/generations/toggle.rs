@@ -103,7 +103,12 @@ impl Toggle {
             .iter()
             .map(|unit| (&unit.mod_id, unit))
             .collect();
-        for entry in after.profile.entries.iter().filter(|e| e.enabled) {
+        for entry in after
+            .profile
+            .entries
+            .iter()
+            .filter(|e| e.enabled && e.has_plugin_unit())
+        {
             let manifest = store
                 .read_entry(&entry.mod_id, &entry.version)
                 .ok_or(ProfileError::PlanChanged)?;
@@ -124,11 +129,20 @@ impl Toggle {
                         "Store payload has escaped the content library",
                     ));
                 }
-                let directory = matches!(
-                    crate::profiles::deployment::manifest_deployment(&manifest),
-                    Deployment::Directory
-                );
+                let layout = crate::profiles::deployment::manifest_deployment(&manifest);
+                let (expected_target, directory) = match layout {
+                    Deployment::File(name) => (name, false),
+                    Deployment::Directory => (
+                        crate::profiles::deployment::manifest_directory_name(
+                            &entry.mod_id,
+                            &manifest,
+                        )
+                        .to_owned(),
+                        true,
+                    ),
+                };
                 if directory != old.directory
+                    || expected_target != old.target
                     || manifest.files != old.files
                     || manifest.directories != old.directories
                 {
