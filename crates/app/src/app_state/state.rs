@@ -28,7 +28,6 @@ use std::future::Future;
 use std::io;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Instant;
 
 use super::batch::BatchProgress;
 
@@ -57,9 +56,6 @@ pub struct Ui {
     pub open_multiplayer_settings: Signal<bool>,
     pub nav_closed_group: Signal<&'static str>,
     pub zoom: Signal<u8>,
-    pub dev: Signal<bool>,
-    pub taps: Signal<u32>,
-    pub last_tap: Signal<Option<Instant>>,
     pub notice: Signal<String>,
     pub hub: Arc<Mutex<Hub>>,
     pub settings: Signal<Settings>,
@@ -219,9 +215,6 @@ impl Ui {
             page: signal(nav::HOME),
             custom_theme,
             zoom: signal(zoom),
-            dev: signal(false),
-            taps: signal(0u32),
-            last_tap: signal(None),
             notice: signal(notice),
             bridge: signal(BridgeSnapshot::default()),
             bridge_install: signal(bridge_install),

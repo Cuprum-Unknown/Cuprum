@@ -463,38 +463,18 @@ fn footer(ui: Ui, narrow: bool) -> impl IntoElement {
 
 fn version_row(ui: Ui) -> impl IntoElement {
     let z = ui.zoom;
-    let tap = ui.clone();
     view()
         .h(scaled(&z, 24.0))
         .items_center()
         .justify_center()
         .border_t(scaled(&z, 1.0))
         .border_t_color(theme_color(BORDER_DIM))
-        .on_press(move || tap_version(&tap))
         .child(pix(
             format!("v{}", env!("CARGO_PKG_VERSION")),
             10.0,
             TEXT_DIM,
             &z,
         ))
-}
-
-fn tap_version(ui: &Ui) {
-    let now = std::time::Instant::now();
-    let chained = ui
-        .last_tap
-        .get()
-        .map(|then| now.duration_since(then).as_secs() < 3)
-        .unwrap_or(false);
-    let taps = if chained { ui.taps.get() + 1 } else { 1 };
-    if taps >= 5 {
-        ui.taps.set(0);
-        ui.last_tap.set(None);
-        ui.dev.set(true);
-    } else {
-        ui.taps.set(taps);
-        ui.last_tap.set(Some(now));
-    }
 }
 
 fn nav_focus(view: View, ui: &Ui, id: &'static str, group: Option<&'static str>) -> View {

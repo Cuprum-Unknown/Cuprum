@@ -69,8 +69,7 @@ fn app_content() -> impl IntoElement {
         .child(keyboard.hint(ui.zoom, false))
         .child(shell::task_drawer(&ui, window_width))
         .child(pages::delete_overlay(&ui))
-        .child(pages::bepinex_overlay(&ui))
-        .child(shell::dev_overlay(&ui));
+        .child(pages::bepinex_overlay(&ui));
     for edge in shell::frame_edges(&ui) {
         root = root.child(edge);
     }

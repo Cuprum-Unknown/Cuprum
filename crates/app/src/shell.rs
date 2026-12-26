@@ -1,6 +1,5 @@
-//! The shell around the pages: sidebar, title bar, status line and developer overlay.
+//! The shell around the pages: sidebar, title bar and status line.
 
-mod dev;
 mod frame_edges;
 mod icon_masks;
 pub(crate) mod keyboard;
@@ -11,7 +10,6 @@ mod task_cards;
 mod task_center;
 mod title_bar;
 
-pub use dev::dev_overlay;
 pub use frame_edges::frame_edges;
 pub use sidebar::sidebar;
 pub use statusline::notice_toast;

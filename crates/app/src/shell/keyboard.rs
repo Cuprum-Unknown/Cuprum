@@ -50,7 +50,6 @@ impl Keyboard {
             menu: signal(None),
             blocked: computed(move || {
                 state.setup.open.get()
-                    || state.dev.get()
                     || state.bepinex_confirm.get()
                     || state.delete_prompt.get().is_some()
             }),

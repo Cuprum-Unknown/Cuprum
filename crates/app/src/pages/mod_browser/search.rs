@@ -19,9 +19,9 @@ impl Document {
         Self {
             id: row.id.clone(),
             fields: [
-                row.name.clone(),
-                row.author.clone(),
-                row.description.clone(),
+                row.name.to_lowercase(),
+                row.author.to_lowercase(),
+                row.description.to_lowercase(),
             ],
         }
     }
@@ -31,11 +31,11 @@ impl Document {
         Some(Self {
             id: row.key.clone(),
             fields: [
-                package.full_name.clone(),
+                package.full_name.to_lowercase(),
                 package
                     .versions
                     .first()
-                    .map(|v| v.description.clone())
+                    .map(|v| v.description.to_lowercase())
                     .unwrap_or_default(),
                 String::new(),
             ],
@@ -58,11 +58,7 @@ impl Index {
     fn search(&self, query: &str) -> Matches {
         let select = |docs: &[Document]| {
             docs.iter()
-                .filter(|doc| {
-                    doc.fields
-                        .iter()
-                        .any(|text| text.to_lowercase().contains(query))
-                })
+                .filter(|doc| doc.fields.iter().any(|text| text.contains(query)))
                 .map(|doc| doc.id.clone())
                 .collect()
         };
@@ -114,7 +110,7 @@ impl Search {
     }
 
     pub fn with<R>(self, f: impl FnOnce(Option<&Matches>) -> R) -> R {
-        if !self.active.get() {
+        if !self.active.get() || self.failed() {
             return f(None);
         }
         self.results
@@ -156,7 +152,7 @@ mod tests {
     fn doc(id: &str, fields: [&str; 3]) -> Document {
         Document {
             id: id.into(),
-            fields: fields.map(str::to_owned),
+            fields: fields.map(str::to_lowercase),
         }
     }
 

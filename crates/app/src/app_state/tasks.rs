@@ -586,7 +586,7 @@ impl Ui {
                     last = tracks.clone();
                     ui.downloads.set(tracks);
                 }
-                let _ = blocking(|| std::thread::sleep(Duration::from_millis(POLL_MS))).await;
+                timer(Duration::from_millis(POLL_MS)).await;
             }
         });
     }

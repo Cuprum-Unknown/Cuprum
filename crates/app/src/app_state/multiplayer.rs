@@ -269,7 +269,7 @@ impl Ui {
                 if !ui.mp.polling.get() {
                     break;
                 }
-                let _ = blocking(|| std::thread::sleep(Duration::from_millis(100))).await;
+                timer(Duration::from_millis(100)).await;
             }
             ui.mp.polling.set(false);
             ui.mp.state.set(TunnelState::Idle);
@@ -353,11 +353,7 @@ impl Ui {
         self.spawn_worker(async move {
             let mut ticks = 0u32;
             loop {
-                let interval =
-                    blocking(|| std::thread::sleep(Duration::from_millis(POLL_MILLIS))).await;
-                if interval.is_err() {
-                    break;
-                }
+                timer(Duration::from_millis(POLL_MILLIS)).await;
                 let probe = hub.clone();
                 let snapshot = blocking(move || {
                     let mut hub = probe
