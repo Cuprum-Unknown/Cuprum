@@ -7,7 +7,7 @@
 - **S1 (P0)** 单文件自包含可执行（Windows exe + Linux）；内嵌：依赖目录、不兼容目录、发布说明（`Version {version}.txt`）、离线公告副本。
 - **S2 (P0)** `Data/` 目录（可执行文件旁）优先于内嵌资源，允许用户手改目录数据；改动按文件时间戳重载。
 - **S3 (P0)** 版本号来自二进制自述（编译期注入），并与发布说明文件名对应；启动时读它决定公告频道（预发布 / 正式）。
-  core、app、installer 三个 crate、Cargo.lock 和 nsh.json 使用同一版本。Windows 安装器显示完整版本（例如 `0.2.0-pre.2`），NSIS 数字版本字段取主、次、补丁号并补零（`0.2.0.0`）。
+  core、app、installer 三个 crate、Cargo.lock 和 nsh.json 使用同一版本。Windows 安装器显示完整版本（例如 `0.2.0-pre.3`），NSIS 数字版本字段取主、次、补丁号并补零（`0.2.0.0`）。
 - **S4 (P1)** SemVer 解析与比较：`^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$`；数值段按数值、数字段低于字母段、字母段忽略大小写比较；正式版高于同号预发布。
 - **S5 (P1)** Linux 包：tar.gz（可执行文件、`nsh/`、图标、desktop entry、metainfo、`LICENSE`、README 与 `docs/` 发行文档）；`just package-linux` 在 NSH 产出后补入许可证与发行文档并重打包；桌面入口在含空格路径下也能启动。
   [install.sh](../../install.sh) 将 GitHub Release 的 `Cuprum.tar.gz` 安装到用户主目录：默认下载固定仓库的 release 并核对 `SHA256SUMS`（旧 release 缺少校验文件时警告跳过），校验归档路径与条目类型后解包。程序装到 `$PREFIX/lib/cuprum`（`PREFIX` 默认 `$HOME/.local`），`$PREFIX/bin/cuprum` 指向它，桌面入口、图标与 metainfo 写入 XDG 数据目录（默认 `$PREFIX/share`）并刷新桌面数据库。支持 `--version TAG`、`--from`（本地 tar.gz 或解包目录）、`--prefix` 和 `--uninstall`；拒绝覆盖非本安装的启动器文件，卸载只移除程序、启动器和桌面文件，保留应用数据。

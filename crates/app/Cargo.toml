@@ -1,6 +1,6 @@
 [package]
 name = "cuprum"
-version = "0.2.0-pre.2"
+version = "0.2.0-pre.3"
 edition = "2024"
 publish = false
 license = "AGPL-3.0-or-later"
