@@ -110,26 +110,42 @@ pub fn spawn(config: LaunchConfig, logs: Arc<Logs>) -> Result<EasyTierProcess, P
     #[cfg(target_os = "linux")]
     parent_death::prepare(&mut command);
 
-    let mut child = command
-        .spawn()
+    let (ready_tx, ready_rx) = mpsc::channel();
+    let monitor_logs = Arc::clone(&logs);
+    thread::spawn(move || {
+        let mut child = match command.spawn() {
+            Ok(child) => child,
+            Err(error) => {
+                let _ = ready_tx.send(Err(error));
+                return;
+            }
+        };
+        let (sender, receiver) = mpsc::channel();
+        forward_std(&mut child, sender);
+        let child = Arc::new(Mutex::new(child));
+        let watched = Arc::clone(&child);
+        if ready_tx.send(Ok(child)).is_err() {
+            return;
+        }
+        monitor(watched, receiver, monitor_logs, room_credentials);
+    });
+
+    let child = ready_rx
+        .recv()
+        .map_err(|_| ProcessError::Spawn {
+            path: core.clone(),
+            source: io::Error::other("easytier monitor thread exited before spawn"),
+        })?
         .map_err(|source| ProcessError::Spawn { path: core, source })?;
 
     #[cfg(windows)]
-    let job = match job::KillOnClose::attach(&child) {
+    let job = match job::KillOnClose::attach(&lock(child.as_ref())) {
         Ok(job) => Some(job),
         Err(error) => {
             logs.activity(AREA, &format!("cannot create the job object: {error}"));
             None
         }
     };
-
-    let (sender, receiver) = mpsc::channel();
-    forward_std(&mut child, sender);
-
-    let child = Arc::new(Mutex::new(child));
-    let watched = Arc::clone(&child);
-    let monitor_logs = Arc::clone(&logs);
-    thread::spawn(move || monitor(watched, receiver, monitor_logs, room_credentials));
 
     Ok(EasyTierProcess {
         child,

@@ -190,12 +190,14 @@ impl Store {
         })() {
             Ok(manifest) => manifest,
             Err(error) => {
-                discard(&temporary);
+                discard(&version_dir);
+                let _ = fs::remove_dir(self.mod_dir(mod_id));
                 return Err(error);
             }
         };
         if let Err(error) = fs::rename(&temporary, &payload) {
-            discard(&temporary);
+            discard(&version_dir);
+            let _ = fs::remove_dir(self.mod_dir(mod_id));
             return Err(io_error(&payload, error));
         }
         let entry = StoreEntry {
@@ -206,6 +208,7 @@ impl Store {
         };
         if let Err(error) = write_entry(&version_dir, &entry) {
             discard(&version_dir);
+            let _ = fs::remove_dir(self.mod_dir(mod_id));
             return Err(error);
         }
         let size_bytes = entry.files.iter().map(|file| file.len).sum();
@@ -374,8 +377,12 @@ impl Store {
         self.root.join(MODS_DIR)
     }
 
+    fn mod_dir(&self, mod_id: &str) -> PathBuf {
+        self.mods_root().join(mod_id)
+    }
+
     fn version_dir(&self, mod_id: &str, version: &str) -> PathBuf {
-        self.mods_root().join(mod_id).join(version)
+        self.mod_dir(mod_id).join(version)
     }
 }
 
