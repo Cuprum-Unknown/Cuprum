@@ -148,25 +148,27 @@ validate_archive() {
     [ -n "$listing" ] || fail "empty archive: $archive"
     details=$(tar -tvzf "$archive") || fail "cannot read $archive"
     old_ifs=$IFS
+    set -f
     IFS='
 '
     for line in $details; do
         type=$(printf '%s' "$line" | cut -c1)
         case "$type" in
             -|d) ;;
-            *) IFS=$old_ifs; fail "archive contains unsupported entry: $line" ;;
+            *) IFS=$old_ifs; set +f; fail "archive contains unsupported entry: $line" ;;
         esac
     done
     for entry in $listing; do
         case "$entry" in
             Cuprum|Cuprum/*|./Cuprum|./Cuprum/*) ;;
-            *) IFS=$old_ifs; fail "archive path outside Cuprum/: $entry" ;;
+            *) IFS=$old_ifs; set +f; fail "archive path outside Cuprum/: $entry" ;;
         esac
         case "/$entry/" in
-            */../*) IFS=$old_ifs; fail "unsafe archive path: $entry" ;;
+            */../*) IFS=$old_ifs; set +f; fail "unsafe archive path: $entry" ;;
         esac
     done
     IFS=$old_ifs
+    set +f
 }
 
 extract_archive() {
@@ -215,15 +217,20 @@ else
     printf 'Installing Cuprum %s\n' "$version"
     workdir=$(mktemp -d "${TMPDIR:-/tmp}/cuprum-install.XXXXXX")
     base_url="https://github.com/$repo/releases/download/$version"
-    if curl -fsSL --proto '=https' --proto-redir '=https' -o "$workdir/SHA256SUMS" "$base_url/SHA256SUMS"; then
+    http_code=$(curl -sSL --proto '=https' --proto-redir '=https' \
+        -w '%{http_code}' -o "$workdir/SHA256SUMS" "$base_url/SHA256SUMS") \
+        || fail "cannot download SHA256SUMS for $version"
+    if [ "$http_code" = "200" ]; then
         expected=$(awk '$2 == "Cuprum.tar.gz" || $2 == "*Cuprum.tar.gz" { print $1; exit }' "$workdir/SHA256SUMS")
         case "$expected" in
             *[!0-9a-fA-F]*) expected="" ;;
         esac
         [ ${#expected} -eq 64 ] || fail "SHA256SUMS has no checksum for Cuprum.tar.gz"
-    else
+    elif [ "$http_code" = "404" ]; then
         expected=""
         printf 'Warning: release %s has no SHA256SUMS; skipping checksum verification.\n' "$version" >&2
+    else
+        fail "cannot download SHA256SUMS for $version (HTTP $http_code)"
     fi
     curl -fsSL --proto '=https' --proto-redir '=https' -o "$workdir/Cuprum.tar.gz" "$base_url/Cuprum.tar.gz" \
         || fail "cannot download Cuprum.tar.gz for $version"

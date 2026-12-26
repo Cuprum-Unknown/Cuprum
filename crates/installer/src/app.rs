@@ -616,12 +616,17 @@ impl State {
         }
         self.dpi = dpi;
         let scale = self.scale();
-        let old = std::mem::replace(&mut self.fonts, Fonts::new(scale));
-        old.destroy();
-        // SAFETY: edit_hwnd is valid; the new font handle is owned by self.fonts.
+        self.fonts = Fonts::new(scale);
+        // SAFETY: edit_hwnd and license_hwnd are valid; the new font handle is owned by self.fonts.
         unsafe {
             SendMessageW(
                 self.edit_hwnd,
+                WM_SETFONT,
+                Some(WPARAM(self.fonts.body.0 as usize)),
+                Some(LPARAM(0)),
+            );
+            SendMessageW(
+                self.license_hwnd,
                 WM_SETFONT,
                 Some(WPARAM(self.fonts.body.0 as usize)),
                 Some(LPARAM(0)),
@@ -666,7 +671,5 @@ impl Drop for State {
             platform::remove_file(&path);
         }
         platform::remove_file(&platform::progress_path());
-        let fonts = std::mem::replace(&mut self.fonts, Fonts::new(1.0));
-        fonts.destroy();
     }
 }

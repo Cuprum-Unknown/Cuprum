@@ -280,13 +280,13 @@ pub fn run(core: &'static [u8], icon: &[u8], font: &[u8], license: &str) -> Resu
 
     let mut msg = MSG::default();
     loop {
-        // SAFETY: GetMessageW writes into the stack MSG; zero means quit.
+        // SAFETY: GetMessageW writes into the stack MSG; zero means quit and -1 means error.
         let result = unsafe { GetMessageW(&mut msg, None, 0, 0) };
-        if !result.as_bool() {
+        if result.0 <= 0 {
             break;
         }
-        if msg.message == WM_KEYDOWN {
-            self_handle_edit_key(&msg);
+        if msg.message == WM_KEYDOWN && self_handle_edit_key(&msg) {
+            continue;
         }
         // SAFETY: standard message pump for the registered window.
         unsafe {
@@ -298,51 +298,47 @@ pub fn run(core: &'static [u8], icon: &[u8], font: &[u8], license: &str) -> Resu
     Ok(())
 }
 
-fn self_handle_edit_key(msg: &MSG) {
+fn self_handle_edit_key(msg: &MSG) -> bool {
     // SAFETY: the message belongs to a live window; the state pointer is checked for null.
     unsafe {
         let Ok(parent) = GetParent(msg.hwnd) else {
-            return;
+            return false;
         };
         let ptr = GetWindowLongPtrW(parent, GWLP_USERDATA) as *mut State;
         if ptr.is_null() {
-            return;
+            return false;
         }
         let state = &mut *ptr;
         if msg.hwnd != state.edit_hwnd && msg.hwnd != state.license_hwnd {
-            return;
+            return false;
         }
         let key = msg.wParam.0 as u32;
         if msg.hwnd == state.license_hwnd {
             if key == VK_ESCAPE.0 as u32 {
                 state.escape();
-                return;
+                return true;
             }
             if key == VK_TAB.0 as u32 {
                 let shift = GetKeyState(i32::from(VK_SHIFT.0)) < 0;
                 state.cycle_focus(shift);
-                return;
+                return true;
             }
-            let _ = TranslateMessage(msg);
-            DispatchMessageW(msg);
-            return;
+            return false;
         }
         if key == VK_TAB.0 as u32 {
             let shift = GetKeyState(i32::from(VK_SHIFT.0)) < 0;
             state.cycle_focus(shift);
-            return;
+            return true;
         }
         if key == VK_RETURN.0 as u32 {
             state.activate_focused();
-            return;
+            return true;
         }
         if key == VK_ESCAPE.0 as u32 {
             state.escape();
-            return;
+            return true;
         }
-        // Anything else goes to the edit control so typing, paste and IME work.
-        let _ = TranslateMessage(msg);
-        DispatchMessageW(msg);
+        false
     }
 }
 

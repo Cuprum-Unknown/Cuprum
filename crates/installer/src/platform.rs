@@ -303,8 +303,27 @@ pub fn spawn_core(core: &Path, dir: &str, desktop: bool) -> Result<Child, String
 }
 
 pub fn run_silent(bytes: &[u8], args: &[OsString]) -> Result<i32, String> {
+    if bytes.is_empty() {
+        return Err("embedded installer core is missing".to_owned());
+    }
     let core = extract_core(bytes)?;
-    let status = Command::new(&core).args(args).status();
+    let mut command = Command::new(&core);
+    let mut dir_arg: Option<&OsString> = None;
+    for arg in args {
+        if let Some(text) = arg.to_str()
+            && text
+                .get(..3)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("/D="))
+        {
+            dir_arg = Some(arg);
+        } else {
+            command.arg(arg);
+        }
+    }
+    if let Some(dir) = dir_arg {
+        command.raw_arg(dir);
+    }
+    let status = command.status();
     remove_file(&core);
     match status {
         Ok(status) => Ok(status.code().unwrap_or(1)),

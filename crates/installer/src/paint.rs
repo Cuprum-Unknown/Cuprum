@@ -91,8 +91,10 @@ impl Fonts {
             }
         }
     }
+}
 
-    pub fn destroy(self) {
+impl Drop for Fonts {
+    fn drop(&mut self) {
         // SAFETY: both handles were created by CreateFontW and are not selected.
         unsafe {
             let _ = DeleteObject(HGDIOBJ(self.body.0));
