@@ -276,3 +276,53 @@ fn enabling_a_changed_dependency_requires_a_fresh_scoped_confirmation() {
         active.entries[1].dependencies.pop();
     }
 }
+
+#[test]
+fn cur_preview_validates_bepinex_for_already_installed_cur_mod() {
+    let fixture = Fixture::new();
+    let game = fixture.root.join("game");
+    let core = game.join("BepInEx/core");
+    fs::create_dir_all(&core).unwrap();
+    let mut assembly = dotnetdll::prelude::Assembly::new("BepInEx");
+    assembly.version.major = 5;
+    assembly.version.minor = 4;
+    assembly.version.build = 23;
+    assembly.version.revision = 5;
+    let mut resolution =
+        dotnetdll::prelude::Resolution::new(dotnetdll::prelude::Module::new("BepInEx.dll"));
+    resolution.assembly = Some(assembly);
+    fs::write(
+        core.join("BepInEx.dll"),
+        resolution
+            .write(dotnetdll::prelude::WriteOptions::default())
+            .unwrap(),
+    )
+    .unwrap();
+    fs::write(game.join("winhttp.dll"), b"MZ\x90\x00").unwrap();
+    fs::write(game.join("doorstop_config.ini"), b"[General]").unwrap();
+
+    activate_stubs(
+        &fixture,
+        vec![ProfileEntry {
+            mod_id: "cur.test.cooking".into(),
+            source: Some("cur:test/cooking".into()),
+            version: "1.0.0".into(),
+            dependencies: vec!["bepinex>=5.0.0,<6.0.0".into()],
+            cur: Some(Default::default()),
+            ..Default::default()
+        }],
+    );
+    let other = parse(&[recipe_json(EXAMPLE, "1.0.0")]).unwrap();
+    let plan = fixture
+        .hub
+        .preview_cur_with(EXAMPLE, "1.0.0", |_| Ok(other))
+        .unwrap();
+    assert_eq!(plan.pending_mismatches().count(), 0);
+    assert!(plan.dependencies.iter().any(|edge| {
+        edge.requirement == "bepinex>=5.0.0,<6.0.0"
+            && edge.state
+                == DependencyState::ExternalVerified {
+                    evidence: "bepinex@5.4.23".into(),
+                }
+    }));
+}

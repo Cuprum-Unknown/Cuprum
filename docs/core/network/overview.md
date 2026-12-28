@@ -21,19 +21,19 @@ core 里唯一允许发起 HTTP 的模块。app 不联网，也不调用 nsh 的
 ## 安全与网络规则
 
 - 只允许 https；拒绝带用户名或密码的 URL；重定向同样只允许 https、无凭据、最多 3 次。
-- 连接超时 10 秒，单次请求总超时 15 秒。
+- 连接超时 10 秒，单次请求总超时 15 秒（下载由调用方传入总超时上限）。
 - 响应体有上限：调用方给 max_bytes；超过 Content-Length 或实际读取字节数都报 TooLarge。
 - 不保存 cookie，普通请求不自动重试，不跟随非 https 重定向，不把响应头写日志。
 - 所有远端内容仍是不可信输入；本模块只负责传输，不解析、不执行。
-- `network/release.rs` 仅在调用方启用且提供 SHA-256 时为公开 GitHub Release ZIP 提供备用线路。连接失败后用独立客户端匿名请求原始地址，不转发签名重定向、参数或凭据。只允许 HTTPS 同域重定向至 `gh-proxy.org`，沿用大小、超时、进度和取消约束。HTTP 状态码、取消、本地错误和摘要错误均不触发重试。
-- `Network::cur_source(url, direct)` 为 CUR v3 来源下载和第三方 CUR v3 仓库抓取构造受限客户端：按 `cur::hosts` 执行分层主机白名单（Tier 1 内置平台、Tier 2 公开外部 HTTPS 仅允许同域最多 3 跳重定向、硬拦截 Nexus CDN 与非公开主机），并在发起请求前同步校验 DNS 解析结果不含回环、私网、链路本地、CGNAT 或保留 IP（防 SSRF）。
+- `network/release.rs` 仅在调用方启用且提供 64 位 SHA-256 时为公开 GitHub Release 资产（允许 `.zip`/`.7z`/`.rar`/`.dll`/`.json`/`.cfg`/`.toml`/`.png`/`.ogg`/`.wav`，拒绝 `.exe` 等未授权类型）提供备用线路。连接失败后用独立客户端匿名请求原始地址，不转发签名重定向、参数或凭据。只允许 HTTPS 同域重定向至 `gh-proxy.org`，沿用大小、超时、进度和取消约束。HTTP 状态码、取消、本地写盘错误（`NetworkError::Io`）和摘要错误均不触发重试。
+- `Network::cur_source(url, direct)` 为 CUR v3 来源下载和第三方 CUR v3 仓库抓取构造受限客户端：按 `cur::hosts` 执行分层主机白名单（Tier 1 内置平台、Tier 2 公开外部 HTTPS 仅允许同域最多 3 跳重定向、硬拦截 Nexus CDN 与非公开主机）。Tier 1 主机跳过本地预检以兼容系统代理、Fake-IP 与 GH-Proxy 回退；Tier 2 外部主机在发请求前同步校验 DNS 解析结果不含回环、私网、链路本地、CGNAT 或保留 IP，并通过 `resolve_to_addrs` 固定已校验公网地址防 DNS 重绑定。
 - GitHub API 请求只允许在 `api.github.com` 上重定向。
 
 ## 边界与失败模式
 
 - 不做认证、不保存 Nexus key；需要认证头的调用方（nexus）通过 get_with_headers 显式传入，key 由 nexus_auth 读取。
 - `Network` 的 API 是阻塞的；调用方（Hub / worker）负责把它放到阻塞池或后台线程，UI 线程不得直接调用。
-- download 的临时文件与目标在同一文件系统，保证 rename 原子；Windows 上 rename 不覆盖已存在目标，因此先检查 destination.exists()。
+- download 先校验 URL 与目标不存在，收到 `200 OK` 并通过 `Content-Length` 预检后才在目标同目录创建 `.part` 临时文件（与目标在同一文件系统，保证 rename 原子；写盘失败归为 `NetworkError::Io`）；Windows 上 rename 不覆盖已存在目标，因此先检查 destination.exists()。
 - 进度回调在发起下载的阻塞线程上同步执行，一块一次；它不改变超时、大小上限与临时文件语义，失败时不会再补发收尾回调，也不能据此判断成功。回调里不要做阻塞 IO 或长时间持锁，否则直接拖慢传输。
 - 网络错误不吞：InvalidUrl / InsecureUrl / UrlHasCredentials / Request / HttpStatus / TooLarge / DestinationExists / Io / Read。
 - 本模块不读取设置、不决定缓存策略、不选择下载目录；这些属于调用方。

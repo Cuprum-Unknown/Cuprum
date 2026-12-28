@@ -93,10 +93,10 @@ impl Network {
     }
 
     /// Builds a scoped HTTP client for a single CUR v3 `https` source URL,
-    /// enforcing tiered host trust, SSRF public-DNS checks, and redirect rules.
+    /// enforcing tiered host trust, SSRF public-DNS pinning for Tier 2 hosts, and redirect rules.
     pub(crate) fn cur_source(url: &str, direct: bool) -> Result<Self, NetworkError> {
         use crate::cur::hosts::{
-            HostTrust, classify_https_source, redirect_allowed, verify_public_dns,
+            HostTrust, classify_https_source, redirect_allowed, resolve_public_dns,
         };
 
         let (parsed, trust) =
@@ -108,29 +108,41 @@ impl Network {
             .host_str()
             .ok_or_else(|| NetworkError::InvalidUrl(url.to_owned()))?
             .to_ascii_lowercase();
-        verify_public_dns(&initial_host).map_err(NetworkError::InvalidUrl)?;
-        Self::with_redirect(
+        let pinned = if trust == HostTrust::Tier2External {
+            Some(resolve_public_dns(&initial_host).map_err(NetworkError::InvalidUrl)?)
+        } else {
+            None
+        };
+        let policy_host = initial_host.clone();
+        let policy = Policy::custom(move |attempt| {
+            let target = attempt.url();
+            if attempt.previous().len() >= MAX_REDIRECTS
+                || !redirect_allowed(&policy_host, trust, target)
+            {
+                return attempt.error("redirect left the authorized CUR source host");
+            }
+            attempt.follow()
+        });
+        Self::with_redirect_and_pins(
             concat!("Cuprum/", env!("CARGO_PKG_VERSION")),
-            Policy::custom(move |attempt| {
-                let target = attempt.url();
-                if attempt.previous().len() >= MAX_REDIRECTS
-                    || !redirect_allowed(&initial_host, trust, target)
-                {
-                    return attempt.error("redirect left the authorized CUR source host");
-                }
-                if let Some(host) = target.host_str()
-                    && !host.eq_ignore_ascii_case(&initial_host)
-                    && verify_public_dns(host).is_err()
-                {
-                    return attempt.error("redirect resolved to a non-public address");
-                }
-                attempt.follow()
-            }),
+            policy,
             direct,
+            pinned
+                .as_deref()
+                .map(|addrs| (initial_host.as_str(), addrs)),
         )
     }
 
     fn with_redirect(user_agent: &str, policy: Policy, direct: bool) -> Result<Self, NetworkError> {
+        Self::with_redirect_and_pins(user_agent, policy, direct, None)
+    }
+
+    fn with_redirect_and_pins(
+        user_agent: &str,
+        policy: Policy,
+        direct: bool,
+        pinned: Option<(&str, &[std::net::SocketAddr])>,
+    ) -> Result<Self, NetworkError> {
         let build = |redirect| {
             let builder = Client::builder()
                 .user_agent(user_agent)
@@ -139,6 +151,11 @@ impl Network {
                 .https_only(true)
                 .redirect(redirect);
             let builder = if direct { builder.no_proxy() } else { builder };
+            let builder = if let Some((host, addrs)) = pinned {
+                builder.resolve_to_addrs(host, addrs)
+            } else {
+                builder
+            };
             builder
                 .build()
                 .map_err(|error| NetworkError::Request(Box::new(error)))
@@ -269,27 +286,28 @@ impl Network {
         if destination.exists() {
             return Err(NetworkError::DestinationExists(destination.to_path_buf()));
         }
+        let response = self
+            .client
+            .get(url.clone())
+            .timeout(timeout)
+            .send()
+            .map_err(|error| NetworkError::Request(Box::new(error)))?;
+        let status = response.status();
+        if status != reqwest::StatusCode::OK {
+            return Err(NetworkError::HttpStatus {
+                url: url.to_string(),
+                status: status.as_u16(),
+            });
+        }
+        reject_oversized(&response, max_bytes, &url)?;
+        let total = declared_length(&response);
         let parent = destination.parent().unwrap_or_else(|| Path::new("."));
         let (temporary, mut file) = create_temporary(parent)?;
         let outcome = (|| -> Result<u64, NetworkError> {
-            let response = self
-                .client
-                .get(url.clone())
-                .timeout(timeout)
-                .send()
-                .map_err(|error| NetworkError::Request(Box::new(error)))?;
-            let status = response.status();
-            if status != reqwest::StatusCode::OK {
-                return Err(NetworkError::HttpStatus {
-                    url: url.to_string(),
-                    status: status.as_u16(),
-                });
-            }
-            reject_oversized(&response, max_bytes, &url)?;
-            let total = declared_length(&response);
             let written = copy_with_progress(
                 &mut response.take(max_bytes.saturating_add(1)),
                 &mut file,
+                &temporary,
                 &url,
                 total,
                 progress,
@@ -524,6 +542,7 @@ fn reject_oversized(response: &Response, max_bytes: u64, url: &Url) -> Result<()
 fn copy_with_progress(
     reader: &mut impl Read,
     writer: &mut impl Write,
+    destination: &Path,
     url: &Url,
     total: Option<u64>,
     progress: &mut dyn FnMut(DownloadProgress),
@@ -549,8 +568,8 @@ fn copy_with_progress(
         }
         writer
             .write_all(&buffer[..read])
-            .map_err(|source| NetworkError::Read {
-                url: url.to_string(),
+            .map_err(|source| NetworkError::Io {
+                path: destination.to_path_buf(),
                 source,
             })?;
         written += read as u64;
@@ -693,6 +712,7 @@ mod tests {
         let written = copy_with_progress(
             &mut reader,
             &mut output,
+            Path::new("part.bin"),
             &url,
             Some(16),
             &mut |progress| seen.push(progress),
@@ -719,6 +739,7 @@ mod tests {
         let result = copy_with_progress(
             &mut reader,
             &mut output,
+            Path::new("part.bin"),
             &url,
             None,
             &mut |_| {
@@ -739,6 +760,7 @@ mod tests {
         copy_with_progress(
             &mut reader,
             &mut output,
+            Path::new("part.bin"),
             &url,
             None,
             &mut |progress| totals.push(progress.total),
@@ -747,6 +769,36 @@ mod tests {
         .unwrap();
         assert_eq!(totals, vec![None, None]);
         assert_eq!(output, b"abcd");
+    }
+
+    #[test]
+    fn write_errors_report_local_io_not_network_read() {
+        struct FailingWriter;
+        impl Write for FailingWriter {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(io::Error::new(io::ErrorKind::StorageFull, "disk full"))
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let url = Url::parse("https://example.com/a").unwrap();
+        let mut reader = chunked(b"abcd", 2);
+        let err = copy_with_progress(
+            &mut reader,
+            &mut FailingWriter,
+            Path::new("/tmp/part.bin"),
+            &url,
+            Some(4),
+            &mut |_| {},
+            None,
+        )
+        .unwrap_err();
+        assert!(matches!(
+            err,
+            NetworkError::Io { ref path, ref source }
+                if path == Path::new("/tmp/part.bin") && source.kind() == io::ErrorKind::StorageFull
+        ));
     }
 
     #[test]

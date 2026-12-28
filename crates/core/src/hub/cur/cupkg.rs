@@ -8,7 +8,6 @@ use std::time::Duration;
 
 use super::{Hub, HubError, registry, unique_download_dir};
 use crate::cur::{self, PackageKind, Recipe, SourceKind, SourceOrigin};
-use crate::install;
 use crate::network::{Network, ReleaseAsset};
 use crate::profiles::cupkg::Locked;
 use crate::store::Store;
@@ -38,6 +37,7 @@ impl Hub {
         }
         let directory = unique_download_dir(scratch)?;
         let result = (|| {
+            let downloads_dir = directory.join("downloads");
             let mut local_sources = BTreeMap::new();
             for source in &recipe.sources {
                 if let Some(cancel) = cancel {
@@ -45,6 +45,8 @@ impl Hub {
                 }
                 match &source.origin {
                     SourceOrigin::Https { url } => {
+                        fs::create_dir_all(&downloads_dir).map_err(HubError::Io)?;
+                        let max_bytes = super::local::source_max_bytes(source)?;
                         let is_github = reqwest::Url::parse(url)
                             .ok()
                             .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
@@ -58,21 +60,21 @@ impl Hub {
                             }
                             SourceKind::File => "bin".to_owned(),
                         };
-                        let dest = directory
-                            .join("downloads")
-                            .join(format!("{}.{ext}", source.id));
-                        net.download_release(
-                            ReleaseAsset {
-                                url,
-                                sha256: &source.sha256,
-                            },
-                            &dest,
-                            install::MAX_ARCHIVE_BYTES,
-                            Duration::from_secs(180),
-                            &mut |_| {},
-                            cancel,
-                        )
-                        .map_err(|error| error.without_url_parameters())?;
+                        let dest = downloads_dir.join(format!("{}.{ext}", source.id));
+                        let written = net
+                            .download_release(
+                                ReleaseAsset {
+                                    url,
+                                    sha256: &source.sha256,
+                                },
+                                &dest,
+                                max_bytes,
+                                Duration::from_secs(180),
+                                &mut |_| {},
+                                cancel,
+                            )
+                            .map_err(|error| super::local::map_download_error(error, cancel))?;
+                        super::local::verify_downloaded_size(source, written)?;
                         local_sources.insert(source.id.clone(), dest);
                     }
                     SourceOrigin::Manual { filename_hint, .. } => {

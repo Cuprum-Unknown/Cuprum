@@ -222,41 +222,29 @@ impl Hub {
         id: &str,
         version: &str,
     ) -> Result<TransactionPlan, HubError> {
-        let Some(selected) = recipes.iter().find(|recipe| {
+        if !recipes.iter().any(|recipe| {
             recipe.available() && recipe.package.id == id && recipe.version_key() == version
-        }) else {
+        }) {
             return Err(HubError::Plan(format!(
                 "Unavailable CUR release {id}@{version}"
             )));
-        };
-        let ts_catalogue = if recipes.iter().any(|r| {
-            r.available()
-                && r.relations
-                    .depends
-                    .iter()
-                    .filter_map(|raw| Dependency::parse(raw))
-                    .any(|dep| dep.thunderstore_package().is_some())
-        }) {
+        }
+        let mut ts_catalogue = if local::needs_thunderstore_catalogue(recipes) {
             self.thunderstore_catalogue().cached().unwrap_or_default()
         } else {
             Vec::new()
         };
-        let bepinex_ver = if selected
-            .relations
-            .depends
-            .iter()
-            .filter_map(|raw| Dependency::parse(raw))
-            .any(|dep| dep.is_bepinex())
-        {
-            self.bepinex_status()
-                .ok()
-                .and_then(|status| cur::bepinex_version_triplet(&status))
-        } else {
-            None
-        };
+        let bepinex_status = self.bepinex_status().ok();
+        let bepinex_ver = bepinex_status
+            .as_ref()
+            .and_then(cur::bepinex_version_triplet);
         let request =
             ExactRequirement::parse(&format!("{id}@{version}")).map_err(HubError::Plan)?;
-        let external = local::collect_external_providers(current)?;
+        let external = local::collect_cur_external_providers(
+            current,
+            &mut ts_catalogue,
+            bepinex_status.as_ref(),
+        )?;
         let universe = CandidateUniverse::build_cur(
             &current.after,
             recipes,

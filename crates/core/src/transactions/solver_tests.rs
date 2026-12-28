@@ -338,3 +338,242 @@ fn consent_follows_only_the_direct_requirement_and_provider_version() {
     disabled.prune_mismatches();
     assert!(disabled.accepted_mismatches.is_empty());
 }
+
+#[test]
+fn accepted_mismatch_does_not_block_unrelated_joint_upgrade_or_mask_real_conflict() {
+    let mut initial = Profile::new("Default");
+    initial.entries.push(installed("CUCoreLib", "1.2.1", &[]));
+    initial.entries.push(installed("OtherLib", "1.0.0", &[]));
+    let accepted = solver::preview(universe(
+        &initial,
+        &[pkg("Prosthetics", &[("1.1.9", &["Test-CUCoreLib-1.1.0"])])],
+        vec![exact("Test-Prosthetics-1.1.9")],
+        vec![],
+    ))
+    .unwrap()
+    .after;
+    assert_eq!(accepted.accepted_mismatches.len(), 1);
+
+    let upgrade_plan = solver::preview(universe(
+        &accepted,
+        &[
+            pkg("OtherLib", &[("2.0.0", &[])]),
+            pkg("NewMod", &[("1.0.0", &["Test-OtherLib-2.0.0"])]),
+        ],
+        vec![exact("Test-NewMod-1.0.0")],
+        vec![],
+    ))
+    .unwrap();
+    assert_eq!(upgrade_plan.pending_mismatches().count(), 0);
+    assert_eq!(
+        upgrade_plan.after.accepted_mismatches,
+        accepted.accepted_mismatches
+    );
+    assert!(upgrade_plan.changes.iter().any(|change| {
+        change.action == PackageAction::Upgrade
+            && change
+                .after
+                .as_ref()
+                .is_some_and(|e| e.mod_id == "thunderstore.test-otherlib" && e.version == "2.0.0")
+    }));
+
+    let err = solver::preview(universe(
+        &accepted,
+        &[pkg("Broken", &[("1.0.0", &["Test-Missing-1.0.0"])])],
+        vec![exact("Test-Broken-1.0.0")],
+        vec![],
+    ))
+    .unwrap_err();
+    let SolveError::Conflict(report) = err else {
+        panic!("expected conflict");
+    };
+    assert!(report.requirements.iter().any(|edge| {
+        edge.missing
+            && edge.needs.matches("test-missing", "1.0.0")
+            && edge
+                .from
+                .as_ref()
+                .is_some_and(|pkg| pkg.id == "thunderstore.test-broken")
+    }));
+    assert!(!report.requirements.iter().any(|edge| {
+        edge.from
+            .as_ref()
+            .is_some_and(|pkg| pkg.id == "thunderstore.test-prosthetics")
+    }));
+}
+
+#[test]
+fn cur_bepinex_edge_is_external_verified_with_accepted_and_new_mismatches() {
+    let recipe_bytes = serde_json::to_vec(&serde_json::json!({
+        "schema_version": 3,
+        "package": {
+            "id": "cur:zxq2001/grayplanets-delight",
+            "version": "2.2.0",
+            "revision": 1,
+            "kind": "mod",
+            "name": "Grayplanet's Delight",
+            "upstream": "https://github.com/zxq2001/GrayplanetsDelight",
+            "license": "LicenseRef-MITNC-1.1"
+        },
+        "relations": {
+            "depends": [
+                "bepinex>=5.0.0,<6.0.0",
+                "thunderstore:Test-CUCoreLib>=1.2.0"
+            ]
+        },
+        "sources": [{
+            "id": "release",
+            "kind": "file",
+            "filename": "GrayplanetsDelight.dll",
+            "origin": {
+                "type": "https",
+                "url": "https://github.com/zxq2001/GrayplanetsDelight/releases/download/v2.2.0/GrayplanetsDelight.dll"
+            },
+            "sha256": "a".repeat(64)
+        }],
+        "install": [{
+            "from": "release",
+            "target": "plugins"
+        }]
+    }))
+    .unwrap();
+    let recipe = crate::cur::Recipe::parse_json(&recipe_bytes).unwrap();
+    let request = exact("cur:zxq2001/grayplanets-delight@2.2.0");
+
+    let mut unconfirmed = Profile::new("Default");
+    unconfirmed
+        .entries
+        .push(installed("CUCoreLib", "1.2.1", &[]));
+    unconfirmed
+        .entries
+        .push(installed("Prosthetics", "1.1.9", &["Test-CUCoreLib-1.1.0"]));
+
+    // Case 1: unconfirmed mismatch in profile — retry succeeds because bepinex edge is ExternalVerified.
+    let retry_plan = solver::preview(
+        CandidateUniverse::build_cur(
+            &unconfirmed,
+            std::slice::from_ref(&recipe),
+            &[],
+            request.clone(),
+            vec![],
+            Some([5, 4, 23]),
+            &PackageIdentities::default(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(retry_plan.pending_mismatches().count(), 1);
+    assert!(retry_plan.dependencies.iter().any(|edge| {
+        edge.requirement == "bepinex>=5.0.0,<6.0.0"
+            && edge.state
+                == DependencyState::ExternalVerified {
+                    evidence: "bepinex@5.4.23".into(),
+                }
+    }));
+
+    // Case 2: already-accepted mismatch in profile — strict solve succeeds directly with 0 pending mismatches.
+    let mut accepted = unconfirmed;
+    accepted
+        .accepted_mismatches
+        .insert(crate::profiles::DependencyException {
+            dependent: "thunderstore:Test-Prosthetics".into(),
+            requirement: "Test-CUCoreLib-1.1.0".into(),
+            provider: "thunderstore:Test-CUCoreLib".into(),
+            installed: "1.2.1".into(),
+        });
+    let plan = solver::preview(
+        CandidateUniverse::build_cur(
+            &accepted,
+            &[recipe],
+            &[],
+            request,
+            vec![],
+            Some([5, 4, 23]),
+            &PackageIdentities::default(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(plan.pending_mismatches().count(), 0);
+    assert_eq!(plan.after.accepted_mismatches, accepted.accepted_mismatches);
+    assert!(plan.dependencies.iter().any(|edge| {
+        edge.requirement == "bepinex>=5.0.0,<6.0.0"
+            && edge.state
+                == DependencyState::ExternalVerified {
+                    evidence: "bepinex@5.4.23".into(),
+                }
+    }));
+}
+
+#[test]
+fn accepted_cur_mismatch_resolves_when_provider_is_explicitly_upgraded() {
+    let mut profile = Profile::new("Default");
+    profile.entries.push(ProfileEntry {
+        mod_id: "cur.test.lib".into(),
+        version: "2.0.0".into(),
+        source: Some("cur:test/lib".into()),
+        cur: Some(Default::default()),
+        ..Default::default()
+    });
+    profile.entries.push(ProfileEntry {
+        mod_id: "cur.test.addon".into(),
+        version: "1.0.0".into(),
+        source: Some("cur:test/addon".into()),
+        dependencies: vec!["cur:test/lib>=2.1.0".into()],
+        cur: Some(Default::default()),
+        ..Default::default()
+    });
+    profile
+        .accepted_mismatches
+        .insert(crate::profiles::DependencyException {
+            dependent: "cur:test/addon".into(),
+            requirement: "cur:test/lib>=2.1.0".into(),
+            provider: "cur:test/lib".into(),
+            installed: "2.0.0".into(),
+        });
+    let lib_v21 = crate::cur::Recipe::parse_json(
+        &serde_json::to_vec(&serde_json::json!({
+            "schema_version": 3,
+            "package": {
+                "id": "cur:test/lib",
+                "version": "2.1.0",
+                "revision": 1,
+                "kind": "mod",
+                "name": "Lib",
+                "upstream": "https://github.com/test/lib",
+                "license": "MIT"
+            },
+            "sources": [{
+                "id": "release",
+                "kind": "file",
+                "filename": "Lib.dll",
+                "origin": {
+                    "type": "https",
+                    "url": "https://github.com/test/lib/releases/download/v2.1.0/Lib.dll"
+                },
+                "sha256": "b".repeat(64)
+            }],
+            "install": [{
+                "from": "release",
+                "target": "plugins"
+            }]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let plan = solver::preview(
+        CandidateUniverse::build_cur(
+            &profile,
+            &[lib_v21],
+            &[],
+            exact("cur:test/lib@2.1.0"),
+            vec![],
+            None,
+            &PackageIdentities::default(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(plan.pending_mismatches().count(), 0);
+    assert!(plan.after.accepted_mismatches.is_empty());
+}

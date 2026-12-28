@@ -12,7 +12,7 @@ use crate::install::{
 use crate::paths::is_link;
 
 const MAX_ASSEMBLED_FILES: usize = 4096;
-const MAX_SINGLE_FILE_BYTES: u64 = 512 * 1024 * 1024;
+pub(crate) const MAX_SINGLE_FILE_BYTES: u64 = 512 * 1024 * 1024;
 const FORBIDDEN_NON_CODE_EXTENSIONS: &[&str] =
     &["dll", "exe", "bat", "cmd", "ps1", "sh", "so", "dylib"];
 

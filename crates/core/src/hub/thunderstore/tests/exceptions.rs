@@ -126,3 +126,144 @@ fn force_preview_preserves_installed_library_and_rechecks_original_pin() {
             .is_empty()
     );
 }
+
+#[test]
+fn installed_cur_bepinex_mod_allows_subsequent_thunderstore_and_cur_previews() {
+    let fixture = Fixture::new();
+    fixture.write_bepinex([5, 4, 23, 5]);
+    let mut profile = Profile::new("Default");
+    let cur_entry = crate::profiles::ProfileEntry {
+        mod_id: "cur.test.cooking".into(),
+        version: "1.0.0".into(),
+        source: Some("cur:test/cooking".into()),
+        dependencies: vec!["bepinex>=5.0.0,<6.0.0".into()],
+        cur: Some(Default::default()),
+        ..Default::default()
+    };
+    let stub = fixture.root.join("cooking-stub");
+    fs::create_dir_all(&stub).unwrap();
+    fs::write(stub.join("Cooking.dll"), DLL).unwrap();
+    fixture
+        .hub
+        .store
+        .import_dir(
+            &stub,
+            &cur_entry.mod_id,
+            &cur_entry.version,
+            cur_entry.source.as_deref().unwrap(),
+        )
+        .unwrap();
+    profile.entries.push(cur_entry);
+    crate::hub::profile_catalog::activate_profile_fixture(&fixture.hub, &profile);
+
+    let ts_pack = catalogue_package("BepInEx", "BepInExPack", BEPINEX_PACK_VERSION, &[]);
+    let ts_lib = catalogue_package(
+        "Jimmyking",
+        "CUCoreLib",
+        "1.2.1",
+        &[&format!("{BEPINEX_PACK}-{BEPINEX_PACK_VERSION}")],
+    );
+    save_catalogue(&fixture, &[ts_pack, ts_lib]);
+
+    // 1. Subsequent Thunderstore preview sees BepInEx version for already-installed CUR mod.
+    let ts_plan = fixture
+        .hub
+        .preview_thunderstore_transaction("Jimmyking-CUCoreLib", "1.2.1")
+        .unwrap();
+    assert_eq!(ts_plan.pending_mismatches().count(), 0);
+    assert!(ts_plan.dependencies.iter().any(|edge| {
+        edge.requirement == "bepinex>=5.0.0,<6.0.0"
+            && matches!(
+                edge.state,
+                crate::transactions::DependencyState::ExternalVerified { .. }
+            )
+    }));
+
+    // 2. Subsequent local CUR preview without its own bepinex dependency still validates the installed one.
+    let other_path = fixture.root.join("other.json");
+    fs::write(
+        &other_path,
+        serde_json::to_vec(&serde_json::json!({
+            "schema_version": 3,
+            "package": {
+                "id": "cur:local/test/other",
+                "version": "1.0.0",
+                "revision": 1,
+                "kind": "mod",
+                "name": "Other",
+                "upstream": "https://github.com/test/other",
+                "license": "MIT"
+            },
+            "sources": [{
+                "id": "release",
+                "kind": "file",
+                "filename": "Other.dll",
+                "origin": {
+                    "type": "https",
+                    "url": "https://github.com/test/other/releases/download/v1.0.0/Other.dll"
+                },
+                "sha256": "c".repeat(64)
+            }],
+            "install": [{
+                "from": "release",
+                "target": "plugins"
+            }]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let cur_plan = fixture.hub.preview_cur_local_recipe(&other_path).unwrap();
+    assert_eq!(cur_plan.pending_mismatches().count(), 0);
+
+    // 3. CUR mod pulling a new Thunderstore dependency satisfies BepInEx-BepInExPack via runtime.
+    let cross_path = fixture.root.join("delight.json");
+    fs::write(
+        &cross_path,
+        serde_json::to_vec(&serde_json::json!({
+            "schema_version": 3,
+            "package": {
+                "id": "cur:local/test/delight",
+                "version": "2.2.0",
+                "revision": 1,
+                "kind": "mod",
+                "name": "Delight",
+                "upstream": "https://github.com/test/delight",
+                "license": "MIT"
+            },
+            "relations": {
+                "depends": [
+                    "bepinex>=5.0.0,<6.0.0",
+                    "thunderstore:Jimmyking-CUCoreLib>=1.2.0"
+                ]
+            },
+            "sources": [{
+                "id": "release",
+                "kind": "file",
+                "filename": "Delight.dll",
+                "origin": {
+                    "type": "https",
+                    "url": "https://github.com/test/delight/releases/download/v2.2.0/Delight.dll"
+                },
+                "sha256": "d".repeat(64)
+            }],
+            "install": [{
+                "from": "release",
+                "target": "plugins"
+            }]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let cross_plan = fixture.hub.preview_cur_local_recipe(&cross_path).unwrap();
+    assert_eq!(cross_plan.pending_mismatches().count(), 0);
+    assert!(cross_plan.after.entries.iter().any(|entry| {
+        entry.source.as_deref() == Some("thunderstore:Jimmyking-CUCoreLib")
+            && entry.version == "1.2.1"
+    }));
+    assert!(!cross_plan.after.entries.iter().any(|entry| {
+        entry
+            .source
+            .as_deref()
+            .is_some_and(|src| src.eq_ignore_ascii_case("thunderstore:BepInEx-BepInExPack"))
+    }));
+}

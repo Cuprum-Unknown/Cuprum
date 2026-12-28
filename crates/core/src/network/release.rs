@@ -45,6 +45,10 @@ impl Network {
     }
 }
 
+const PROXY_RELEASE_EXTENSIONS: &[&str] = &[
+    ".zip", ".7z", ".rar", ".dll", ".json", ".cfg", ".toml", ".png", ".ogg", ".wav",
+];
+
 fn fallback(
     direct: Result<u64, NetworkError>,
     enabled: bool,
@@ -56,7 +60,7 @@ fn fallback(
     if !enabled
         || cancel.is_some_and(|flag| flag.load(Ordering::Relaxed))
         || !connection_failure(&error)
-        || !asset.public_zip()
+        || !asset.public_release_asset()
     {
         return Err(error);
     }
@@ -65,7 +69,7 @@ fn fallback(
 }
 
 impl ReleaseAsset<'_> {
-    fn public_zip(&self) -> bool {
+    fn public_release_asset(&self) -> bool {
         if self.sha256.len() != 64 || !self.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
             return false;
         }
@@ -83,9 +87,12 @@ impl ReleaseAsset<'_> {
         let ["", owner, repo, "releases", "download", tag, file] = parts.as_slice() else {
             return false;
         };
+        let lower_file = file.to_ascii_lowercase();
         crate::sources::Repo::parse(&format!("{owner}/{repo}")).is_ok()
             && !tag.is_empty()
-            && file.to_ascii_lowercase().ends_with(".zip")
+            && PROXY_RELEASE_EXTENSIONS
+                .iter()
+                .any(|ext| lower_file.ends_with(ext))
             && ![tag, file].iter().any(|part| {
                 let lower = part.to_ascii_lowercase();
                 ["%2f", "%5c", "%3f", "%23", "%25", "%00", "%0d", "%0a"]
@@ -238,10 +245,25 @@ mod tests {
     }
 
     #[test]
-    fn only_pinned_public_release_archives_are_eligible() {
-        assert!(ASSET.public_zip());
+    fn only_pinned_public_release_assets_are_eligible() {
+        assert!(ASSET.public_release_asset());
+        for ok_url in [
+            "https://github.com/zxq2001/GrayplanetsDelight/releases/download/v2.2.0/GrayplanetsDelight.dll",
+            "https://github.com/owner/repo/releases/download/v1.0/pack.7z",
+            "https://github.com/owner/repo/releases/download/v1.0/pack.rar",
+            "https://github.com/owner/repo/releases/download/v1.0/zh-CN.json",
+        ] {
+            assert!(
+                ReleaseAsset {
+                    url: ok_url,
+                    ..ASSET
+                }
+                .public_release_asset(),
+                "{ok_url}"
+            );
+        }
         for sha256 in ["", "1234", &"x".repeat(64)] {
-            assert!(!ReleaseAsset { sha256, ..ASSET }.public_zip());
+            assert!(!ReleaseAsset { sha256, ..ASSET }.public_release_asset());
         }
         for url in [
             "http://github.com/a/b/releases/download/v1/app.zip",
@@ -258,7 +280,10 @@ mod tests {
             "https://github.com/a/b/archive/main.zip",
             crate::install::EXPERIMENTAL.url,
         ] {
-            assert!(!ReleaseAsset { url, ..ASSET }.public_zip(), "{url}");
+            assert!(
+                !ReleaseAsset { url, ..ASSET }.public_release_asset(),
+                "{url}"
+            );
         }
     }
 }

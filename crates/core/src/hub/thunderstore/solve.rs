@@ -105,7 +105,7 @@ impl Hub {
         let mut catalogue = catalogue.to_vec();
         let external =
             self.transaction_external_providers(profile, plugins, &mut catalogue, &requested)?;
-        let universe = CandidateUniverse::build(
+        let mut universe = CandidateUniverse::build(
             profile,
             &catalogue,
             vec![requested],
@@ -113,6 +113,10 @@ impl Hub {
             &self.catalogs.identities,
         )
         .map_err(plan_error)?;
+        universe.bepinex_version = self
+            .bepinex_status()
+            .ok()
+            .and_then(|status| crate::cur::bepinex_version_triplet(&status));
         let mut plan = solver::preview(universe).map_err(HubError::DependencyResolution)?;
         plan.request = Some((package.to_owned(), version.to_owned()));
         plan.unmanaged = self.unmanaged_plugins()?;

@@ -2,8 +2,103 @@
 //! Never infer consent from a mismatched graph or a transitive path.
 use super::{
     DependencyEdge, DependencyState, Profile, SOURCE_PREFIX, TransactionPlan, thunderstore,
+    universe::{CandidateUniverse, DependencyRequirement, ExactRequirement},
 };
 use crate::profiles::DependencyException;
+use std::collections::BTreeMap;
+
+fn is_direct_same_source(dependent: &str, requirement: &str, provider: &str) -> bool {
+    if crate::cur::valid_id(dependent) {
+        crate::cur::valid_id(provider)
+            && crate::cur::Dependency::parse(requirement)
+                .is_some_and(|dep| dep.package() == provider)
+    } else {
+        dependent.strip_prefix(SOURCE_PREFIX).is_some()
+            && provider
+                .strip_prefix(SOURCE_PREFIX)
+                .zip(thunderstore::dependency(requirement))
+                .is_some_and(|(id, (required, _))| {
+                    !id.eq_ignore_ascii_case("BepInEx-BepInExPack")
+                        && id.eq_ignore_ascii_case(required)
+                })
+    }
+}
+
+impl CandidateUniverse {
+    /// Satisfies already-accepted direct version exceptions before the initial strict solve
+    /// unless the user explicitly requested a different version of the provider.
+    pub(crate) fn apply_accepted_mismatches(&mut self) {
+        if self.before.accepted_mismatches.is_empty() {
+            return;
+        }
+        let active: Vec<(String, String, ExactRequirement)> = {
+            let installed_providers: BTreeMap<&str, ExactRequirement> = self
+                .candidates
+                .iter()
+                .filter(|c| c.installed && c.entry.enabled)
+                .filter_map(|c| Some((c.entry.source.as_deref()?, c.provides.clone()?)))
+                .collect();
+            self.before
+                .accepted_mismatches
+                .iter()
+                .filter_map(|accepted| {
+                    let (dependent, provider) = accepted.endpoints(&self.before.entries)?;
+                    if !dependent.enabled || !provider.enabled {
+                        return None;
+                    }
+                    if !is_direct_same_source(
+                        &accepted.dependent,
+                        &accepted.requirement,
+                        &accepted.provider,
+                    ) {
+                        return None;
+                    }
+                    let pin = installed_providers.get(accepted.provider.as_str())?.clone();
+                    if pin.version != accepted.installed {
+                        return None;
+                    }
+                    if self
+                        .requested
+                        .iter()
+                        .any(|req| req.package == pin.package && req.version != pin.version)
+                    {
+                        return None;
+                    }
+                    Some((
+                        accepted.dependent.clone(),
+                        accepted.requirement.clone(),
+                        pin,
+                    ))
+                })
+                .collect()
+        };
+        if active.is_empty() {
+            return;
+        }
+        for candidate in &mut self.candidates {
+            if !candidate.entry.enabled {
+                continue;
+            }
+            let Some(source) = candidate.entry.source.as_deref() else {
+                continue;
+            };
+            for (raw, requirement) in candidate
+                .entry
+                .dependencies
+                .iter()
+                .zip(&mut candidate.requirements)
+            {
+                if let Some((_, _, pin)) = active
+                    .iter()
+                    .find(|(dep, req, _)| dep == source && req == raw)
+                    && !requirement.matches_provider(pin)
+                {
+                    *requirement = DependencyRequirement::Exact(pin.clone());
+                }
+            }
+        }
+    }
+}
 
 impl Profile {
     fn exception_for(&self, edge: &DependencyEdge) -> Option<DependencyException> {
@@ -22,19 +117,8 @@ impl Profile {
             return None;
         }
         // A virtual host, an alias or an external DLL cannot authorize an exception.
-        if crate::cur::valid_id(dependent) {
-            let dep = crate::cur::Dependency::parse(&edge.requirement)?;
-            if !crate::cur::valid_id(provider) || dep.package() != provider {
-                return None;
-            }
-        } else {
-            dependent.strip_prefix(SOURCE_PREFIX)?;
-            let id = provider.strip_prefix(SOURCE_PREFIX)?;
-            let (required, _) = thunderstore::dependency(&edge.requirement)?;
-            if id.eq_ignore_ascii_case("BepInEx-BepInExPack") || !id.eq_ignore_ascii_case(required)
-            {
-                return None;
-            }
+        if !is_direct_same_source(dependent, &edge.requirement, provider) {
+            return None;
         }
         Some(DependencyException {
             dependent: dependent.to_owned(),

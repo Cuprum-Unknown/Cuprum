@@ -251,6 +251,7 @@ impl DependencyProvider for Adapter<'_> {
 /// Keep the original entries intact so confirmation, archive checks and the
 /// installed profile all see the publisher's actual declarations.
 pub(crate) fn preview(mut universe: CandidateUniverse) -> Result<TransactionPlan, SolveError> {
+    universe.apply_accepted_mismatches();
     let conflict = match solve(&universe) {
         Err(error @ SolveError::Conflict(_)) => error,
         Ok(mut plan) => {

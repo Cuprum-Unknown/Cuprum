@@ -636,3 +636,64 @@ into = "st1"
 
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn cur_download_helpers_enforce_size_cancel_sanitization_and_tier1_client() {
+    let file_source = SourceSpec {
+        id: "dll".into(),
+        kind: SourceKind::File,
+        format: None,
+        filename: Some("Mod.dll".into()),
+        origin: SourceOrigin::Https {
+            url: "https://github.com/zxq2001/GrayplanetsDelight/releases/download/v2.2.0/GrayplanetsDelight.dll".into(),
+        },
+        sha256: "a".repeat(64),
+        size_bytes: Some(885_760),
+    };
+    assert_eq!(source_max_bytes(&file_source).unwrap(), 885_760);
+    assert!(verify_downloaded_size(&file_source, 885_760).is_ok());
+    assert!(verify_downloaded_size(&file_source, 100).is_err());
+
+    let mut oversized_file = file_source.clone();
+    oversized_file.size_bytes = Some(assemble::MAX_SINGLE_FILE_BYTES + 1);
+    assert!(source_max_bytes(&oversized_file).is_err());
+
+    let mut unsized_file = file_source;
+    unsized_file.size_bytes = None;
+    assert_eq!(
+        source_max_bytes(&unsized_file).unwrap(),
+        assemble::MAX_SINGLE_FILE_BYTES
+    );
+
+    let cancelled = AtomicBool::new(true);
+    let interrupted = NetworkError::Read {
+        url: "https://release-assets.githubusercontent.com/obj?sig=secret".into(),
+        source: std::io::Error::new(std::io::ErrorKind::Interrupted, "Download cancelled"),
+    };
+    assert!(matches!(
+        map_download_error(interrupted, Some(&cancelled)),
+        HubError::Cancelled
+    ));
+
+    let failed = NetworkError::HttpStatus {
+        url: "https://release-assets.githubusercontent.com/obj?sig=secret".into(),
+        status: 502,
+    };
+    let sanitized = map_download_error(failed, Some(&AtomicBool::new(false)));
+    assert!(!sanitized.to_string().contains("sig=secret"));
+    assert!(
+        sanitized
+            .to_string()
+            .contains("https://release-assets.githubusercontent.com/obj")
+    );
+
+    // Tier 1 host builds a scoped client without requiring local public DNS resolution
+    // (preserving system proxy / Fake-IP and GH-Proxy fallback compatibility).
+    assert!(
+        Network::cur_source(
+            "https://github.com/zxq2001/GrayplanetsDelight/releases/download/v2.2.0/GrayplanetsDelight.dll",
+            false,
+        )
+        .is_ok()
+    );
+}

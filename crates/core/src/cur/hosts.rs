@@ -1,6 +1,6 @@
 //! Host trust classification and SSRF guards for CUR v3 download sources.
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
 
 use reqwest::Url;
 
@@ -95,8 +95,9 @@ pub fn redirect_allowed(initial_host: &str, trust: HostTrust, target: &Url) -> b
     }
 }
 
-/// Resolves DNS for `host:443` and rejects loopback, private, link-local, or unspecified IPs.
-pub fn verify_public_dns(host: &str) -> Result<(), String> {
+/// Resolves DNS for `host:443`, rejects loopback, private, link-local, CGNAT, or
+/// reserved IPs, and returns the verified public addresses for client pinning.
+pub fn resolve_public_dns(host: &str) -> Result<Vec<SocketAddr>, String> {
     let lower = host.to_ascii_lowercase();
     if is_blocked_host(&lower) {
         return Err(format!("Blocked host: {host}"));
@@ -104,19 +105,24 @@ pub fn verify_public_dns(host: &str) -> Result<(), String> {
     let addrs = (host, 443u16)
         .to_socket_addrs()
         .map_err(|error| format!("Could not resolve {host}: {error}"))?;
-    let mut count = 0usize;
+    let mut verified = Vec::new();
     for socket in addrs {
-        count += 1;
         if !is_public_ip(socket.ip()) {
             return Err(format!(
                 "Host {host} resolved to a non-public address and was blocked"
             ));
         }
+        verified.push(socket);
     }
-    if count == 0 {
+    if verified.is_empty() {
         return Err(format!("Host {host} resolved to no addresses"));
     }
-    Ok(())
+    Ok(verified)
+}
+
+/// Resolves DNS for `host:443` and rejects loopback, private, link-local, or unspecified IPs.
+pub fn verify_public_dns(host: &str) -> Result<(), String> {
+    resolve_public_dns(host).map(|_| ())
 }
 
 pub fn is_public_ip(ip: IpAddr) -> bool {

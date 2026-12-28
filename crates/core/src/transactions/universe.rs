@@ -27,7 +27,7 @@ pub struct Candidate {
 
 #[derive(Debug, Clone)]
 pub struct CandidateUniverse {
-    before: Profile,
+    pub(crate) before: Profile,
     pub(crate) candidates: Vec<Candidate>,
     pub(crate) required_ids: BTreeSet<String>,
     pub(crate) requested: Vec<ExactRequirement>,
@@ -483,8 +483,10 @@ impl CandidateUniverse {
         });
         let mut plan = TransactionPlan::between(&self.before, &after)?;
         for edge in &mut plan.dependencies {
-            if edge.state == DependencyState::NoManagedProvider
-                && let Ok(requirement) = ExactRequirement::parse(&edge.requirement)
+            if edge.state != DependencyState::NoManagedProvider {
+                continue;
+            }
+            if let Ok(requirement) = ExactRequirement::parse(&edge.requirement)
                 && let Some(provider) = self
                     .external
                     .iter()
@@ -492,6 +494,12 @@ impl CandidateUniverse {
             {
                 edge.state = DependencyState::ExternalVerified {
                     evidence: provider.evidence.clone(),
+                };
+            } else if let Some(dep) = crate::cur::Dependency::parse(&edge.requirement)
+                && let Some((true, version)) = dep.matches_bepinex(self.bepinex_version)
+            {
+                edge.state = DependencyState::ExternalVerified {
+                    evidence: format!("bepinex@{version}"),
                 };
             }
         }

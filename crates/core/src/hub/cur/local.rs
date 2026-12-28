@@ -9,10 +9,10 @@ use std::time::Duration;
 use super::{Hub, HubError, check_cancel, dedup_recipes, unique_download_dir};
 use crate::cur::{
     self, BRIDGE_ID, Dependency, InstallTarget, PREFIX, PackageKind, Recipe, SourceKind,
-    SourceOrigin, assemble,
+    SourceOrigin, SourceSpec, assemble,
 };
 use crate::install;
-use crate::network::{DownloadProgress, Network, ReleaseAsset};
+use crate::network::{DownloadProgress, Network, NetworkError, ReleaseAsset};
 use crate::packages::{self, PackagePlan};
 use crate::profiles::{Profile, ProfileError};
 use crate::store::Store;
@@ -126,18 +126,19 @@ impl Hub {
         let mut all_recipes = vec![recipe.clone()];
         all_recipes.extend(load_remote(&recipe, &before)?);
         let all_recipes = dedup_recipes(all_recipes);
-        let ts_catalogue = if needs_thunderstore_catalogue(&recipe) {
+        let mut ts_catalogue = if needs_thunderstore_catalogue(&all_recipes) {
             self.thunderstore_catalogue().cached().unwrap_or_default()
         } else {
             Vec::new()
         };
-        let bepinex_ver = self
-            .bepinex_status()
-            .ok()
-            .and_then(|status| cur::bepinex_version_triplet(&status));
+        let bepinex_status = self.bepinex_status().ok();
+        let bepinex_ver = bepinex_status
+            .as_ref()
+            .and_then(cur::bepinex_version_triplet);
         let request =
             ExactRequirement::parse(&format!("{id}@{version}")).map_err(HubError::Plan)?;
-        let external = collect_external_providers(&current)?;
+        let external =
+            collect_cur_external_providers(&current, &mut ts_catalogue, bepinex_status.as_ref())?;
         let universe = CandidateUniverse::build_cur(
             &current.after,
             &all_recipes,
@@ -344,11 +345,28 @@ impl Hub {
         }
         let dir = unique_download_dir(&self.download_cache())?;
         let result = (|| {
+            let downloads_dir = dir.join("downloads");
+            let https_sources: Vec<&SourceSpec> = recipe
+                .sources
+                .iter()
+                .filter(|source| matches!(source.origin, SourceOrigin::Https { .. }))
+                .collect();
+            let multi_https = https_sources.len() > 1;
+            let known_total: Option<u64> = if multi_https {
+                https_sources
+                    .iter()
+                    .try_fold(0u64, |acc, source| acc.checked_add(source.size_bytes?))
+            } else {
+                None
+            };
+            let mut completed_bytes = 0u64;
             let mut local_sources = BTreeMap::new();
             for source in &recipe.sources {
                 check_cancel(cancel)?;
                 match &source.origin {
                     SourceOrigin::Https { url } => {
+                        fs::create_dir_all(&downloads_dir).map_err(HubError::Io)?;
+                        let max_bytes = source_max_bytes(source)?;
                         let is_github = reqwest::Url::parse(url)
                             .ok()
                             .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
@@ -362,18 +380,32 @@ impl Hub {
                             }
                             SourceKind::File => "bin".to_owned(),
                         };
-                        let dest = dir.join("downloads").join(format!("{}.{ext}", source.id));
-                        network.download_release(
-                            ReleaseAsset {
-                                url,
-                                sha256: &source.sha256,
-                            },
-                            &dest,
-                            install::MAX_ARCHIVE_BYTES,
-                            Duration::from_secs(180),
-                            progress,
-                            Some(cancel),
-                        )?;
+                        let dest = downloads_dir.join(format!("{}.{ext}", source.id));
+                        let mut forward_progress = |chunk: DownloadProgress| {
+                            if multi_https {
+                                progress(DownloadProgress {
+                                    written: completed_bytes.saturating_add(chunk.written),
+                                    total: known_total,
+                                });
+                            } else {
+                                progress(chunk);
+                            }
+                        };
+                        let written = network
+                            .download_release(
+                                ReleaseAsset {
+                                    url,
+                                    sha256: &source.sha256,
+                                },
+                                &dest,
+                                max_bytes,
+                                Duration::from_secs(180),
+                                &mut forward_progress,
+                                Some(cancel),
+                            )
+                            .map_err(|error| map_download_error(error, Some(cancel)))?;
+                        verify_downloaded_size(source, written)?;
+                        completed_bytes = completed_bytes.saturating_add(written);
                         local_sources.insert(source.id.clone(), dest);
                     }
                     SourceOrigin::Manual { filename_hint, .. } => {
@@ -532,18 +564,64 @@ enum LocalImport<'a> {
     Thunderstore(&'a crate::profiles::ProfileEntry),
 }
 
-fn needs_thunderstore_catalogue(recipe: &Recipe) -> bool {
-    recipe
-        .relations
-        .depends
-        .iter()
-        .filter_map(|raw| Dependency::parse(raw))
-        .any(|dep| dep.thunderstore_package().is_some())
+pub(super) fn source_max_bytes(source: &SourceSpec) -> Result<u64, HubError> {
+    let cap = match source.kind {
+        SourceKind::Archive => install::MAX_ARCHIVE_BYTES,
+        SourceKind::File => assemble::MAX_SINGLE_FILE_BYTES,
+    };
+    match source.size_bytes {
+        Some(expected) if expected == 0 || expected > cap => Err(HubError::Plan(format!(
+            "CUR source '{}' declares unsupported size {expected} bytes (limit {cap})",
+            source.id
+        ))),
+        Some(expected) => Ok(expected),
+        None => Ok(cap),
+    }
 }
 
-pub(super) fn collect_external_providers(
+pub(super) fn verify_downloaded_size(source: &SourceSpec, written: u64) -> Result<(), HubError> {
+    if let Some(expected) = source.size_bytes
+        && written != expected
+    {
+        return Err(HubError::Plan(format!(
+            "CUR source '{}' downloaded {written} bytes, expected {expected}",
+            source.id
+        )));
+    }
+    Ok(())
+}
+
+pub(super) fn map_download_error(error: NetworkError, cancel: Option<&AtomicBool>) -> HubError {
+    if matches!(
+        &error,
+        NetworkError::Read { source, .. } if source.kind() == std::io::ErrorKind::Interrupted
+    ) && cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
+    {
+        HubError::Cancelled
+    } else {
+        error.without_url_parameters().into()
+    }
+}
+
+pub(super) fn needs_thunderstore_catalogue(recipes: &[Recipe]) -> bool {
+    recipes.iter().any(|recipe| {
+        recipe.available()
+            && recipe
+                .relations
+                .depends
+                .iter()
+                .filter_map(|raw| Dependency::parse(raw))
+                .any(|dep| dep.thunderstore_package().is_some())
+    })
+}
+
+pub(super) fn collect_cur_external_providers(
     current: &TransactionPlan,
+    ts_catalogue: &mut Vec<crate::thunderstore::Package>,
+    bepinex_status: Option<&install::Status>,
 ) -> Result<Vec<VerifiedProvider>, HubError> {
+    use crate::hub::thunderstore::{BEPINEX_PACK, BEPINEX_PACK_VERSION, satisfies_bepinex_pack};
+
     let mut external = BTreeMap::new();
     for edge in &current.dependencies {
         if edge.requirement.starts_with(PREFIX)
@@ -566,6 +644,33 @@ pub(super) fn collect_external_providers(
                 evidence: edge.requirement.clone(),
             },
         );
+    }
+    if !ts_catalogue.is_empty() {
+        ts_catalogue.retain(|package| !package.full_name.eq_ignore_ascii_case(BEPINEX_PACK));
+        let managed_pack = current.after.entries.iter().any(|entry| {
+            entry
+                .source
+                .as_deref()
+                .and_then(|src| src.strip_prefix(crate::thunderstore::SOURCE_PREFIX))
+                .is_some_and(|id| id.eq_ignore_ascii_case(BEPINEX_PACK))
+        });
+        if !managed_pack
+            && bepinex_status.is_some_and(satisfies_bepinex_pack)
+            && !external
+                .keys()
+                .any(|req| req.package.eq_ignore_ascii_case(BEPINEX_PACK))
+        {
+            let requirement =
+                ExactRequirement::parse(&format!("{BEPINEX_PACK}-{BEPINEX_PACK_VERSION}"))
+                    .map_err(HubError::Plan)?;
+            external.insert(
+                requirement.clone(),
+                VerifiedProvider {
+                    requirement,
+                    evidence: "Verified Mono BepInEx 5 runtime".into(),
+                },
+            );
+        }
     }
     Ok(external.into_values().collect())
 }

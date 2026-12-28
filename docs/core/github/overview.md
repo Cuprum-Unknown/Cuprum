@@ -6,4 +6,4 @@
 
 ## GH-Proxy 备用线路
 
-启用后，CUR 安装、整合包补齐 CUR、BepInEx LTS 和 EasyTier 可在连接失败时通过 `gh-proxy.org` 匿名重试一次。只发送原始公开 Release ZIP 地址，各入口在解包前按索引或程序固定的 SHA-256 验证。BepInEx 实验版、GitHub API、索引、图片和其他下载源均不走该线路。详见[网络约束](../network/overview.md)。
+启用后，CUR 安装、整合包补齐 CUR、BepInEx LTS 和 EasyTier 可在连接失败时通过 `gh-proxy.org` 匿名重试一次。只发送原始公开 Release 资产地址（允许 `.zip`/`.7z`/`.rar`/`.dll`/`.json`/`.cfg`/`.toml`/`.png`/`.ogg`/`.wav`），各入口在解包或组装前按索引或程序固定的 SHA-256 验证。BepInEx 实验版、GitHub API、索引、图片和其他下载源均不走该线路。详见[网络约束](../network/overview.md)。
