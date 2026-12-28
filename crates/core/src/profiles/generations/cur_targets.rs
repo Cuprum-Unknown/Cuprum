@@ -164,6 +164,127 @@ pub(crate) fn apply_targets(
     Ok(())
 }
 
+/// Verifies whether `runtime_root` already matches every enabled `layout_version == 2`
+/// CUR multi-target payload (`patchers`, `config`, `sprites`) in `profile`.
+pub(crate) fn verify_reusable(
+    runtime_root: &Path,
+    profile: &Profile,
+    store: &Store,
+) -> Result<bool, ProfileError> {
+    let loader = runtime_root.join("game/BepInEx");
+    let patchers_root = loader.join("patchers");
+    let config_root = loader.join("config");
+    let sprites_root = loader.join("plugins/CustomSprites");
+    require_directory(&patchers_root)?;
+    require_directory(&config_root)?;
+
+    let mut expected_patchers: BTreeMap<String, Vec<(String, StoreFile)>> = BTreeMap::new();
+    let mut expected_sprites: BTreeMap<String, StoreFile> = BTreeMap::new();
+    let mut expected_configs: BTreeSet<String> = BTreeSet::new();
+
+    for entry in profile.entries.iter().filter(|e| e.enabled && !e.metapack) {
+        let Some(manifest) = store.read_entry(&entry.mod_id, &entry.version) else {
+            continue;
+        };
+        if !manifest.is_v2_layout() {
+            continue;
+        }
+        let payload = store
+            .resolve(&entry.mod_id, &entry.version)
+            .ok_or_else(|| ProfileError::MissingVersion {
+                mod_id: entry.mod_id.clone(),
+                version: entry.version.clone(),
+            })?;
+        store::verify_payload(&payload, &manifest)
+            .map_err(|path| invalid(&path, "Store payload failed verification"))?;
+        for file in &manifest.files {
+            if let Some(rel) = file.path.strip_prefix("patchers/") {
+                if !is_safe_component(&entry.mod_id) || !valid_rel_path(rel) {
+                    return Err(invalid(&patchers_root, "unsafe patcher relative path"));
+                }
+                expected_patchers
+                    .entry(entry.mod_id.clone())
+                    .or_default()
+                    .push((rel.to_owned(), file.clone()));
+            } else if let Some(rel) = file.path.strip_prefix("sprites/") {
+                if !valid_rel_path(rel) {
+                    return Err(invalid(&sprites_root, "unsafe sprite relative path"));
+                }
+                expected_sprites.insert(rel.to_owned(), file.clone());
+            } else if let Some(rel) = file.path.strip_prefix("config/") {
+                if !valid_rel_path(rel) {
+                    return Err(invalid(&config_root, "unsafe config relative path"));
+                }
+                expected_configs.insert(rel.to_owned());
+            }
+        }
+    }
+
+    let manifest_path = runtime_root.join(TARGETS_MANIFEST);
+    let has_manifest = match manifest_path.symlink_metadata() {
+        Ok(meta) if meta.is_file() && !paths::is_link(&meta) => true,
+        Ok(_) => {
+            return Err(invalid(
+                &manifest_path,
+                "expected an ordinary manifest file",
+            ));
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+        Err(error) => return at(&manifest_path, Err(error)),
+    };
+    if expected_patchers.is_empty() && expected_sprites.is_empty() && expected_configs.is_empty() {
+        return Ok(!has_manifest || {
+            let recorded = CurRuntimeTargets::read(runtime_root)?;
+            recorded.patcher_units.is_empty() && recorded.sprite_files.is_empty()
+        });
+    }
+    if !has_manifest {
+        return Ok(false);
+    }
+    let recorded = CurRuntimeTargets::read(runtime_root)?;
+    let expected_unit_ids: Vec<String> = expected_patchers.keys().cloned().collect();
+    let expected_sprite_paths: Vec<String> = expected_sprites.keys().cloned().collect();
+    if recorded.patcher_units != expected_unit_ids || recorded.sprite_files != expected_sprite_paths
+    {
+        return Ok(false);
+    }
+    for (mod_id, files) in &expected_patchers {
+        for (rel, expected) in files {
+            let path = patchers_root.join(mod_id).join(rel);
+            if !matches_expected_file(&path, expected)? {
+                return Ok(false);
+            }
+        }
+    }
+    for (rel, expected) in &expected_sprites {
+        let path = sprites_root.join(rel);
+        if !matches_expected_file(&path, expected)? {
+            return Ok(false);
+        }
+    }
+    for rel in &expected_configs {
+        let path = config_root.join(rel);
+        match path.symlink_metadata() {
+            Ok(meta) if meta.is_file() && !paths::is_link(&meta) => {}
+            Ok(_) => return Err(invalid(&path, "config target is not a regular file")),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return at(&path, Err(error)),
+        }
+    }
+    Ok(true)
+}
+
+fn matches_expected_file(path: &Path, expected: &StoreFile) -> Result<bool, ProfileError> {
+    match path.symlink_metadata() {
+        Ok(meta) if paths::is_link(&meta) => Err(invalid(path, "unexpected runtime link")),
+        Ok(meta) => Ok(meta.is_file()
+            && meta.len() == expected.len
+            && at(path, store::hash_file(path))? == expected.sha256),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => at(path, Err(error)),
+    }
+}
+
 fn deploy_patchers(
     mod_id: &str,
     payload: &Path,

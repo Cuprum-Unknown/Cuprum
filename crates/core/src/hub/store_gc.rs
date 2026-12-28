@@ -90,15 +90,18 @@ impl Hub {
             if crate::install::game_running(&record.game_root).map_err(HubError::Io)? {
                 return Err(HubError::GameRunning);
             }
-            let active = catalog
-                .active_snapshot(&installation, false)?
-                .map(|(id, _)| id);
+            let classified = catalog.classify_runtimes(&installation)?;
+            for root in classified.orphaned {
+                if let Some(plan) = HistoryCleanup::preview_removal(root)? {
+                    plans.push(plan);
+                }
+            }
             let mut latest = BTreeSet::new();
-            for (id, snapshot) in catalog.all_runtimes(&installation)? {
+            for (id, snapshot) in classified.live {
                 let root = catalog.runtime_root(&installation, &id);
                 let protected =
                     !history::compacted(&root)? && latest.insert(snapshot.profile().id.clone());
-                if protected || active.as_ref() == Some(&id) {
+                if protected || classified.active.as_ref() == Some(&id) {
                     continue;
                 }
                 if let Some(plan) = HistoryCleanup::preview(root, snapshot, &self.store)? {

@@ -8,6 +8,73 @@ use crate::profiles::{
 };
 
 impl Hub {
+    pub(in crate::hub) fn try_reuse_profile_runtime(
+        &self,
+        expected: Option<&Profile>,
+        profile: &Profile,
+    ) -> Result<bool, HubError> {
+        self.check_pending_install()?;
+        let game = self.game_folder().ok_or(HubError::NoGameFolder)?;
+        if self.game_running()? {
+            return Err(HubError::GameRunning);
+        }
+        let catalog = self.profile_catalog();
+        let Some(installation) = catalog.installation_for_game(&game)? else {
+            return Ok(false);
+        };
+        let selected = catalog.selected_launch(&installation)?;
+        let active = catalog.active_snapshot(&installation, true)?;
+        if active.as_ref().map(|(_, profile)| profile) != expected {
+            return Err(ProfileError::PlanChanged.into());
+        }
+        let profile_id = profile.id.as_deref().ok_or(ProfileError::PlanChanged)?;
+        let mut candidate = None;
+        for (id, snapshot) in catalog.runtime_history(&installation, profile_id)? {
+            if !history::compacted(&catalog.runtime_root(&installation, &id))? {
+                candidate = Some((id, snapshot));
+                break;
+            }
+        }
+        let Some((runtime_id, snapshot)) = candidate else {
+            return Ok(false);
+        };
+        if snapshot.profile().id != profile.id
+            || snapshot.profile().entries != profile.entries
+            || snapshot.profile().accepted_mismatches != profile.accepted_mismatches
+        {
+            return Ok(false);
+        }
+        let root = catalog.runtime_root(&installation, &runtime_id);
+        self.validate_generation_dependencies(profile)?;
+        catalog.verify_runtime(&installation, &runtime_id)?;
+        snapshot.verify_store(&self.store)?;
+        let plugins = root.join("game/BepInEx/plugins");
+        snapshot.check_unmanaged(&plugins)?;
+        if !crate::profiles::generations::runtime_image::loader_core_matches(&game, &root)? {
+            return Ok(false);
+        }
+        if !crate::profiles::generations::cur_targets::verify_reusable(&root, profile, &self.store)?
+        {
+            return Ok(false);
+        }
+        self.validate_runtime_payload(&plugins)?;
+        if let Some((_, active)) = active.as_ref()
+            && let Some(id) = active.id.as_deref()
+        {
+            catalog.save_snapshot(id, active)?;
+        }
+        let commit = catalog.select_if_current(
+            &installation,
+            selected.as_ref(),
+            RuntimeSelection {
+                profile_id: profile_id.to_owned(),
+                runtime_id,
+            },
+        )?;
+        self.report_selection(commit);
+        Ok(true)
+    }
+
     pub(in crate::hub) fn publish_v2(
         &self,
         expected: Option<&Profile>,

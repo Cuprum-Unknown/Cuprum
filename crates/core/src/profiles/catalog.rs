@@ -139,6 +139,13 @@ pub struct Catalog {
 }
 
 #[derive(Debug)]
+pub(crate) struct InstallationRuntimes {
+    pub(crate) active: Option<String>,
+    pub(crate) live: Vec<(String, super::generations::Generation)>,
+    pub(crate) orphaned: Vec<PathBuf>,
+}
+
+#[derive(Debug)]
 pub struct ProfileCatalog {
     app_data: PathBuf,
 }
@@ -414,44 +421,73 @@ impl ProfileCatalog {
         &self,
         installation: &str,
     ) -> Result<Vec<(String, super::generations::Generation)>, ProfileError> {
-        self.load()?.installation(installation)?;
+        Ok(self.classify_runtimes(installation)?.live)
+    }
+
+    pub(crate) fn classify_runtimes(
+        &self,
+        installation: &str,
+    ) -> Result<InstallationRuntimes, ProfileError> {
+        let state = self.load()?;
+        state.installation(installation)?;
+        let active = self.active_snapshot(installation, false)?.map(|(id, _)| id);
         let parent = self.app_data.join("Runtimes").join(installation);
         for path in [&self.app_data.join("Runtimes"), &parent] {
             match require_directory(path) {
                 Err(ProfileError::Io { source, .. })
                     if source.kind() == io::ErrorKind::NotFound =>
                 {
-                    return Ok(vec![]);
+                    return Ok(InstallationRuntimes {
+                        active,
+                        live: vec![],
+                        orphaned: vec![],
+                    });
                 }
                 checked => checked?,
             }
         }
-        let mut result = Vec::new();
+        let mut live = Vec::new();
+        let mut orphaned = Vec::new();
         let entries = match fs::read_dir(&parent) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(result),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(InstallationRuntimes {
+                    active,
+                    live,
+                    orphaned,
+                });
+            }
             result => at(&parent, result)?,
         };
         for entry in entries {
             let entry = at(&parent, entry)?;
             let id = entry.file_name().to_string_lossy().into_owned();
             if valid_id(&id, "runtime") {
-                let profile_id = runtime_image::published_profile_id(&parent, &id)?;
-                if history::pending(&entry.path())?
-                    && !self
-                        .active_snapshot(installation, false)?
-                        .is_some_and(|(active, _)| active == id)
-                {
+                let root = entry.path();
+                require_directory(&root)?;
+                let is_active = active.as_deref() == Some(id.as_str());
+                if !is_active && history::pending(&root)? {
+                    orphaned.push(root);
                     continue;
                 }
-                let snapshot = runtime_image::snapshot(&entry.path(), false)?;
+                let profile_id = runtime_image::published_profile_id(&parent, &id)?;
+                if !is_active && !state.profiles.contains_key(&profile_id) {
+                    orphaned.push(root);
+                    continue;
+                }
+                let snapshot = runtime_image::snapshot(&root, false)?;
                 if snapshot.profile().id.as_deref() != Some(profile_id.as_str()) {
                     return Err(ProfileError::PlanChanged);
                 }
-                result.push((id, snapshot));
+                live.push((id, snapshot));
             }
         }
-        result.sort_by(|a, b| b.1.id().cmp(a.1.id()));
-        Ok(result)
+        live.sort_by(|a, b| b.1.id().cmp(a.1.id()));
+        orphaned.sort();
+        Ok(InstallationRuntimes {
+            active,
+            live,
+            orphaned,
+        })
     }
 
     pub(crate) fn remove_profile(&self, id: &str) -> Result<(), ProfileError> {

@@ -337,15 +337,16 @@ fn compaction_is_confirmation_bound_and_rollback_checks_the_original_digest() {
     let plan = f.hub.preview_store_gc().unwrap();
     assert_eq!(plan.history.len(), 1);
     assert_eq!(plan.history[0].root, old_root);
-    assert_eq!(plan.history[0].files.len(), 4);
+    assert_eq!(plan.history[0].files.len(), 5);
     fs::write(old.join("two/two.dll"), b"modified").unwrap();
     assert!(f.hub.apply_store_gc(&plan).is_err());
     assert!(old.join("one/one.dll").exists());
     let plan = f.hub.preview_store_gc().unwrap();
-    assert_eq!(plan.history[0].files.len(), 3);
+    assert_eq!(plan.history[0].files.len(), 4);
     f.hub.apply_store_gc(&plan).unwrap();
     assert!(f.hub.preview_store_gc().unwrap().history.is_empty());
     assert!(!old.join("one/one.dll").exists());
+    assert!(!old_root.join("game/BepInEx/core").exists());
     assert_eq!(fs::read(old.join("two/two.dll")).unwrap(), b"modified");
     assert_eq!(fs::read(old.join("one/user.dat")).unwrap(), b"personal");
     assert!(old.join("config.json").exists());
@@ -449,8 +450,9 @@ fn compaction_resumes_and_protects_latest_inactive_profile() {
     assert!(f.hub.apply_store_gc(&initial).is_err());
     let next = f.hub.preview_store_gc().unwrap();
     assert_eq!(next.history.len(), 1);
-    assert_eq!(next.history[0].files.len(), 3);
+    assert_eq!(next.history[0].files.len(), 4);
     f.hub.apply_store_gc(&next).unwrap();
+    assert!(!root.join("game/BepInEx/core").exists());
     assert!(latest.join("one/one.dll").is_file());
     f.switch("A");
     assert!(f.plugins().join("one/one.dll").is_file());
@@ -581,4 +583,101 @@ fn selected_mods_remove_disabled_without_touching_other_entries() {
     assert_eq!(f.profile().entries.len(), 1);
     assert_eq!(f.profile().entries[0].mod_id, "two");
     assert!(f.plugins().join("two/two.dll").is_file());
+}
+
+#[test]
+fn profile_switch_reuses_latest_runtime_and_rebuilds_when_bepinex_core_changes() {
+    let mut f = Fixture::new("runtime-reuse");
+    let a_root = f.runtime();
+    let runtimes_dir = a_root.parent().unwrap().to_owned();
+    f.hub.save_desktop_profile("B", false, false).unwrap();
+    f.switch("B");
+    let b_root = f.runtime();
+    assert_ne!(a_root, b_root);
+    assert_eq!(fs::read_dir(&runtimes_dir).unwrap().count(), 2);
+
+    f.switch("A");
+    assert_eq!(f.runtime(), a_root);
+    assert_eq!(fs::read_dir(&runtimes_dir).unwrap().count(), 2);
+
+    f.switch("B");
+    assert_eq!(f.runtime(), b_root);
+    assert_eq!(fs::read_dir(&runtimes_dir).unwrap().count(), 2);
+
+    f.hub.rename_desktop_profile("A", "A Renamed").unwrap();
+    f.switch("A Renamed");
+    assert_eq!(f.runtime(), a_root);
+    assert_eq!(f.profile().name, "A Renamed");
+    assert_eq!(fs::read_dir(&runtimes_dir).unwrap().count(), 2);
+
+    let game_preloader = f
+        .hub
+        .game_folder()
+        .unwrap()
+        .join("BepInEx/core/BepInEx.Preloader.dll");
+    fs::write(&game_preloader, b"loader-v2").unwrap();
+    f.switch("B");
+    let b_rebuilt = f.runtime();
+    assert_ne!(b_rebuilt, b_root);
+    assert_eq!(
+        fs::read(b_rebuilt.join("game/BepInEx/core/BepInEx.Preloader.dll")).unwrap(),
+        b"loader-v2"
+    );
+}
+
+#[test]
+fn store_gc_removes_deleted_profile_and_unselected_runtimes_and_frees_store_versions() {
+    let mut f = Fixture::new("gc-orphans");
+    let a_root = f.runtime();
+    let extra_src = f.root.join("extra_b");
+    fs::create_dir_all(&extra_src).unwrap();
+    fs::write(extra_src.join("extra_b.dll"), b"only-in-b").unwrap();
+    f.hub
+        .store
+        .import_dir(&extra_src, "extra_b", "1", "local")
+        .unwrap();
+
+    f.hub.save_desktop_profile("B", false, false).unwrap();
+    let catalog = f.hub.profile_catalog();
+    let install = f.hub.v2_installation().unwrap().unwrap();
+    let b_id = f.hub.desktop_profile("B").unwrap().id.unwrap();
+    let mut b_profile = f.hub.desktop_profile("B").unwrap();
+    b_profile.entries.push(ProfileEntry {
+        mod_id: "extra_b".into(),
+        source: Some("local".into()),
+        version: "1".into(),
+        ..Default::default()
+    });
+    catalog.save_snapshot(&b_id, &b_profile).unwrap();
+
+    f.switch("B");
+    let b_root = f.runtime();
+    f.switch("A");
+    assert_eq!(f.runtime(), a_root);
+
+    let a_id = f.profile().id.unwrap();
+    let abandoned_id = catalog
+        .build_runtime(&install, &a_id, &f.hub.store, None)
+        .unwrap();
+    let abandoned_root = catalog.runtime_root(&install, &abandoned_id);
+    assert!(abandoned_root.join("unselected").is_file());
+
+    f.hub.remove_desktop_profile("B").unwrap();
+
+    let plan = f.hub.preview_store_gc().unwrap();
+    let roots: Vec<_> = plan.history.iter().map(|item| item.root.clone()).collect();
+    assert!(roots.contains(&b_root));
+    assert!(roots.contains(&abandoned_root));
+    assert_eq!(plan.candidates.len(), 1);
+    assert_eq!(plan.candidates[0].item.mod_id, "extra_b");
+
+    let removed = f.hub.apply_store_gc(&plan).unwrap();
+    assert_eq!(removed, 1);
+    assert!(!b_root.exists());
+    assert!(!abandoned_root.exists());
+    assert!(a_root.exists());
+    assert!(f.hub.store.resolve("extra_b", "1").is_none());
+    let after = f.hub.preview_store_gc().unwrap();
+    assert!(after.history.is_empty());
+    assert!(after.candidates.is_empty());
 }

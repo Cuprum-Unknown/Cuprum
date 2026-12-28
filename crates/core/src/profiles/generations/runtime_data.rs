@@ -264,7 +264,7 @@ impl Generation {
         Ok(result)
     }
 
-    pub(super) fn check_unmanaged(&self, plugins: &Path) -> Result<BTreeSet<String>, ProfileError> {
+    pub(crate) fn check_unmanaged(&self, plugins: &Path) -> Result<BTreeSet<String>, ProfileError> {
         let mut names = BTreeSet::new();
         for path in self.unmanaged(plugins)? {
             let name = path.file_name().ok_or(ProfileError::PlanChanged)?;

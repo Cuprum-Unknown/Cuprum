@@ -188,6 +188,54 @@ pub(crate) fn snapshot(root: &Path, verify: bool) -> Result<Generation, ProfileE
     Ok(generation)
 }
 
+pub(crate) fn loader_core_matches(base: &Path, runtime_root: &Path) -> Result<bool, ProfileError> {
+    let source_loader = paths::resolve_child(base, "BepInEx");
+    require_directory(&source_loader)?;
+    let source_core = paths::resolve_child(&source_loader, "core");
+    require_directory(&source_core)?;
+    let target_loader = runtime_root.join("game/BepInEx");
+    require_directory(&target_loader)?;
+    let target_core = target_loader.join("core");
+    require_directory(&target_core)?;
+    for name in ["config", "patchers"] {
+        let dir = target_loader.join(name);
+        require_directory(&dir)?;
+        at(
+            &dir,
+            store::payload_inventory(&dir).map_err(io::Error::other),
+        )?;
+    }
+    let (src_files, src_dirs) = at(
+        &source_core,
+        store::payload_inventory(&source_core).map_err(io::Error::other),
+    )?;
+    let (dst_files, dst_dirs) = at(
+        &target_core,
+        store::payload_inventory(&target_core).map_err(io::Error::other),
+    )?;
+    if src_dirs != dst_dirs || src_files != dst_files {
+        return Ok(false);
+    }
+    for rel in src_files {
+        let src = source_core.join(&rel);
+        let dst = target_core.join(&rel);
+        let src_meta = at(&src, fs::symlink_metadata(&src))?;
+        let dst_meta = at(&dst, fs::symlink_metadata(&dst))?;
+        if paths::is_link(&src_meta) || !src_meta.is_file() {
+            return Err(invalid(&src, "a game image requires a regular file"));
+        }
+        if paths::is_link(&dst_meta) || !dst_meta.is_file() {
+            return Err(invalid(&dst, "deployment has changed"));
+        }
+        if src_meta.len() != dst_meta.len()
+            || at(&src, store::hash_file(&src))? != at(&dst, store::hash_file(&dst))?
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 fn runtime_loader(parent: &Path, id: &str, profile: &Profile) -> Result<PathBuf, ProfileError> {
     let profile_id = profile.id.as_deref().unwrap_or_default();
     let loader = published_loader(parent, id, profile_id)?;

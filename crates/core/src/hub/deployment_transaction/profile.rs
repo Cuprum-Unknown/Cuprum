@@ -202,7 +202,9 @@ impl Hub {
         }
         let before = self.active_runtime(true)?.map(|(_, profile)| profile);
         let after = self.desktop_profile(name)?;
-        self.publish_v2(before.as_ref(), &after, || Ok(()))?;
+        if !self.try_reuse_profile_runtime(before.as_ref(), &after)? {
+            self.publish_v2(before.as_ref(), &after, || Ok(()))?;
+        }
         Ok(profiles::ApplyReport {
             applied: confirmed.to_vec(),
             remaining: vec![],
