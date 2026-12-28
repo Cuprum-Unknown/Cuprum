@@ -1,6 +1,6 @@
 # Cuprum 路线图
 
-更新于 2026-12-26。新任务先从[功能索引](FEATURES.md)进入，具体约束随模块文档维护。旧方案和回归记录可从[归档索引](archive/README.md)查阅。
+更新于 2026-12-28。新任务先从[功能索引](FEATURES.md)进入，具体约束随模块文档维护。旧方案和回归记录可从[归档索引](archive/README.md)查阅。
 
 ## 旧部署及废弃接口清理（已批准）
 
@@ -12,7 +12,8 @@
 
 - 0.2.0-pre.1 重点验证 `.cupkg` 档案交换、切档恢复和模组浏览。
 - 0.2.0-pre.2 重点验证强制安装后的档案操作、旧部署升级和 Store 清理、Thunderstore 资源目录及批量启停。
-- 0.2.0-pre.3 重点验证统一 CUR v3 声明式配方、多目标域部署、本地配方与第三方只读源、Win32 安装器、Linux 安装脚本及窄窗口自适应。发布说明见[中文](releases/v0.2.0-pre.3.zh-CN.md)和[英文](releases/v0.2.0-pre.3.en.md)；实机验收见[验证指南](TEST-PLAN.md)。
+- 0.2.0-pre.3 重点验证统一 CUR v3 声明式配方、多目标域部署、本地配方与第三方只读源、Win32 安装器、Linux 安装脚本及窄窗口自适应。发布说明见[中文](releases/v0.2.0-pre.3.zh-CN.md)和[英文](releases/v0.2.0-pre.3.en.md)。
+- 0.2.0-pre.4 重点验证 CUR 主从分栏工作区、游戏翻译与关于页重设、切档运行目录复用与历史 `BepInEx/core` 清理、全结构翻译覆盖率检测、CUR 下载 DNS 固定与依赖例外求解修复。发布说明见[中文](releases/v0.2.0-pre.4.zh-CN.md)和[英文](releases/v0.2.0-pre.4.en.md)；实机验收见[验证指南](TEST-PLAN.md)。
 - 0.2.0 正式版目标日期为 2027-01-01。跟踪 [cupkg](https://github.com/Cuprum-Unknown/Cuprum/issues/1) 和[翻译管理](https://github.com/Cuprum-Unknown/Cuprum/issues/2)。
 
 ## 档案 v2 增量启停（已实现，待实机验收）

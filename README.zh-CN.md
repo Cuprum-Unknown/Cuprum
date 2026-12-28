@@ -9,7 +9,7 @@
 
 <p align="center">
   <a href="https://github.com/Cuprum-Unknown/Cuprum/releases/latest"><img alt="最新正式版" src="https://img.shields.io/github/v/release/Cuprum-Unknown/Cuprum?style=for-the-badge&amp;logo=github&amp;label=Release&amp;labelColor=242629&amp;color=bc633d"></a>
-  <a href="https://github.com/Cuprum-Unknown/Cuprum/releases/tag/v0.2.0-pre.3"><img alt="预览版 v0.2.0-pre.3" src="https://img.shields.io/badge/Preview-v0.2.0--pre.3-287665?style=for-the-badge&amp;labelColor=242629"></a>
+  <a href="https://github.com/Cuprum-Unknown/Cuprum/releases/tag/v0.2.0-pre.4"><img alt="预览版 v0.2.0-pre.4" src="https://img.shields.io/badge/Preview-v0.2.0--pre.4-287665?style=for-the-badge&amp;labelColor=242629"></a>
   <a href="https://www.nexusmods.com/scavprototype/mods/1653"><img alt="Cuprum on Nexus Mods" src="https://img.shields.io/badge/Nexus_Mods-Cuprum-b95822?style=for-the-badge&amp;logo=nexusmods&amp;logoColor=white&amp;labelColor=242629"></a>
   <a href="https://aur.archlinux.org/packages/cuprum-bin"><img alt="cuprum-bin on the AUR" src="https://img.shields.io/badge/AUR-cuprum--bin-1673a7?style=for-the-badge&amp;logo=archlinux&amp;logoColor=white&amp;labelColor=242629"></a>
 </p>
@@ -39,12 +39,12 @@
 | **🎮 和朋友联机** | 通过 EasyTier 建房，把房间码发给队友。联机功能仍在实验阶段，需另装兼容的联机模组。 |
 | **🎨 换个风格** | 像素风界面支持简体中文、英语和日语，内置 Copper、Patina、Console、One Dark 和 Tokyo Night 五套主题。 |
 
-### [v0.2.0-pre.3](https://github.com/Cuprum-Unknown/Cuprum/releases/tag/v0.2.0-pre.3) 更新内容
+### [v0.2.0-pre.4](https://github.com/Cuprum-Unknown/Cuprum/releases/tag/v0.2.0-pre.4) 更新内容
 
 > [!WARNING]
-> 官方 CUR 已统一迁移至 CUR v3 静态仓库（`cur-v3`），升级后请在社区仓库页刷新目录。升级前请先备份存档和模组。详见[发布说明](https://github.com/Cuprum-Unknown/Cuprum/releases/tag/v0.2.0-pre.3)。
+> 升级前请先备份存档和模组。详见[发布说明](https://github.com/Cuprum-Unknown/Cuprum/releases/tag/v0.2.0-pre.4)。
 
-**CUR v3 声明式配方与第三方源。** 支持零脚本声明式 CUR v3 配方（多源 `zip`/`7z`/`rar`/单文件及浏览器辅助 `manual` 来源），覆盖插件、补丁、Fork、纯资源包、翻译包与纯依赖元包；支持直接加载本地 `.toml`/`.json` 配方，并在设置中管理带命名空间隔离的只读第三方 CUR v3 仓库。同时包含全新 Win32 自绘 Windows 安装器、Linux `install.sh`、窄窗口侧栏自动收起与 Resolvo 0.13.3 升级。
+**CUR、游戏翻译与关于页全面重设，以及运行目录复用与清理闭环。** CUR 社区仓库升级为主从分栏工作区，支持响应式多列信息卡片、紧凑列表、三标签详情页（说明／依赖与关系／来源与安装）与多源统一缓存。切档时无变更可直接复用完整运行目录，存储清理一并精简历史 `BepInEx/core` 副本并清理已删除档案残留目录。同时修复全结构翻译覆盖率检测、加固 Tier 2 外域 DNS 防重绑定、扩展 GH-Proxy 资产类型、升级 NSH 0.11 并移除旧下载目录设置。
 
 ### 0.2.0 预览版的其他功能
 
@@ -54,12 +54,12 @@
 
 ## 下载与安装
 
-日常使用可以选[正式版](https://github.com/Cuprum-Unknown/Cuprum/releases/latest)，想试 CUR v3 配方、整合包和游戏翻译可以选[预览版](https://github.com/Cuprum-Unknown/Cuprum/releases/tag/v0.2.0-pre.3)。两个发行渠道目前都处于 Alpha 阶段。
+日常使用可以选[正式版](https://github.com/Cuprum-Unknown/Cuprum/releases/latest)，想试 CUR v3 配方、整合包和游戏翻译可以选[预览版](https://github.com/Cuprum-Unknown/Cuprum/releases/tag/v0.2.0-pre.4)。两个发行渠道目前都处于 Alpha 阶段。
 
 | 平台 | 安装方式 |
 | --- | --- |
 | **Windows** | 运行 `Cuprum-setup.exe`，或完整解压 `Cuprum.zip` 后打开 `Cuprum.exe`。 |
-| **Linux** | 运行 `curl -fsSL https://raw.githubusercontent.com/Cuprum-Unknown/Cuprum/main/install.sh \| sh` 即可安装到用户主目录（`~/.local`）。通过 `sh -s --` 传入 `--version v0.2.0-pre.3` 可安装预览版，`--from` 可安装本地下载的文件。也可以解压 `Cuprum.tar.gz`，保留可执行文件旁的 `nsh/` 目录，在解压目录内运行 `./Cuprum`。Cuprum 原生运行，需要 GTK 4.14+，游戏通过 Proton 运行。 |
+| **Linux** | 运行 `curl -fsSL https://raw.githubusercontent.com/Cuprum-Unknown/Cuprum/main/install.sh \| sh` 即可安装到用户主目录（`~/.local`）。通过 `sh -s --` 传入 `--version v0.2.0-pre.4` 可安装预览版，`--from` 可安装本地下载的文件。也可以解压 `Cuprum.tar.gz`，保留可执行文件旁的 `nsh/` 目录，在解压目录内运行 `./Cuprum`。Cuprum 原生运行，需要 GTK 4.14+，游戏通过 Proton 运行。 |
 | **Arch Linux** | 从 AUR 安装 [`cuprum-bin`](https://aur.archlinux.org/packages/cuprum-bin)，例如 `paru -S cuprum-bin`。该包可能跟进预览版，安装前请核对版本。 |
 
 macOS 原生支持已列入计划。Cuprum 是独立桌面应用，**请勿将它放进游戏的 BepInEx 目录**。
