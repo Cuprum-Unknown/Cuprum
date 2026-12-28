@@ -25,14 +25,6 @@ pub fn steam_candidate_roots() -> Vec<PathBuf> {
     roots
 }
 
-pub fn downloads_dir() -> PathBuf {
-    dirs::download_dir()
-        .filter(|path| path.is_dir())
-        .or_else(|| dirs::home_dir().map(|home| home.join("Downloads")))
-        .or_else(|| std::env::current_dir().ok())
-        .unwrap_or_else(|| PathBuf::from("."))
-}
-
 pub fn elevated() -> bool {
     true
 }

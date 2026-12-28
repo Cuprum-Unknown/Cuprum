@@ -11,7 +11,6 @@ use crate::palette::{
     ACCENT, BG, BORDER, DANGER, TEXT, TEXT_DIM, TEXT_MUTED, WARN, theme_color, theme_color_with,
 };
 use cuprum_core::settings::Settings;
-use nsh_core::file_dialog::OpenDialog;
 use nsh_core::prelude::*;
 
 const PROFILE_STEP: usize = 4;
@@ -22,7 +21,6 @@ pub struct Setup {
     pub open: Signal<bool>,
     pub step: Signal<usize>,
     pub game_draft: Signal<String>,
-    pub download_draft: Signal<String>,
     pub store_draft: Signal<String>,
     pub store_error: Signal<String>,
     pub error: Signal<String>,
@@ -36,7 +34,6 @@ impl Setup {
             open: signal(open),
             step: signal(0usize),
             game_draft: signal(settings.game_path.clone()),
-            download_draft: signal(settings.download_path.clone()),
             store_draft: signal(settings.store_path.clone()),
             store_error: signal(String::new()),
             error: signal(String::new()),
@@ -49,7 +46,6 @@ impl Setup {
 pub fn open(ui: &Ui) {
     let settings = ui.settings.get();
     ui.setup.game_draft.set(settings.game_path);
-    ui.setup.download_draft.set(settings.download_path);
     ui.setup.store_draft.set(settings.store_path);
     ui.setup.store_error.set(String::new());
     ui.setup.error.set(String::new());
@@ -150,7 +146,7 @@ fn step_content(ui: &Ui) -> View {
     match ui.setup.step.get() {
         1 => game(ui),
         2 => bepinex(ui),
-        3 => downloads(ui),
+        3 => storage(ui),
         PROFILE_STEP => profile::content(ui),
         5 => appearance(ui),
         _ => done(ui),
@@ -261,9 +257,8 @@ fn bepinex(ui: &Ui) -> View {
         .child(pix(move || t!("wizard.bepinex.note"), 11.0, TEXT_MUTED, &z))
 }
 
-fn downloads(ui: &Ui) -> View {
+fn storage(ui: &Ui) -> View {
     let z = ui.zoom;
-    let draft = ui.setup.download_draft;
     let store = ui.setup.store_draft;
     let store_error = ui.setup.store_error;
     let store_default = {
@@ -275,22 +270,7 @@ fn downloads(ui: &Ui) -> View {
     view()
         .flex_col()
         .gap(scaled(&z, 8.0))
-        .child(pix(move || t!("wizard.downloads.title"), 14.0, ACCENT, &z))
-        .child(pix(
-            move || t!("wizard.downloads.hint"),
-            11.0,
-            TEXT_MUTED,
-            &z,
-        ))
-        .child(folder_input(&z, draft, move || {
-            t!("wizard.downloads.placeholder")
-        }))
-        .child(pix(
-            move || t!("settings.store_folder"),
-            12.0,
-            TEXT_MUTED,
-            &z,
-        ))
+        .child(pix(move || t!("settings.store_folder"), 14.0, ACCENT, &z))
         .child(folder_input(&z, store, store_default))
         .child(
             view()
@@ -354,13 +334,9 @@ fn done(ui: &Ui) -> View {
             path
         }
     };
-    let downloads = move || {
-        let path = settings.get().download_path;
-        if path.trim().is_empty() {
-            t!("wizard.downloads.placeholder")
-        } else {
-            path
-        }
+    let store = {
+        let ui = ui.clone();
+        move || ui.store_folder_path()
     };
     let scale = move || format!("{}×", settings.get().ui_scale);
     let language = move || i18n::language_label(&settings.get().language);
@@ -380,11 +356,7 @@ fn done(ui: &Ui) -> View {
                 _ => t!("wizard.profile.later"),
             },
         ))
-        .child(summary_row(
-            &z,
-            move || t!("wizard.done.downloads"),
-            downloads,
-        ))
+        .child(summary_row(&z, move || t!("settings.store_folder"), store))
         .child(summary_row(
             &z,
             move || t!("settings.interface_scale"),
@@ -512,7 +484,7 @@ fn go_to(ui: &Ui, target: usize) {
                     ui.setup.store_error.set(error);
                     return;
                 }
-                ui.save_setup_download(&ui.setup.download_draft.get())
+                Ok(())
             }
             _ => Ok(()),
         };
@@ -523,9 +495,7 @@ fn go_to(ui: &Ui, target: usize) {
         if step == 1 {
             ui.setup.game_draft.set(ui.settings.get().game_path);
         } else if step == 3 {
-            let settings = ui.settings.get();
-            ui.setup.store_draft.set(settings.store_path);
-            ui.setup.download_draft.set(settings.download_path);
+            ui.setup.store_draft.set(ui.settings.get().store_path);
         }
     }
     ui.setup.step.set(target);
@@ -554,14 +524,12 @@ fn finish(ui: &Ui) {
 
 fn browse(ui: &Ui) {
     let ui = ui.clone();
-    let picked = pick_paths(OpenDialog::folders());
+    let picked = file_dialog().open_folder();
     ui.spawn_worker(async move {
         match picked.await {
-            Ok(Some(paths)) => {
-                if let Some(path) = paths.into_iter().next() {
-                    ui.setup.game_draft.set(path.display().to_string());
-                    ui.setup.error.set(String::new());
-                }
+            Ok(Some(path)) => {
+                ui.setup.game_draft.set(path.display().to_string());
+                ui.setup.error.set(String::new());
             }
             Ok(None) => {}
             Err(error) => ui
@@ -574,14 +542,12 @@ fn browse(ui: &Ui) {
 
 fn browse_store(ui: &Ui) {
     let ui = ui.clone();
-    let picked = pick_paths(OpenDialog::folders());
+    let picked = file_dialog().open_folder();
     ui.spawn_worker(async move {
         match picked.await {
-            Ok(Some(paths)) => {
-                if let Some(path) = paths.into_iter().next() {
-                    ui.setup.store_draft.set(path.display().to_string());
-                    ui.setup.store_error.set(String::new());
-                }
+            Ok(Some(path)) => {
+                ui.setup.store_draft.set(path.display().to_string());
+                ui.setup.store_error.set(String::new());
             }
             Ok(None) => {}
             Err(error) => ui

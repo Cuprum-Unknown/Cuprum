@@ -515,29 +515,9 @@ fn footer(ui: Ui, narrow: bool) -> impl IntoElement {
     if !narrow {
         row = row.child(pix(move || t!("topbar.launch"), 12.0, ACCENT, &z));
     }
-    let mut footer = view()
-        .flex_col()
-        .child(nav_focus(row, &ui, nav::LAUNCH, None));
-    if !narrow {
-        footer = footer.child(version_row(ui));
-    }
-    footer
-}
-
-fn version_row(ui: Ui) -> impl IntoElement {
-    let z = ui.zoom;
     view()
-        .h(scaled(&z, 24.0))
-        .items_center()
-        .justify_center()
-        .border_t(scaled(&z, 1.0))
-        .border_t_color(theme_color(BORDER_DIM))
-        .child(pix(
-            format!("v{}", env!("CARGO_PKG_VERSION")),
-            10.0,
-            TEXT_DIM,
-            &z,
-        ))
+        .flex_col()
+        .child(nav_focus(row, &ui, nav::LAUNCH, None))
 }
 
 fn nav_focus(view: View, ui: &Ui, id: &'static str, group: Option<&'static str>) -> View {

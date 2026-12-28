@@ -20,6 +20,7 @@ use crate::palette::*;
 
 type Category = (&'static str, fn(&Ui) -> View);
 
+const SERVICES_CATEGORY: usize = 3;
 const MULTIPLAYER_CATEGORY: usize = 4;
 const CATEGORIES: [Category; 5] = [
     ("settings.category_game", game::game),
@@ -32,11 +33,15 @@ const CATEGORIES: [Category; 5] = [
 pub fn settings(ui: &Ui) -> impl IntoElement {
     let z = ui.zoom;
     let multiplayer = ui.open_multiplayer_settings;
+    let services = ui.open_services_settings;
     let selected = signal(0);
     effect(move || {
         if multiplayer.get() {
             multiplayer.set(false);
             selected.set(MULTIPLAYER_CATEGORY);
+        } else if services.get() {
+            services.set(false);
+            selected.set(SERVICES_CATEGORY);
         }
     });
     let mut tabs = actions(&z);

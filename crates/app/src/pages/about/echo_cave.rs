@@ -4,8 +4,8 @@ use std::sync::LazyLock;
 use nsh_core::{JsonValue, LiveRegion, i18n::Translations, prelude::*};
 
 use crate::app_state::Ui;
-use crate::components::{button, fade_in, markdown, pix, scaled};
-use crate::palette::TEXT_MUTED;
+use crate::components::{button, fade_in, markdown, pix, scaled, wrap_row};
+use crate::palette::*;
 
 use super::ISSUES;
 
@@ -58,49 +58,88 @@ pub(super) fn section(ui: &Ui) -> View {
     let translations = global::<Translations>();
     let enabled = ECHOES.iter().any(|pool| !pool.is_empty());
     let disclaimer_ui = ui.clone();
+    let draw_button = button(
+        &z,
+        move || t!("about.echo_cave"),
+        enabled,
+        move || {
+            let english = translations.with(|translations| {
+                translations
+                    .pick(locale_settings().languages.iter())
+                    .is_none_or(|locale| locale.language() == "en")
+            });
+            current.update(|previous| *previous = next_echo(&ECHOES, *previous, english));
+        },
+    )
+    .role(AccessibilityRole::Button)
+    .accessibility_state(AccessibilityState {
+        disabled: !enabled,
+        ..AccessibilityState::default()
+    });
+
     view()
-        .flex_col()
-        .gap(scaled(&z, 8.0))
+        .flex_row()
+        .w_full()
+        .min_w(px(0.0))
+        .bg(theme_color(SURFACE))
+        .border(scaled(&z, 1.0))
+        .border_color(theme_color(BORDER_DIM))
         .child(
-            view().flex_row().child(
-                button(&z, "回声洞", enabled, move || {
-                    let english = translations.with(|translations| {
-                        translations
-                            .pick(locale_settings().languages.iter())
-                            .is_none_or(|locale| locale.language() == "en")
-                    });
-                    current.update(|previous| *previous = next_echo(&ECHOES, *previous, english));
-                })
-                .role(AccessibilityRole::Button)
-                .accessibility_state(AccessibilityState {
-                    disabled: !enabled,
-                    ..AccessibilityState::default()
-                }),
-            ),
+            view()
+                .w(scaled(&z, 3.0))
+                .flex_shrink_0()
+                .bg(theme_color(ACCENT)),
         )
-        .child(when(
-            move || current.with(Option::is_some),
-            move || {
-                pix(
-                    move || {
-                        current
-                            .get()
-                            .map_or("", |echo| ECHOES[echo.pool][echo.index].as_str())
-                    },
-                    12.0,
-                    TEXT_MUTED,
-                    &z,
+        .child(
+            view()
+                .flex_col()
+                .flex_1()
+                .min_w(px(0.0))
+                .gap(scaled(&z, 10.0))
+                .p(scaled(&z, 12.0))
+                .child(
+                    wrap_row(&z, 8.0)
+                        .justify_between()
+                        .child(
+                            pix(move || t!("about.echo_cave"), 13.0, TEXT, &z)
+                                .role(AccessibilityRole::Header),
+                        )
+                        .child(draw_button),
                 )
-                .accessibility_live_region(|| LiveRegion::Polite)
-                .bind_motion(&fade_in())
-            },
-        ))
-        .child(dynamic(move || {
-            markdown(
-                disclaimer_ui.clone(),
-                t!("about.echo_disclaimer", issues_url = ISSUES).into(),
-            )
-        }))
+                .child(when(
+                    move || current.with(Option::is_some),
+                    move || {
+                        view()
+                            .w_full()
+                            .p(scaled(&z, 10.0))
+                            .bg(theme_color(BG))
+                            .border(scaled(&z, 1.0))
+                            .border_color(theme_color(BORDER_DIM))
+                            .border_l(scaled(&z, 2.0))
+                            .border_l_color(theme_color(WARN))
+                            .bind_motion(&fade_in())
+                            .child(
+                                pix(
+                                    move || {
+                                        current.get().map_or("", |echo| {
+                                            ECHOES[echo.pool][echo.index].as_str()
+                                        })
+                                    },
+                                    12.0,
+                                    TEXT,
+                                    &z,
+                                )
+                                .accessibility_live_region(|| LiveRegion::Polite),
+                            )
+                    },
+                ))
+                .child(dynamic(move || {
+                    markdown(
+                        disclaimer_ui.clone(),
+                        t!("about.echo_disclaimer", issues_url = ISSUES).into(),
+                    )
+                })),
+        )
 }
 
 fn load_echoes(file: &str, json: &str) -> Vec<String> {

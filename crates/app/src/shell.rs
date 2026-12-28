@@ -1,7 +1,7 @@
 //! The shell around the pages: sidebar, title bar and status line.
 
 mod frame_edges;
-mod icon_masks;
+pub(crate) mod icon_masks;
 pub(crate) mod keyboard;
 pub mod nav;
 mod sidebar;
@@ -48,6 +48,7 @@ fn content_view(ui: &Ui) -> View {
     let z = ui.zoom;
     let selected = ui.page;
     let browser = ui.clone();
+    let cur = ui.clone();
     let installed = ui.clone();
     let other = ui.clone();
     view().flex_col().flex_1().bg(theme_color(BG)).child(
@@ -56,24 +57,34 @@ fn content_view(ui: &Ui) -> View {
             move || crate::pages::mod_browser(&browser).into_element(),
         )
         .otherwise(move || {
+            let cur = cur.clone();
             let installed = installed.clone();
             let other = other.clone();
             when(
-                move || selected.get() == nav::LOCAL,
-                move || crate::pages::local_mods(&installed),
+                move || selected.get() == nav::CUR,
+                move || crate::pages::cur(&cur).into_element(),
             )
             .otherwise(move || {
-                let ui = &other;
-                let mut pages = view().flex_col().gap(scaled(&z, 12.0)).p(scaled(&z, 12.0));
-                for entry in nav::NAV.iter() {
-                    if entry.id != nav::BROWSE
-                        && entry.id != nav::LOCAL
-                        && let nav::NavKind::Page(render) = &entry.kind
-                    {
-                        pages = pages.child(page_region(ui, entry.id, *render));
+                let installed = installed.clone();
+                let other = other.clone();
+                when(
+                    move || selected.get() == nav::LOCAL,
+                    move || crate::pages::local_mods(&installed),
+                )
+                .otherwise(move || {
+                    let ui = &other;
+                    let mut pages = view().flex_col().gap(scaled(&z, 12.0)).p(scaled(&z, 12.0));
+                    for entry in nav::NAV.iter() {
+                        if entry.id != nav::BROWSE
+                            && entry.id != nav::CUR
+                            && entry.id != nav::LOCAL
+                            && let nav::NavKind::Page(render) = &entry.kind
+                        {
+                            pages = pages.child(page_region(ui, entry.id, *render));
+                        }
                     }
-                }
-                scroll().flex_1().child(pages)
+                    scroll().flex_1().child(pages)
+                })
             })
         }),
     )

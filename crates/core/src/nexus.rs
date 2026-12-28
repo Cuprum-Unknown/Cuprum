@@ -77,7 +77,7 @@ impl std::error::Error for NexusError {
 
 impl From<NetworkError> for NexusError {
     fn from(error: NetworkError) -> Self {
-        match error {
+        match error.without_url_parameters() {
             NetworkError::HttpStatus { url, status } => Self::HttpStatus { url, status },
             other => Self::Network(other),
         }
@@ -482,5 +482,23 @@ mod tests {
             Err(NexusError::InvalidModId(_))
         ));
         assert!(matches!(check_mod_id(""), Err(NexusError::InvalidModId(_))));
+    }
+
+    #[test]
+    fn network_errors_strip_signed_query_parameters() {
+        let http = NexusError::from(NetworkError::HttpStatus {
+            url: "https://cf-files.nexusmods.com/cdn/123/mod.zip?md5=secret&expires=999".into(),
+            status: 500,
+        });
+        let text = http.to_string();
+        assert!(!text.contains("md5=secret"));
+        assert!(!text.contains("expires=999"));
+        assert!(text.contains("https://cf-files.nexusmods.com/cdn/123/mod.zip"));
+
+        let read = NexusError::from(NetworkError::Read {
+            url: "https://cf-files.nexusmods.com/cdn/123/mod.zip?md5=secret".into(),
+            source: std::io::Error::new(std::io::ErrorKind::ConnectionReset, "reset"),
+        });
+        assert!(!read.to_string().contains("md5=secret"));
     }
 }

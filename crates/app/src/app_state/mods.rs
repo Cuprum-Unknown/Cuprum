@@ -25,9 +25,12 @@ impl Ui {
             .session
             .map(|session| session.mods.into_iter().map(|entry| entry.guid).collect())
             .unwrap_or_default();
-        let rows = {
+        let (rows, cur_installed) = {
             let hub = self.hub();
-            build_local_rows(&hub, &self.mods.get(), &loaded)
+            (
+                build_local_rows(&hub, &self.mods.get(), &loaded),
+                super::cur::installed_map(&hub),
+            )
         };
         let valid: BTreeSet<String> = rows
             .iter()
@@ -40,6 +43,7 @@ impl Ui {
             self.batch_selection.set(pruned);
         }
         self.local_rows.set(rows);
+        self.cur_installed.set(cur_installed);
     }
 
     pub fn set_mod_enabled(&self, key: String, enabled: bool) {

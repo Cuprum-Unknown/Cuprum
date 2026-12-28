@@ -55,6 +55,7 @@ pub struct Ui {
     pub local_monitor: Signal<bool>,
     pub local_detail: Signal<Option<String>>,
     pub open_multiplayer_settings: Signal<bool>,
+    pub open_services_settings: Signal<bool>,
     pub nav_closed_group: Signal<&'static str>,
     pub zoom: Signal<u8>,
     pub notice: Signal<String>,
@@ -74,11 +75,9 @@ pub struct Ui {
     pub thunderstore_error: Signal<Option<String>>,
     pub thunderstore_docs: ThunderstoreDocuments,
     pub(crate) cur_browser: super::cur::CurBrowser,
-    pub cur_refreshing: Signal<bool>,
-    pub cur_error: Signal<Option<String>>,
+    pub(crate) cur_installed: Signal<BTreeMap<String, super::cur::CurInstalled>>,
     pub cur_manual_files: Signal<BTreeMap<String, PathBuf>>,
     pub remote_all: Signal<Vec<RemoteRow>>,
-    pub remote_query: Signal<String>,
     pub announcement: Signal<Option<String>>,
     pub joint_cancel: Arc<std::sync::atomic::AtomicBool>,
     pub(crate) remote_busy: Signal<Option<RemoteWork>>,
@@ -204,6 +203,7 @@ impl Ui {
         let store_error = signal(String::new());
         let bepinex = hub.bepinex_status().ok();
         let bridge_install = hub.bridge_install_status().ok();
+        let cur_installed = super::cur::installed_map(&hub);
         let owner = Owner::current();
         let setup = Setup::new(&settings, setup_due);
         let notice = if let Some(warning) = theme_warning {
@@ -239,6 +239,7 @@ impl Ui {
             local_monitor: signal(true),
             local_detail: signal(None),
             open_multiplayer_settings: signal(false),
+            open_services_settings: signal(false),
             nav_closed_group: signal(""),
             thunderstore_packages: signal(thunderstore_packages),
             thunderstore_refreshing: signal(false),
@@ -246,10 +247,8 @@ impl Ui {
             thunderstore_docs: ThunderstoreDocuments::new(),
             remote_all: signal(remote_all),
             cur_browser: super::cur::CurBrowser::new(),
-            cur_refreshing: signal(false),
-            cur_error: signal(None),
+            cur_installed: signal(cur_installed),
             cur_manual_files: signal(BTreeMap::new()),
-            remote_query: signal(String::new()),
             announcement: signal(announcement),
             joint_cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             remote_busy: signal(None),
@@ -328,6 +327,11 @@ impl Ui {
         self.watch_bridge();
         self.watch_mp_control();
         self.refresh_bridge_install();
+    }
+
+    pub fn open_cur_sources_settings(&self) {
+        self.open_services_settings.set(true);
+        self.page.set(nav::SETTINGS);
     }
 
     pub fn open_link(&self, url: &str) {
@@ -428,35 +432,6 @@ impl Ui {
         self.refresh_bepinex();
         self.refresh_bridge_install();
         Some(path)
-    }
-
-    pub(crate) fn save_setup_download(&self, draft: &str) -> Result<(), String> {
-        let trimmed = draft.trim();
-        if !trimmed.is_empty() {
-            let path = Path::new(trimmed);
-            if !path.is_absolute() || !path.is_dir() {
-                return Err(t!("wizard.downloads.invalid"));
-            }
-        }
-        let saved = {
-            let mut hub = self.hub();
-            let mut settings = hub.settings().clone();
-            settings.download_path = trimmed.to_owned();
-            hub.save_settings(&settings)
-                .map(|()| hub.settings().clone())
-                .map_err(|error| error.to_string())
-        };
-        match saved {
-            Ok(settings) => {
-                self.clear_task_failure("task.issue_settings");
-                self.settings.set(settings);
-                Ok(())
-            }
-            Err(error) => {
-                self.task_failed_with("task.issue_settings", "task.reason_io");
-                Err(error)
-            }
-        }
     }
 
     pub(crate) fn store_folder_path(&self) -> String {

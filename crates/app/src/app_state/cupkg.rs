@@ -3,7 +3,7 @@
 use super::Ui;
 use super::profiles::ProfilesBusy;
 use cuprum_core::hub::{CupkgItem, CupkgPlan, Hub, HubError};
-use nsh_core::file_dialog::{FileFilter, OpenDialog, SaveDialog};
+use nsh_core::file_dialog::FileFilter;
 use nsh_core::prelude::*;
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -219,12 +219,11 @@ impl Ui {
         self.profiles.busy.set(ProfilesBusy::Plan);
         match &source {
             CupkgSource::Export(name) => {
-                let picked = pick_save_path(
-                    SaveDialog::new()
-                        .file_name(format!("{name}.cupkg"))
-                        .filter(FileFilter::new("Cuprum", ["cupkg"]))
-                        .title(t!("cupkg.export")),
-                );
+                let picked = file_dialog()
+                    .file_name(format!("{name}.cupkg"))
+                    .filter(FileFilter::new("Cuprum", ["cupkg"]))
+                    .title(t!("cupkg.export"))
+                    .save_file();
                 self.spawn_worker(async move {
                     let result = picked.await.map(|choice| {
                         choice.map(|mut path| {
@@ -243,13 +242,12 @@ impl Ui {
                 } else {
                     (t!("cupkg.import"), "cupkg")
                 };
-                let picked = pick_paths(
-                    OpenDialog::files()
-                        .filter(FileFilter::new(title.clone(), [extension]))
-                        .title(title),
-                );
+                let picked = file_dialog()
+                    .filter(FileFilter::new(title.clone(), [extension]))
+                    .title(title)
+                    .open_file();
                 self.spawn_worker(async move {
-                    let result = picked.await.map(|choice| choice?.into_iter().next());
+                    let result = picked.await;
                     ui.cupkg_picked(source, result);
                 });
             }

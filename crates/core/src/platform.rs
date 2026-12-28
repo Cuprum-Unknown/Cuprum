@@ -9,16 +9,13 @@ mod windows;
 
 #[cfg(all(not(windows), not(target_os = "macos")))]
 pub use linux::{
-    app_data_root, downloads_dir, elevated, open_url, steam_app_launch, steam_candidate_roots,
-    steam_executable,
+    app_data_root, elevated, open_url, steam_app_launch, steam_candidate_roots, steam_executable,
 };
 #[cfg(all(not(windows), target_os = "macos"))]
 pub use macos::{
-    app_data_root, downloads_dir, elevated, open_url, steam_app_launch, steam_candidate_roots,
-    steam_executable,
+    app_data_root, elevated, open_url, steam_app_launch, steam_candidate_roots, steam_executable,
 };
 #[cfg(windows)]
 pub use windows::{
-    app_data_root, downloads_dir, elevated, open_url, steam_app_launch, steam_candidate_roots,
-    steam_executable,
+    app_data_root, elevated, open_url, steam_app_launch, steam_candidate_roots, steam_executable,
 };

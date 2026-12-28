@@ -1,4 +1,4 @@
-//! Windows defaults: local app data root, Downloads, and Steam roots.
+//! Windows defaults: local app data root and Steam roots.
 
 use std::io;
 use std::path::PathBuf;
@@ -61,13 +61,6 @@ fn push_unique(roots: &mut Vec<PathBuf>, path: PathBuf) {
     {
         roots.push(path);
     }
-}
-
-pub fn downloads_dir() -> PathBuf {
-    dirs::download_dir()
-        .or_else(|| dirs::home_dir().map(|home| home.join("Downloads")))
-        .or_else(|| std::env::current_dir().ok())
-        .unwrap_or_else(|| PathBuf::from("C:\\"))
 }
 
 #[link(name = "shell32")]

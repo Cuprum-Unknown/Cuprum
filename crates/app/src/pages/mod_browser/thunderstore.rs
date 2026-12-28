@@ -153,13 +153,10 @@ pub(super) fn catalogue(ui: &Ui, controls: Controls, wide: Memo<bool>) -> View {
     )
 }
 
-const CARD_GAP: f32 = 8.0;
+use super::layout::{CARD_GAP, info_columns};
+
 const CARD_MIN_WIDTH: f32 = 160.0;
 const CARD_MAX_WIDTH: f32 = 192.0;
-
-fn info_columns(width: f32, zoom: u8) -> u16 {
-    (((width / f32::from(zoom) + CARD_GAP) / (276.0 + CARD_GAP)) as u16).clamp(1, 5)
-}
 
 fn grid_columns(width: f32, zoom: u8) -> u16 {
     let width = width / f32::from(zoom);

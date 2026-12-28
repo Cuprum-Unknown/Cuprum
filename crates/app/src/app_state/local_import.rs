@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use cuprum_core::hub::{Hub, HubError};
-use nsh_core::file_dialog::{FileFilter, OpenDialog};
+use nsh_core::file_dialog::FileFilter;
 use nsh_core::prelude::*;
 
 use super::install::{DependencyPrompt, PendingInstall, RemoteAttempt, accept_pending};
@@ -23,22 +23,17 @@ impl Ui {
             return;
         }
         self.local_import_busy.set(true);
-        let picked = pick_paths(
-            OpenDialog::files()
-                .filter(FileFilter::new(
-                    t!("local.import_filter"),
-                    ["zip", "7z", "rar", "dll"],
-                ))
-                .title(t!("local.import_title")),
-        );
+        let picked = file_dialog()
+            .filter(FileFilter::new(
+                t!("local.import_filter"),
+                ["zip", "7z", "rar", "dll"],
+            ))
+            .title(t!("local.import_title"))
+            .open_file();
         let ui = self.clone();
         self.spawn_worker(async move {
             match picked.await {
-                Ok(Some(paths)) => {
-                    if let Some(path) = paths.into_iter().next() {
-                        ui.prepare_local_mod(path).await;
-                    }
-                }
+                Ok(Some(path)) => ui.prepare_local_mod(path).await,
                 Ok(None) => {}
                 Err(error) => ui.notice.set(t!("local.import_failed", error = error)),
             }

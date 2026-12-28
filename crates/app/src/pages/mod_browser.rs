@@ -1,12 +1,12 @@
 //! Shared browsing controls and retained state for both community directories.
 
 mod cover;
-mod feedback;
-mod layout;
+pub(super) mod feedback;
+pub(super) mod layout;
 mod nexus;
 mod search;
 mod thunderstore;
-mod toolbar;
+pub(super) mod toolbar;
 
 use crate::app_state::{Ui, catalogue_page_count};
 use crate::components::{button, pix, rise_in, scaled};
@@ -137,7 +137,7 @@ mod tests {
     }
 }
 
-fn compact_browser(width: f32, height: f32, zoom: u8) -> bool {
+pub(super) fn compact_browser(width: f32, height: f32, zoom: u8) -> bool {
     let scale = f32::from(zoom);
     width > 0.0 && (width < 320.0 * scale || height < 292.0 * scale)
 }
@@ -200,7 +200,7 @@ pub fn page(ui: &Ui) -> impl IntoElement {
         )
 }
 
-fn has_multiple_pages(total: usize) -> bool {
+pub(super) fn has_multiple_pages(total: usize) -> bool {
     catalogue_page_count(total) > 1
 }
 
@@ -248,7 +248,7 @@ fn result_pane(ui: &Ui, controls: Controls, page: ResultsPage, notice: View, bod
         ))
 }
 
-fn pager(
+pub(super) fn pager(
     z: &Signal<u8>,
     current: Memo<usize>,
     total: Memo<usize>,

@@ -1,10 +1,7 @@
 //! The app owns the confirmed translation preview independently of page lifetime.
 use super::{Ui, profiles::ProfilesBusy};
 use cuprum_core::hub::{CupkgPlan, Hub, HubError, Localization, LocalizationPlan};
-use nsh_core::{
-    file_dialog::{FileFilter, OpenDialog},
-    prelude::*,
-};
+use nsh_core::{file_dialog::FileFilter, prelude::*};
 use std::sync::Arc;
 
 #[derive(Clone, Copy)]
@@ -64,21 +61,18 @@ impl Ui {
         if !self.can_import_local() {
             return;
         }
-        let picked = pick_paths(
-            OpenDialog::files()
-                .filter(FileFilter::new("JSON", ["json"]))
-                .title(t!("lang.import")),
-        );
+        let picked = file_dialog()
+            .filter(FileFilter::new("JSON", ["json"]))
+            .title(t!("lang.import"))
+            .open_file();
         let ui = self.clone();
         self.profiles.busy.set(ProfilesBusy::Plan);
         self.spawn_worker(async move {
             let choice = picked.await;
             ui.profiles.busy.set(ProfilesBusy::None);
             match choice {
-                Ok(Some(files)) => {
-                    if let Some(path) = files.into_iter().next() {
-                        ui.prepare_language(move |hub| hub.plan_localization(&path, row.as_ref()));
-                    }
+                Ok(Some(path)) => {
+                    ui.prepare_language(move |hub| hub.plan_localization(&path, row.as_ref()));
                 }
                 Ok(None) => (),
                 Err(e) => ui

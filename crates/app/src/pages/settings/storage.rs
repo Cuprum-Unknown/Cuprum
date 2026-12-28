@@ -1,4 +1,3 @@
-use nsh_core::file_dialog::OpenDialog;
 use nsh_core::prelude::*;
 
 use super::{actions, path_row, section, settings_input};
@@ -71,14 +70,12 @@ pub(super) fn storage(ui: &Ui) -> View {
 
 fn browse_store(ui: &Ui) {
     let ui = ui.clone();
-    let picked = pick_paths(OpenDialog::folders());
+    let picked = file_dialog().open_folder();
     ui.spawn_worker(async move {
         match picked.await {
-            Ok(Some(paths)) => {
-                if let Some(path) = paths.into_iter().next() {
-                    ui.store_draft.set(path.display().to_string());
-                    ui.store_error.set(String::new());
-                }
+            Ok(Some(path)) => {
+                ui.store_draft.set(path.display().to_string());
+                ui.store_error.set(String::new());
             }
             Ok(None) => {}
             Err(error) => ui

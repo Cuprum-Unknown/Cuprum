@@ -8,7 +8,7 @@ use nsh_core::prelude::*;
 const LABELS: [&str; LAST_STEP] = [
     "wizard.game.title",
     "wizard.bepinex.title",
-    "wizard.downloads.title",
+    "settings.store_folder",
     "wizard.profile.title",
     "wizard.appearance.title",
     "wizard.done.title",

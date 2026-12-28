@@ -93,7 +93,7 @@ If you installed the old Bridge manually, move its folder out of BepInEx plugins
 
 ## Build & contribute
 
-Cuprum uses Rust and [NSH](https://nsh.dev). Install stable Rust, the NSH CLI **0.9.0** and `just`. On Linux, install Clang and the GTK 4 development files as well.
+Cuprum uses Rust and [NSH](https://nsh.dev). Install stable Rust, the NSH CLI **0.11.1** and `just`. On Linux, install Clang and the GTK 4 development files as well.
 
 ```sh
 git clone https://github.com/Cuprum-Unknown/Cuprum.git

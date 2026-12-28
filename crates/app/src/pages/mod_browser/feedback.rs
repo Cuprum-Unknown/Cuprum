@@ -4,7 +4,7 @@ use crate::components::{button, focus_ring, pix, scaled, wrap_row};
 use crate::palette::*;
 use nsh_core::prelude::*;
 
-pub(super) fn catalogue(
+pub(in crate::pages) fn catalogue(
     z: Signal<u8>,
     error: impl Fn() -> String + Copy + 'static,
     cached: impl Fn() -> bool + Copy + 'static,
@@ -28,7 +28,7 @@ pub(super) fn catalogue(
     ))
 }
 
-pub(super) fn failure(
+pub(in crate::pages) fn failure(
     z: Signal<u8>,
     message: impl Fn() -> String + 'static,
     detail: impl Fn() -> String + Clone + 'static,
@@ -71,7 +71,7 @@ pub(super) fn failure(
         ))
 }
 
-pub(super) fn empty(
+pub(in crate::pages) fn empty(
     z: Signal<u8>,
     message: impl Fn() -> String + 'static,
     can_clear: impl Fn() -> bool + 'static,

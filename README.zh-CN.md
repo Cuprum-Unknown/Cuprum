@@ -93,7 +93,7 @@ macOS 原生支持已列入计划。Cuprum 是独立桌面应用，**请勿将�
 
 ## 构建与参与开发
 
-Cuprum 使用 Rust 和 [NSH](https://nsh.dev) 开发。请准备稳定版 Rust、NSH CLI **0.9.0** 和 `just`。Linux 下还需要 Clang 和 GTK 4 开发文件。
+Cuprum 使用 Rust 和 [NSH](https://nsh.dev) 开发。请准备稳定版 Rust、NSH CLI **0.11.1** 和 `just`。Linux 下还需要 Clang 和 GTK 4 开发文件。
 
 ```sh
 git clone https://github.com/Cuprum-Unknown/Cuprum.git

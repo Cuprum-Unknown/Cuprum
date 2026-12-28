@@ -24,7 +24,6 @@ const MAX_UI_SCALE: u8 = 3;
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub game_path: String,
-    pub download_path: String,
     pub backup_path: String,
     pub store_path: String,
     pub protected_files_path: String,
@@ -52,9 +51,6 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             game_path: String::new(),
-            download_path: crate::platform::downloads_dir()
-                .to_string_lossy()
-                .into_owned(),
             backup_path: DEFAULT_BACKUP_DIR.to_owned(),
             store_path: String::new(),
             protected_files_path: DEFAULT_PROTECTED_DIR.to_owned(),
@@ -287,7 +283,7 @@ mod tests {
         let store = SettingsStore::new(&dir);
         fs::write(
             store.path(),
-            r#"{"gamePath":"/g","ThemeColoursInitialized":true,"textSize":14}"#,
+            r#"{"gamePath":"/g","downloadPath":"/d","ThemeColoursInitialized":true,"textSize":14}"#,
         )
         .unwrap();
         let loaded = store.load();

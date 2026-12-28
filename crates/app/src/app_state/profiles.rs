@@ -137,11 +137,14 @@ impl Ui {
         self.spawn_worker(async move {
             let rows = blocking(move || {
                 let hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                profile_rows(&hub)
+                profile_rows(&hub).map(|rows| (rows, super::cur::installed_map(&hub)))
             })
             .await;
             match rows {
-                Ok(Ok(rows)) => ui.profiles.rows.set(rows),
+                Ok(Ok((rows, installed))) => {
+                    ui.profiles.rows.set(rows);
+                    ui.cur_installed.set(installed);
+                }
                 Ok(Err(error)) => ui.profiles.error.set(profile_apply_error(error)),
                 Err(_) => ui.profiles.set_error("profiles.error_generic"),
             }

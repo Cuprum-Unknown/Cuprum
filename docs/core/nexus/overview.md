@@ -2,7 +2,7 @@
 
 ## 职责
 
-Nexus Mods 官方 API v1 的窄客户端：读取 mod 的文件列表、选择主文件或更新文件、取得直连下载链接，并把文件写到用户下载目录。所有请求都经 `core::network`；本模块不抓网页、不解析下载页、不伪造链接、不重托管文件。
+Nexus Mods 官方 API v1 的窄客户端：读取 mod 的文件列表、选择主文件或更新文件、取得直连下载链接，并把文件写到调用方指定的临时缓存目录。所有请求都经 `core::network`；本模块不抓网页、不解析下载页、不伪造链接、不重托管文件。
 
 ## 输入输出
 
@@ -10,7 +10,7 @@ Nexus Mods 官方 API v1 的窄客户端：读取 mod 的文件列表、选择�
 - `has_key()` / `save_key(key)` / `clear_key()`：转给 key store。
 - `validate_key() -> Result<NexusAccount, NexusError>`：GET `/v1/users/validate.json`，返回用户名与 `is_premium`。只用于诊断，不改变下载权限。app 的 Test key 在后台线程调用它，界面不会卡住。
 - `fetch_files(mod_id) -> Result<Vec<NexusFile>, NexusError>`：GET `/v1/games/scavprototype/mods/{id}/files.json`。响应可以是数组，也可以是带 `files` 数组的对象。
-- `download_latest_with_progress` 由 `Hub::download_nexus_latest_with_progress` 调用，使用以下步骤。
+- `download_latest_with_progress` 由 `Hub::download_nexus_latest_cached_with_progress` 调用（写入 `<appdata>/Cache/Downloads/<stamp>-<pid>/`），使用以下步骤。
   1. 先取文件列表；`category_id` 为 1（MAIN）或 2（UPDATE）的条目中按 `uploaded_timestamp`、再按 `file_id` 选最新；没有主/更新分类时退回所有分类。
   2. GET `/v1/games/scavprototype/mods/{id}/files/{fileId}/download_link.json`，取数组或对象里的 `URI` / `uri`。
   3. 文件名优先 `file_name`，其次 `name`，最后从 URL 路径取；净化 Windows 非法字符、路径分隔符、控制字符、首尾点、设备名，并限制长度。
@@ -33,7 +33,7 @@ Nexus Mods 官方 API v1 的窄客户端：读取 mod 的文件列表、选择�
 - API 是阻塞的；调用方必须放在后台线程或阻塞池，不能在 UI 线程直接调用。
 - 下载失败会留下 `network` 的临时文件清理逻辑；本模块不重试，不做断点续传。
 - `DownloadLink` 是短时签名 URL，只用于当前这次下载，不写日志、不持久化、不复用。
-- 远端文件名与响应都不可信：文件名净化、URL 只接受 https、目标目录由设置决定。
+- 远端文件名与响应都不可信：文件名净化、URL 只接受 https、目标目录由调用方临时下载缓存决定。
 - 下载目录不存在时先创建；创建失败返回带路径的错误。
 
 ## 常量出处

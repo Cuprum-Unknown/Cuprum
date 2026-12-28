@@ -1,4 +1,4 @@
-//! Linux defaults: XDG data root and the user download directory.
+//! Linux defaults: XDG data root and Steam candidate paths.
 
 use std::io;
 use std::path::PathBuf;
@@ -32,14 +32,6 @@ pub fn steam_candidate_roots() -> Vec<PathBuf> {
     roots.push(PathBuf::from("/usr/local/games/Steam"));
     roots.push(PathBuf::from("/usr/games/Steam"));
     roots
-}
-
-pub fn downloads_dir() -> PathBuf {
-    dirs::download_dir()
-        .filter(|path| path.is_dir())
-        .or_else(|| dirs::home_dir().map(|home| home.join("Downloads")))
-        .or_else(|| std::env::current_dir().ok())
-        .unwrap_or_else(|| PathBuf::from("."))
 }
 
 pub fn elevated() -> bool {

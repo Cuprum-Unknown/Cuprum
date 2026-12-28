@@ -144,7 +144,7 @@ impl Controls {
     }
 }
 
-pub(super) fn choices<T: Copy + PartialEq + 'static>(
+pub(in crate::pages) fn choices<T: Copy + PartialEq + 'static>(
     z: &Signal<u8>,
     value: impl Fn() -> T + Copy + 'static,
     options: &'static [(T, &'static str)],
@@ -160,7 +160,11 @@ pub(super) fn choices<T: Copy + PartialEq + 'static>(
     .child(choice_items(z, value, options, select))
 }
 
-pub(super) fn sort_and_view(z: &Signal<u8>, sort: View, layout: View) -> impl IntoElement {
+pub(in crate::pages) fn sort_and_view(
+    z: &Signal<u8>,
+    sort: View,
+    layout: View,
+) -> impl IntoElement {
     let heading = |key: &'static str| {
         pix(move || t!(key), 10.0, TEXT_MUTED, z)
             .px(scaled(z, 8.0))
@@ -174,7 +178,7 @@ pub(super) fn sort_and_view(z: &Signal<u8>, sort: View, layout: View) -> impl In
         .child(layout)
 }
 
-pub(super) fn choice_items<T: Copy + PartialEq + 'static>(
+pub(in crate::pages) fn choice_items<T: Copy + PartialEq + 'static>(
     z: &Signal<u8>,
     value: impl Fn() -> T + Copy + 'static,
     options: &'static [(T, &'static str)],

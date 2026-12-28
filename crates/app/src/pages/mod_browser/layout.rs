@@ -5,8 +5,14 @@ use crate::palette::*;
 use crate::shell::keyboard::{FocusList, captures};
 use nsh_core::prelude::*;
 
+pub(in crate::pages) const CARD_GAP: f32 = 8.0;
+
+pub(in crate::pages) fn info_columns(width: f32, zoom: u8) -> u16 {
+    (((width / f32::from(zoom) + CARD_GAP) / (276.0 + CARD_GAP)) as u16).clamp(1, 5)
+}
+
 #[derive(Clone, Copy)]
-pub(super) struct DetailSelection {
+pub(in crate::pages) struct DetailSelection {
     pub id: Signal<Option<String>>,
     visible: Signal<bool>,
     pub focus: FocusList,
@@ -44,7 +50,7 @@ impl DetailSelection {
         self.returning.set(false);
     }
 
-    pub(super) fn back(self) {
+    pub(in crate::pages) fn back(self) {
         self.visible.set(false);
         self.returning.set(true);
     }
@@ -133,7 +139,7 @@ mod tests {
     }
 }
 
-pub(super) fn split_view(
+pub(in crate::pages) fn split_view(
     z: Signal<u8>,
     wide: Memo<bool>,
     selection: DetailSelection,
@@ -207,7 +213,7 @@ pub(super) fn split_view(
         }))
 }
 
-pub(super) fn reading_pane(compact: bool, header: View, body: View) -> View {
+pub(in crate::pages) fn reading_pane(compact: bool, header: View, body: View) -> View {
     let pane = view().flex_col().flex_1().min_w(px(0.0)).min_h(px(0.0));
     let reading = scroll().flex_1().min_h(px(0.0)).scrollbar(true);
     if compact {

@@ -1,6 +1,5 @@
 //! Nexus credentials, downloads and browser hand-off.
 
-use std::path::PathBuf;
 use std::{fs, thread};
 
 use super::{Hub, HubError, unique_download_dir};
@@ -35,30 +34,6 @@ impl Hub {
 
     pub fn validate_nexus_key(&self) -> Result<NexusAccount, HubError> {
         Ok(self.nexus()?.validate_key()?)
-    }
-
-    pub fn download_nexus_latest_with_progress(
-        &self,
-        mod_id: &str,
-        progress: &mut dyn FnMut(DownloadProgress),
-    ) -> Result<NexusDownload, HubError> {
-        let destination = if self.settings.download_path.trim().is_empty() {
-            platform::downloads_dir()
-        } else {
-            PathBuf::from(self.settings.download_path.trim())
-        };
-        let download =
-            self.nexus()?
-                .download_latest_with_progress(mod_id, &destination, progress)?;
-        self.logs.activity(
-            "Nexus",
-            &format!(
-                "Downloaded {} for mod {mod_id} to {}.",
-                download.file_name,
-                download.path.display()
-            ),
-        );
-        Ok(download)
     }
 
     pub fn download_nexus_latest_cached(&self, mod_id: &str) -> Result<NexusDownload, HubError> {
