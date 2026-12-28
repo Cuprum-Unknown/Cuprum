@@ -135,7 +135,7 @@ fn invalid_shape_duplicate_and_baseline() {
     let info = language::inspect(&serde_json::to_vec(&v).unwrap(), Some(&en)).unwrap();
     assert_eq!(
         (info.translated, info.total, info.placeholder_changes),
-        (1, 1, 1)
+        (2, 2, 1)
     );
     assert_ne!(info.version, info.baseline);
     let raw = v
@@ -153,6 +153,119 @@ fn invalid_shape_duplicate_and_baseline() {
         bad[key] = value;
         assert!(language::parse(&serde_json::to_vec(&bad).unwrap()).is_err());
     }
+}
+
+#[test]
+fn intentional_blank_entries_require_presence_not_text() {
+    let en = json!({
+        "name": "English",
+        "version": "1.1.0",
+        "main": {"title": "Title"},
+        "buildings": {"corpsedsc": ""},
+        "moodles": {"hollowdsc": ""},
+        "other": {},
+        "character": [{"bark": ["hi", ""]}, {}, {}],
+        "notes": [[{"Item1": "note", "Item2": "", "Item3": "experiment"}]],
+        "pdaNotes": [{"Item1": "memo <>", "Item2": ""}],
+        "pauseQuotes": {"normal": ["q1"]}
+    });
+    // Baseline itself and faithful official translation preserve intentional blanks -> 100%.
+    let en_info = language::inspect(&serde_json::to_vec(&en).unwrap(), Some(&en)).unwrap();
+    assert_eq!(
+        (
+            en_info.translated,
+            en_info.total,
+            en_info.placeholder_changes
+        ),
+        (8, 8, 0)
+    );
+
+    // Filling text into an intentionally blank EN key also counts as covered; adding an extra
+    // placeholder token still reports a placeholder difference.
+    let mut filled = en.clone();
+    filled["buildings"]["corpsedsc"] = json!("补充描述");
+    filled["moodles"]["hollowdsc"] = json!("异常 <>");
+    let filled_info = language::inspect(&serde_json::to_vec(&filled).unwrap(), Some(&en)).unwrap();
+    assert_eq!(
+        (
+            filled_info.translated,
+            filled_info.total,
+            filled_info.placeholder_changes
+        ),
+        (8, 8, 1)
+    );
+
+    // Dropping an intentionally blank key OR blanking a non-empty key must reduce coverage.
+    let mut incomplete = en.clone();
+    incomplete["buildings"]
+        .as_object_mut()
+        .unwrap()
+        .remove("corpsedsc");
+    incomplete["main"]["title"] = json!("   ");
+    let inc_info = language::inspect(&serde_json::to_vec(&incomplete).unwrap(), Some(&en)).unwrap();
+    assert_eq!(
+        (
+            inc_info.translated,
+            inc_info.total,
+            inc_info.placeholder_changes
+        ),
+        (6, 8, 0)
+    );
+}
+
+#[test]
+fn inspect_covers_character_notes_pda_and_pause_quotes() {
+    let en = json!({
+        "name": "English",
+        "version": "1.1.0",
+        "main": {"a": "hello <1>"},
+        "buildings": {},
+        "moodles": {},
+        "other": {},
+        "character": [
+            {"greet": ["hi <1>", "yo"], "empty": []},
+            {"hurt": ["ow"]},
+            {"idle": [""]}
+        ],
+        "notes": [[
+            {"Item1": "note1 <>", "Item2": "Sprites/x", "Item3": "experiment"},
+            {"Item1": "note2", "Item2": "", "Item3": "milky"}
+        ]],
+        "pdaNotes": [
+            {"Item1": "memo1 <>", "Item2": ""},
+            {"Item1": "memo2", "Item2": ""}
+        ],
+        "pauseQuotes": {
+            "normal": ["q1 <2>", "q2"],
+            "empty_cat": []
+        }
+    });
+    // Total: 1 (main) + 5 (character: 2+1+1+1) + 2 (notes) + 2 (pdaNotes) + 3 (pauseQuotes: 2+1) = 13.
+    let full = language::inspect(&serde_json::to_vec(&en).unwrap(), Some(&en)).unwrap();
+    assert_eq!(
+        (full.translated, full.total, full.placeholder_changes),
+        (13, 13, 0)
+    );
+
+    let mut partial = en.clone();
+    // character[0]: drop second line of "greet" and omit "empty" key (-2 covered); alter placeholder in first line (+1 ph).
+    partial["character"][0] = json!({"greet": ["你好"]});
+    // character[1]: blank out non-empty line (-1 covered).
+    partial["character"][1] = json!({"hurt": [" "]});
+    // notes[0]: wipe non-empty Item2 on note1 (-1 covered); omit note2 (-1 covered).
+    partial["notes"][0] = json!([{"Item1": "笔记1 <>", "Item2": "", "Item3": "experiment"}]);
+    // pdaNotes: drop <> from memo1 (+1 ph); omit memo2 (-1 covered).
+    partial["pdaNotes"] = json!([{"Item1": "备忘1", "Item2": ""}]);
+    // pauseQuotes: drop <2> from q1 (+1 ph); drop q2 (-1 covered); omit empty_cat (-1 covered).
+    partial["pauseQuotes"] = json!({"normal": ["暂停1"]});
+
+    let info = language::inspect(&serde_json::to_vec(&partial).unwrap(), Some(&en)).unwrap();
+    // Uncovered: greet[1], empty, hurt[0], note1, note2, memo2, q2, empty_cat = 8 -> 5/13 covered.
+    // Placeholder diffs on covered entries: greet[0], memo1, q1 = 3.
+    assert_eq!(
+        (info.translated, info.total, info.placeholder_changes),
+        (5, 13, 3)
+    );
 }
 
 #[test]
@@ -254,7 +367,7 @@ fn scan_retail_installation() {
         .unwrap();
     assert!(en.total > 0);
     println!(
-        "EN {}, {} dictionary keys, {} readable files",
+        "EN {}, {} entries, {} readable files",
         en.version,
         en.total,
         rows.iter().filter(|row| row.language.is_ok()).count()

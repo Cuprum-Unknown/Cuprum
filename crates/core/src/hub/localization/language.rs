@@ -5,6 +5,7 @@ use serde_json::Value;
 use std::{collections::BTreeSet, fmt};
 
 const DICTS: [&str; 4] = ["main", "buildings", "moodles", "other"];
+const TUPLE_FIELDS: [&str; 3] = ["Item1", "Item2", "Item3"];
 
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct LanguageInfo {
@@ -78,7 +79,9 @@ fn strings(value: &Value) -> bool {
 }
 
 fn tuple(value: &Value, count: usize) -> bool {
-    (1..=count).all(|i| value[format!("Item{i}")].is_string())
+    TUPLE_FIELDS[..count]
+        .iter()
+        .all(|field| value[field].is_string())
 }
 
 fn check_arrays(value: &Value) -> Result<()> {
@@ -162,6 +165,73 @@ fn tokens(text: &str) -> [usize; 3] {
     ["<>", "<1>", "<2>"].map(|token| text.matches(token).count())
 }
 
+fn check_string(target: Option<&Value>, baseline: &str, result: &mut LanguageInfo) {
+    result.total += 1;
+    // GetString returns the raw key name when absent, so intentionally blank EN entries remain in
+    // total and count as covered whenever the target slot exists.
+    if let Some(s) = target
+        .and_then(Value::as_str)
+        .filter(|s| baseline.trim().is_empty() || !s.trim().is_empty())
+    {
+        result.translated += 1;
+        if tokens(s) != tokens(baseline) {
+            result.placeholder_changes += 1;
+        }
+    }
+}
+
+fn check_list_map(
+    target: Option<&serde_json::Map<String, Value>>,
+    baseline: &serde_json::Map<String, Value>,
+    result: &mut LanguageInfo,
+) {
+    for (key, en_list) in baseline {
+        let Some(en_items) = en_list.as_array() else {
+            continue;
+        };
+        let target_items = target.and_then(|m| m.get(key)).and_then(Value::as_array);
+        if en_items.is_empty() {
+            result.total += 1;
+            if target_items.is_some() {
+                result.translated += 1;
+            }
+            continue;
+        }
+        for (idx, en_text) in en_items.iter().enumerate() {
+            check_string(
+                target_items.and_then(|items| items.get(idx)),
+                en_text.as_str().unwrap_or_default(),
+                result,
+            );
+        }
+    }
+}
+
+fn check_tuple(target: Option<&Value>, baseline: &Value, count: usize, result: &mut LanguageInfo) {
+    result.total += 1;
+    let Some(target) = target else {
+        return;
+    };
+    let mut placeholder_diff = false;
+    for field in &TUPLE_FIELDS[..count] {
+        let en_text = baseline[field].as_str().unwrap_or_default();
+        let Some(s) = target
+            .get(*field)
+            .and_then(Value::as_str)
+            .filter(|s| en_text.trim().is_empty() || !s.trim().is_empty())
+        else {
+            return;
+        };
+        if tokens(s) != tokens(en_text) {
+            placeholder_diff = true;
+        }
+    }
+    result.translated += 1;
+    if placeholder_diff {
+        result.placeholder_changes += 1;
+    }
+}
+
 pub(super) fn inspect(bytes: &[u8], en: Option<&Value>) -> Result<LanguageInfo> {
     let v = parse(bytes)?;
     let mut result = LanguageInfo {
@@ -175,18 +245,62 @@ pub(super) fn inspect(bytes: &[u8], en: Option<&Value>) -> Result<LanguageInfo> 
         total: 0,
         placeholder_changes: 0,
     };
+    let Some(en) = en else {
+        return Ok(result);
+    };
     for section in DICTS {
-        if let Some(map) = en.and_then(|b| b[section].as_object()) {
-            result.total += map.len();
+        if let Some(map) = en[section].as_object() {
+            let target = v[section].as_object();
             for (key, text) in map {
-                if let Some(s) = v[section][key].as_str().filter(|s| !s.trim().is_empty()) {
-                    result.translated += 1;
-                    if tokens(s) != tokens(text.as_str().unwrap_or_default()) {
-                        result.placeholder_changes += 1;
-                    }
-                }
+                check_string(
+                    target.and_then(|m| m.get(key)),
+                    text.as_str().unwrap_or_default(),
+                    &mut result,
+                );
             }
         }
+    }
+    if let Some(en_chars) = en["character"].as_array() {
+        let target_chars = v["character"].as_array();
+        for (idx, en_char) in en_chars.iter().enumerate() {
+            if let Some(en_map) = en_char.as_object() {
+                check_list_map(
+                    target_chars
+                        .and_then(|a| a.get(idx))
+                        .and_then(Value::as_object),
+                    en_map,
+                    &mut result,
+                );
+            }
+        }
+    }
+    if let Some(en_groups) = en["notes"].as_array() {
+        let target_groups = v["notes"].as_array();
+        for (g_idx, en_group) in en_groups.iter().enumerate() {
+            let Some(en_notes) = en_group.as_array() else {
+                continue;
+            };
+            let target_notes = target_groups
+                .and_then(|g| g.get(g_idx))
+                .and_then(Value::as_array);
+            for (n_idx, en_note) in en_notes.iter().enumerate() {
+                check_tuple(
+                    target_notes.and_then(|n| n.get(n_idx)),
+                    en_note,
+                    3,
+                    &mut result,
+                );
+            }
+        }
+    }
+    if let Some(en_pda) = en["pdaNotes"].as_array() {
+        let target_pda = v["pdaNotes"].as_array();
+        for (idx, en_note) in en_pda.iter().enumerate() {
+            check_tuple(target_pda.and_then(|n| n.get(idx)), en_note, 2, &mut result);
+        }
+    }
+    if let Some(en_quotes) = en["pauseQuotes"].as_object() {
+        check_list_map(v["pauseQuotes"].as_object(), en_quotes, &mut result);
     }
     Ok(result)
 }
