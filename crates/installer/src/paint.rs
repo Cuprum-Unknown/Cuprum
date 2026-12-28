@@ -203,9 +203,15 @@ pub fn pixel_x(hdc: HDC, x: i32, y: i32, size: i32, color: u32) {
     }
 }
 
-pub fn pixel_check(hdc: HDC, x: i32, y: i32, cell: i32, color: u32) {
-    let pattern = ["....XX", "...XX.", "..XX..", ".XX...", "XX....", "X....."];
-    for (row, line) in pattern.iter().enumerate() {
+pub fn pixel_check(hdc: HDC, rect: Rect, color: u32) {
+    // Matches the main app's 8x6 pixel checkmark glyph, centered inside the checkbox frame.
+    const PATTERN: [&str; 6] = [
+        ".......X", "......XX", ".....XX.", "XX..XX..", ".XXXX...", "..XX....",
+    ];
+    let cell = (rect.w / 10).max(1);
+    let x = rect.x + (rect.w - 8 * cell) / 2;
+    let y = rect.y + (rect.h - 6 * cell) / 2;
+    for (row, line) in PATTERN.iter().enumerate() {
         for (col, glyph) in line.chars().enumerate() {
             if glyph == 'X' {
                 fill(

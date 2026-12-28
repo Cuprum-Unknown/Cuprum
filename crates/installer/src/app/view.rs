@@ -275,13 +275,7 @@ impl State {
             m(1).max(1),
         );
         if self.desktop {
-            paint::pixel_check(
-                hdc,
-                check_box.x + m(2),
-                check_box.y + m(2),
-                m(2),
-                text::GREEN,
-            );
+            paint::pixel_check(hdc, check_box, text::GREEN);
         }
         if self.focus == Focus::Desktop {
             paint::frame(hdc, check_box.inset(-m(3), -m(3)), text::GREEN, m(2).max(1));
@@ -341,13 +335,7 @@ impl State {
             m(1).max(1),
         );
         if self.agree {
-            paint::pixel_check(
-                hdc,
-                agree_box.x + m(2),
-                agree_box.y + m(2),
-                m(2),
-                text::GREEN,
-            );
+            paint::pixel_check(hdc, agree_box, text::GREEN);
         }
         if self.focus == Focus::Agree {
             paint::frame(hdc, agree_box.inset(-m(3), -m(3)), text::GREEN, m(2).max(1));
