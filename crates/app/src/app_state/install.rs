@@ -63,7 +63,9 @@ pub(super) fn prepare_update(
     })?;
     let staging = hub.staging_root();
     let label = format!("nexus:{nexus_id}");
-    let package = match hub.prepare_package_update(&download.path, item, &staging, &label) {
+    let staged = hub.prepare_package_update(&download.path, item, &staging, &label);
+    hub.discard_download(&download.path);
+    let package = match staged {
         Ok(package) => package,
         Err(HubError::Dependencies(issues)) => return Ok(RemoteAttempt::Blocked(issues)),
         Err(error) => return Err(error),

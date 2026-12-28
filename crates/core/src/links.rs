@@ -1,9 +1,13 @@
-//! Exclusive copying for runtime deployment.
+//! Exclusive copying and read-only Store hard-linking for runtime deployment.
 use std::io;
 use std::path::{Path, PathBuf};
 mod copy;
 use crate::paths::is_link;
-pub(crate) use copy::{copy_file, copy_tree};
+pub(crate) use copy::{
+    copy_file, copy_tree, materialize_file, materialize_tree, remove_dir_all, remove_file,
+};
+#[cfg(windows)]
+pub(crate) use copy::{is_writable_text, set_readonly};
 const MAX_COPY_ENTRIES: usize = 4096;
 #[derive(Debug)]
 pub enum LinkError {
@@ -49,8 +53,6 @@ fn io_error(path: &Path, source: io::Error) -> LinkError {
 }
 
 use std::fs;
-#[cfg(windows)]
-use std::fs::File;
 #[cfg(unix)]
 pub(crate) fn same_file(target: &Path, source: &Path) -> io::Result<bool> {
     use std::os::unix::fs::MetadataExt;
@@ -61,7 +63,7 @@ pub(crate) fn same_file(target: &Path, source: &Path) -> io::Result<bool> {
 
 #[cfg(windows)]
 pub(crate) fn same_file(target: &Path, source: &Path) -> io::Result<bool> {
-    use std::os::windows::io::AsRawHandle;
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
 
     #[derive(Default, PartialEq, Eq)]
     #[repr(C)]
@@ -80,9 +82,17 @@ pub(crate) fn same_file(target: &Path, source: &Path) -> io::Result<bool> {
         ) -> i32;
     }
 
-    fn file_id(path: &Path) -> io::Result<FileId> {
+    fn file_id(path: &Path) -> io::Result<Option<FileId>> {
         const FILE_ID_INFO_CLASS: i32 = 18;
-        let file = File::open(path)?;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)?;
+        let metadata = file.metadata()?;
+        if !metadata.is_file() || is_link(&metadata) {
+            return Ok(None);
+        }
         let mut id = FileId::default();
         // SAFETY: The open handle and the writable FILE_ID_INFO buffer live across this call.
         let ok = unsafe {
@@ -96,9 +106,14 @@ pub(crate) fn same_file(target: &Path, source: &Path) -> io::Result<bool> {
         if ok == 0 {
             return Err(io::Error::last_os_error());
         }
-        Ok(id)
+        Ok(Some(id))
     }
 
-    let metadata = fs::symlink_metadata(source)?;
-    Ok(metadata.is_file() && !is_link(&metadata) && file_id(target)? == file_id(source)?)
+    let Some(source_id) = file_id(source)? else {
+        return Ok(false);
+    };
+    let Some(target_id) = file_id(target)? else {
+        return Ok(false);
+    };
+    Ok(target_id == source_id)
 }

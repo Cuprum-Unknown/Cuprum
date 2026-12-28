@@ -87,6 +87,7 @@ fn single_toggle_rejects_a_modified_target_and_preserves_the_profile() {
     let mut fixture = Fixture::new();
     let target = fixture.plugins.join("target.dll");
     let item = mods::build_mod(&target, &[]).unwrap();
+    let _ = crate::links::remove_file(&target);
     fs::write(&target, b"local edit").unwrap();
 
     let error = fixture.hub.set_mod_enabled(&item, false).unwrap_err();
@@ -178,7 +179,9 @@ fn toggling_defers_retained_store_content_verification_until_full_build() {
     let target = fixture.plugins.join("target.dll");
     let item = mods::build_mod(&target, &[]).unwrap();
     let payload = fixture.hub.store().resolve("unrelated", "1.0.0").unwrap();
-    fs::write(payload.join("unrelated.dll"), b"corrupt").unwrap();
+    let stored = payload.join("unrelated.dll");
+    let _ = crate::links::remove_file(&stored);
+    fs::write(&stored, b"corrupt").unwrap();
 
     assert_eq!(fixture.hub.set_mod_enabled(&item, false).unwrap(), 1);
     assert_eq!(fixture.hub.plugins_dir().unwrap(), fixture.plugins);

@@ -141,11 +141,46 @@ impl Hub {
             selected.as_ref(),
             RuntimeSelection {
                 profile_id: profile_id.to_owned(),
-                runtime_id,
+                runtime_id: runtime_id.clone(),
             },
         )?;
         self.report_selection(commit);
+        if let Some(previous_id) = previous.as_deref() {
+            self.compact_superseded_runtime(&installation, previous_id, &runtime_id);
+        }
         Ok(())
+    }
+
+    pub(in crate::hub) fn compact_superseded_runtime(
+        &self,
+        installation: &str,
+        previous_id: &str,
+        active_id: &str,
+    ) {
+        if previous_id == active_id {
+            return;
+        }
+        let catalog = self.profile_catalog();
+        let root = catalog.runtime_root(installation, previous_id);
+        let result = (|| -> Result<(), ProfileError> {
+            let active = catalog
+                .active_snapshot(installation, false)?
+                .map(|(id, _)| id);
+            if active.as_deref() != Some(active_id) {
+                return Ok(());
+            }
+            let snapshot = crate::profiles::generations::runtime_image::snapshot(&root, false)?;
+            if let Some(plan) = history::HistoryCleanup::preview(root, snapshot, &self.store)? {
+                plan.apply(&self.store)?;
+            }
+            Ok(())
+        })();
+        if let Err(error) = result {
+            self.logs().error(
+                "Runtime selected; automatic history compaction deferred",
+                &error,
+            );
+        }
     }
 
     pub(in crate::hub) fn report_selection(&self, commit: SelectionCommit) {

@@ -87,7 +87,7 @@ pub(crate) fn apply_targets(
         }
         let target = patchers_root.join(unit);
         if target.symlink_metadata().is_ok() {
-            at(&target, fs::remove_dir_all(&target))?;
+            at(&target, links::remove_dir_all(&target))?;
         }
     }
     for rel in &previous.sprite_files {
@@ -96,7 +96,7 @@ pub(crate) fn apply_targets(
         }
         let target = sprites_root.join(rel);
         if target.symlink_metadata().is_ok() {
-            at(&target, fs::remove_file(&target))?;
+            at(&target, links::remove_file(&target))?;
         }
     }
 
@@ -324,7 +324,7 @@ fn deploy_patchers(
         if let Some(parent) = dst.parent() {
             at(parent, fs::create_dir_all(parent))?;
         }
-        links::copy_file(&src, &dst)?;
+        links::materialize_file(&src, &dst)?;
     }
     recorded.push(mod_id.to_owned());
     Ok(())
@@ -423,7 +423,7 @@ fn deploy_sprites(
         if let Some(parent) = dest.parent() {
             at(parent, fs::create_dir_all(parent))?;
         }
-        links::copy_file(&src, &dest)?;
+        links::materialize_file(&src, &dest)?;
         recorded.push(rel.to_owned());
     }
     Ok(())

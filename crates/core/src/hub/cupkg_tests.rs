@@ -223,7 +223,9 @@ fn remote_payload_cannot_be_embedded_and_tampering_invalidates_the_plan() {
     let plan = p.receiver.plan_cupkg_import(&p.package, "").unwrap();
     assert!(plan.blockers.is_empty());
     let root = p.receiver.store.resolve("receiver.id", "1.2.3").unwrap();
-    fs::write(root.join("example.dll"), b"modified").unwrap();
+    let stored = root.join("example.dll");
+    let _ = crate::links::remove_file(&stored);
+    fs::write(&stored, b"modified").unwrap();
     assert!(p.receiver.apply_cupkg_controlled(&plan, None).is_err());
     p.unchanged();
 }

@@ -57,6 +57,26 @@ impl Fixture {
         after.entries[0].version = version.into();
         self.hub.apply_generation_profile_change(&before, &after)
     }
+    fn publish_uncompacted(&self, profile: &Profile) {
+        let catalog = self.hub.profile_catalog();
+        let install = self.hub.v2_installation().unwrap().unwrap();
+        let id = profile.id.as_deref().unwrap();
+        let prev = self
+            .runtime()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        catalog.save_snapshot(id, profile).unwrap();
+        let runtime_id = catalog
+            .build_runtime(&install, id, &self.hub.store, Some(&prev))
+            .unwrap();
+        let sel = profiles::catalog::RuntimeSelection {
+            profile_id: id.to_owned(),
+            runtime_id,
+        };
+        catalog.select_runtime(&install, sel).unwrap();
+    }
     fn journal(&self) -> toggle::Toggle {
         let catalog = self.hub.profile_catalog();
         let install = self.hub.v2_installation().unwrap().unwrap();
@@ -80,8 +100,13 @@ impl Fixture {
 }
 impl Drop for Fixture {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
+        let _ = crate::links::remove_dir_all(&self.root);
     }
+}
+
+fn replace_file(path: &Path, bytes: &[u8]) {
+    let _ = crate::links::remove_file(path);
+    fs::write(path, bytes).unwrap();
 }
 
 #[test]
@@ -175,7 +200,9 @@ fn toggles_reuse_files_and_carry_data_through_update_uninstall_and_rollback() {
         .store
         .import_dir(&f.root.join("one"), "one", "2", "local")
         .unwrap();
-    f.update("2").unwrap();
+    let mut updated = f.profile();
+    updated.entries[0].version = "2".into();
+    f.publish_uncompacted(&updated);
     let current = f.plugins();
     assert_ne!(first, current);
     assert!(!current.join("one").exists());
@@ -331,14 +358,16 @@ fn compaction_is_confirmation_bound_and_rollback_checks_the_original_digest() {
         .store
         .import_dir(&f.root.join("one"), "one", "2", "local")
         .unwrap();
-    f.update("2").unwrap();
+    let mut updated = f.profile();
+    updated.entries[0].version = "2".into();
+    f.publish_uncompacted(&updated);
     let current = f.plugins();
     fs::write(current.join("one/user.dat"), b"latest").unwrap();
     let plan = f.hub.preview_store_gc().unwrap();
     assert_eq!(plan.history.len(), 1);
     assert_eq!(plan.history[0].root, old_root);
     assert_eq!(plan.history[0].files.len(), 5);
-    fs::write(old.join("two/two.dll"), b"modified").unwrap();
+    replace_file(&old.join("two/two.dll"), b"modified");
     assert!(f.hub.apply_store_gc(&plan).is_err());
     assert!(old.join("one/one.dll").exists());
     let plan = f.hub.preview_store_gc().unwrap();
@@ -353,14 +382,14 @@ fn compaction_is_confirmation_bound_and_rollback_checks_the_original_digest() {
     assert!(old_root.join("deployment.json").exists());
     let previous = f.hub.joint_rollback_candidates().unwrap().remove(0);
     let stored = f.hub.store.resolve("one", "1").unwrap().join("one.dll");
-    fs::write(&stored, b"bad").unwrap();
+    replace_file(&stored, b"bad");
     assert!(
         f.hub
             .rollback_joint_generation(previous.id(), previous.profile())
             .is_err()
     );
     assert_eq!(f.plugins(), current);
-    fs::write(stored, b"payload").unwrap();
+    replace_file(&stored, b"payload");
     f.hub
         .rollback_joint_generation(previous.id(), previous.profile())
         .unwrap();
@@ -438,7 +467,7 @@ fn compaction_resumes_and_protects_latest_inactive_profile() {
     let old = f.plugins();
     let root = f.runtime();
     let before = f.profile();
-    f.hub.publish_v2(Some(&before), &before, || Ok(())).unwrap();
+    f.publish_uncompacted(&before);
     let latest = f.plugins();
     f.hub.save_desktop_profile("B", false, false).unwrap();
     f.switch("B");
@@ -541,7 +570,7 @@ fn selected_mods_removal_is_bound_to_all_changed_files() {
     let mut f = Fixture::new("selected-drift");
     let all: Vec<_> = f.hub.local_targets().into_values().collect();
     for id in ["one", "two"] {
-        fs::write(f.plugins().join(id).join(format!("{id}.dll")), b"changed").unwrap();
+        replace_file(&f.plugins().join(id).join(format!("{id}.dll")), b"changed");
     }
     let Err(HubError::DeleteDrift(confirmation)) = f.hub.delete_selected_mods(&all, None) else {
         panic!("expected a second confirmation")
@@ -552,7 +581,7 @@ fn selected_mods_removal_is_bound_to_all_changed_files() {
             .delete_selected_mods(&all[..1], Some(&confirmation))
             .is_err()
     );
-    fs::write(f.plugins().join("one/one.dll"), b"different").unwrap();
+    replace_file(&f.plugins().join("one/one.dll"), b"different");
     assert!(
         f.hub
             .delete_selected_mods(&all, Some(&confirmation))
@@ -680,4 +709,92 @@ fn store_gc_removes_deleted_profile_and_unselected_runtimes_and_frees_store_vers
     let after = f.hub.preview_store_gc().unwrap();
     assert!(after.history.is_empty());
     assert!(after.candidates.is_empty());
+}
+
+#[test]
+fn runtime_hardlinks_immutable_mod_files_readonly_and_copies_text_and_resources() {
+    let f = Fixture::new("runtime-hardlink");
+    let plugins = f.plugins();
+    let store_one = f.hub.store.resolve("one", "1").unwrap();
+
+    // Immutable mod binary is hardlinked directly from Store and marked read-only.
+    let live_dll = plugins.join("one/one.dll");
+    let stored_dll = store_one.join("one.dll");
+    assert!(crate::links::same_file(&live_dll, &stored_dll).unwrap());
+    assert!(
+        fs::symlink_metadata(&live_dll)
+            .unwrap()
+            .permissions()
+            .readonly()
+    );
+    assert!(fs::write(&live_dll, b"in-place").is_err());
+    assert_eq!(fs::read(&stored_dll).unwrap(), b"payload");
+
+    // Writable text config inside the same mod is copied independently, never hardlinked.
+    let live_txt = plugins.join("one/defaults/base.txt");
+    let stored_txt = store_one.join("defaults/base.txt");
+    assert!(!crate::links::same_file(&live_txt, &stored_txt).unwrap());
+    assert!(
+        !fs::symlink_metadata(&live_txt)
+            .unwrap()
+            .permissions()
+            .readonly()
+    );
+    fs::write(&live_txt, b"edited").unwrap();
+    assert_eq!(fs::read(&stored_txt).unwrap(), b"base");
+}
+
+#[test]
+fn update_and_delete_auto_compact_superseded_runtime_and_preserve_rollback() {
+    let mut f = Fixture::new("runtime-auto-compact");
+    let (first_root, first_plugins) = (f.runtime(), f.plugins());
+    fs::write(first_plugins.join("one/user.dat"), b"keep-me").unwrap();
+    fs::write(f.root.join("one/one.dll"), b"update").unwrap();
+    f.hub
+        .store
+        .import_dir(&f.root.join("one"), "one", "2", "local")
+        .unwrap();
+
+    f.update("2").unwrap();
+    let (second_root, second_plugins) = (f.runtime(), f.plugins());
+    assert_ne!(second_root, first_root);
+    assert!(first_root.join("compacted").is_file());
+    assert!(first_root.join("deployment.json").is_file());
+    assert!(!first_root.join("game/BepInEx/core").exists());
+    assert!(!first_plugins.join("one/one.dll").exists());
+    assert_eq!(
+        fs::read(first_plugins.join("one/user.dat")).unwrap(),
+        b"keep-me"
+    );
+    assert!(f.hub.preview_store_gc().unwrap().history.is_empty());
+
+    fs::write(second_plugins.join("one/user.dat"), b"latest").unwrap();
+    let item = mods::build_mod(&second_plugins.join("two"), &[]).unwrap();
+    f.hub.delete_mod(&item).unwrap();
+    assert!(second_root.join("compacted").is_file());
+    assert!(!second_root.join("game/BepInEx/core").exists());
+    assert!(!second_plugins.join("one/one.dll").exists());
+    assert!(f.hub.preview_store_gc().unwrap().history.is_empty());
+
+    let candidates = f.hub.joint_rollback_candidates().unwrap();
+    let initial = candidates
+        .iter()
+        .find(|s| {
+            s.profile()
+                .entries
+                .iter()
+                .any(|e| e.mod_id == "one" && e.version == "1")
+        })
+        .unwrap();
+    f.hub
+        .rollback_joint_generation(initial.id(), initial.profile())
+        .unwrap();
+    assert_eq!(
+        fs::read(f.plugins().join("one/one.dll")).unwrap(),
+        b"payload"
+    );
+    assert_eq!(
+        fs::read(f.plugins().join("one/user.dat")).unwrap(),
+        b"latest"
+    );
 }

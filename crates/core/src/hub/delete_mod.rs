@@ -186,11 +186,12 @@ impl Hub {
             Some(&before.launch),
             RuntimeSelection {
                 profile_id: profile_id.to_owned(),
-                runtime_id,
+                runtime_id: runtime_id.clone(),
             },
             recheck,
         )?;
         self.report_selection(commit);
+        self.compact_superseded_runtime(installation, &before.runtime, &runtime_id);
         Ok(())
     }
 }

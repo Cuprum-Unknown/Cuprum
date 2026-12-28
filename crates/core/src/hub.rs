@@ -339,10 +339,25 @@ impl Hub {
     }
 
     pub fn discard_staging(&self, staging: &Path) {
-        if let Err(error) = fs::remove_dir_all(staging)
+        if let Err(error) = crate::links::remove_dir_all(staging)
             && error.kind() != io::ErrorKind::NotFound
         {
             self.logs.error("Install", &error);
+        }
+    }
+
+    pub fn discard_download(&self, archive: &Path) {
+        let cache = self.download_cache();
+        let Some(directory) = archive.parent() else {
+            return;
+        };
+        if directory == cache || !crate::paths::is_inside(directory, &cache) {
+            return;
+        }
+        if let Err(error) = crate::links::remove_dir_all(directory)
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            self.logs.error("Download", &error);
         }
     }
 

@@ -353,7 +353,7 @@ impl Store {
             return Err(StoreError::InvalidVersion(version.to_owned()));
         }
         let version_dir = self.version_dir(mod_id, version);
-        match fs::remove_dir_all(&version_dir) {
+        match crate::links::remove_dir_all(&version_dir) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(io_error(&version_dir, error)),
@@ -461,7 +461,7 @@ fn io_error(path: &Path, source: io::Error) -> StoreError {
 }
 
 fn discard(path: &Path) {
-    let _ = fs::remove_dir_all(path);
+    let _ = crate::links::remove_dir_all(path);
 }
 
 fn is_plain_directory(entry: &fs::DirEntry) -> bool {

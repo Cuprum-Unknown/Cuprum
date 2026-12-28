@@ -67,7 +67,7 @@ impl StagedRuntime {
 impl Drop for StagedRuntime {
     fn drop(&mut self) {
         if !self.published {
-            let _ = fs::remove_dir_all(&self.path);
+            let _ = links::remove_dir_all(&self.path);
         }
     }
 }
@@ -456,15 +456,15 @@ mod tests {
             b"first profile"
         );
         assert!(game.parent().unwrap().join(MANIFEST).is_file());
-        fs::write(game.join("BepInEx/plugins/Example.dll"), b"changed").unwrap();
-        assert_eq!(
-            fs::read(store.resolve("example", "1").unwrap().join("Example.dll")).unwrap(),
-            b"plugin"
-        );
+        let deployed_dll = game.join("BepInEx/plugins/Example.dll");
+        let stored_dll = store.resolve("example", "1").unwrap().join("Example.dll");
+        assert!(links::same_file(&deployed_dll, &stored_dll).unwrap());
+        assert!(fs::write(&deployed_dll, b"changed").is_err());
+        assert_eq!(fs::read(&stored_dll).unwrap(), b"plugin");
         assert_eq!(
             fs::read(loader.join("config/foreign.cfg")).unwrap(),
             b"private"
         );
-        fs::remove_dir_all(root).unwrap();
+        links::remove_dir_all(&root).unwrap();
     }
 }

@@ -33,13 +33,15 @@ fn reports_entries_the_profile_does_not_deploy() {
     let unmanaged = verify_plugins(&plugins, &generation.units, &generation.profile).unwrap();
     assert_eq!(unmanaged, vec![plugins.join("Together")]);
 
-    fs::remove_dir_all(root).unwrap();
+    links::remove_dir_all(&root).unwrap();
 }
 
 #[test]
 fn keeps_rejecting_a_changed_deployment_of_our_own_target() {
     let (root, generation, plugins) = deployed("generation-changed");
-    fs::write(plugins.join("Example.dll"), b"changed").unwrap();
+    let target = plugins.join("Example.dll");
+    let _ = links::remove_file(&target);
+    fs::write(&target, b"changed").unwrap();
     let error = verify_plugins(&plugins, &generation.units, &generation.profile).unwrap_err();
     assert!(
         matches!(
@@ -50,5 +52,5 @@ fn keeps_rejecting_a_changed_deployment_of_our_own_target() {
         ),
         "{error:?}"
     );
-    fs::remove_dir_all(root).unwrap();
+    links::remove_dir_all(&root).unwrap();
 }

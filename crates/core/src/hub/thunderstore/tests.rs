@@ -142,7 +142,8 @@ fn preview_then_import_and_install_preserves_the_store_copy() {
         fixture.hub.thunderstore_installed(),
         vec![(String::from("Test-Sample"), String::from("2.0.0"))]
     );
-    fs::write(&target, b"changed by the game").unwrap();
+    assert!(crate::links::same_file(&target, &stored).unwrap());
+    assert!(fs::write(&target, b"changed by the game").is_err());
     assert_eq!(fs::read(stored).unwrap(), DLL);
 }
 
@@ -1071,7 +1072,22 @@ fn joint_retry_reuses_verified_store_payload_and_preflight_cancel_is_safe() {
         fs::read(fixture.hub.plugins_dir().unwrap().join("Sample.dll")).unwrap(),
         b"new"
     );
-    assert_eq!(fs::read(previous).unwrap(), DLL);
+    let old_root = previous.ancestors().nth(4).unwrap();
+    assert!(!previous.exists());
+    assert!(old_root.join("compacted").is_file());
+    assert!(old_root.join("deployment.json").is_file());
+    assert_eq!(
+        fs::read(
+            fixture
+                .hub
+                .store
+                .resolve(&initial.mod_id, &initial.version)
+                .unwrap()
+                .join("Sample.dll")
+        )
+        .unwrap(),
+        DLL
+    );
 }
 
 #[test]

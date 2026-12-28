@@ -171,7 +171,9 @@ impl Ui {
                 }
                 let game_running = hub.game_running()?;
                 let download = hub.download_nexus_latest_cached(&id_string)?;
-                let package = match hub.prepare_nexus_package(&download.path, id, &name) {
+                let staged = hub.prepare_nexus_package(&download.path, id, &name);
+                hub.discard_download(&download.path);
+                let package = match staged {
                     Ok(package) => package,
                     Err(HubError::Dependencies(issues)) => {
                         return Ok(RemoteAttempt::Blocked(issues));

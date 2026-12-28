@@ -114,10 +114,16 @@ fn stage_plugins<'a>(
         if !targets.insert(unit.target.to_lowercase()) {
             return Err(ProfileError::DuplicateTarget(target));
         }
-        if unit.directory {
-            links::copy_tree(&source, &target)?;
+        if mutable::is_resource(entry) {
+            if unit.directory {
+                links::copy_tree(&source, &target)?;
+            } else {
+                links::copy_file(&source, &target)?;
+            }
+        } else if unit.directory {
+            links::materialize_tree(&source, &target)?;
         } else {
-            links::copy_file(&source, &target)?;
+            links::materialize_file(&source, &target)?;
         }
         units.push(unit);
     }

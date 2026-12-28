@@ -37,9 +37,9 @@ fn seed(
 ) -> Result<(), ProfileError> {
     let temp = root.join(new_id("seed"));
     if unit.directory {
-        links::copy_tree(source, &temp)?;
+        links::materialize_tree(source, &temp)?;
     } else {
-        links::copy_file(source, &temp)?;
+        links::materialize_file(source, &temp)?;
     }
     let result = (|| {
         if unit.directory {
@@ -51,9 +51,9 @@ fn seed(
     })();
     if result.is_err() {
         if unit.directory {
-            let _ = fs::remove_dir_all(&temp);
+            let _ = links::remove_dir_all(&temp);
         } else {
-            let _ = fs::remove_file(&temp);
+            let _ = links::remove_file(&temp);
         }
     }
     result

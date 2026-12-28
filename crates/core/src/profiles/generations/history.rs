@@ -345,8 +345,10 @@ impl HistoryCleanup {
                         return Err(ProfileError::PlanChanged);
                     }
                     let path = self.root.join(relative);
-                    at(&path, fs::remove_file(&path))?;
+                    at(&path, links::remove_file(&path))?;
                 }
+                #[cfg(windows)]
+                restore_store_readonly(snapshot, store);
                 for dir in core_dirs {
                     remove_empty_dir(&self.root.join(dir))?;
                 }
@@ -366,7 +368,7 @@ impl HistoryCleanup {
                         return Err(ProfileError::PlanChanged);
                     }
                     let path = self.root.join(relative);
-                    at(&path, fs::remove_file(&path))?;
+                    at(&path, links::remove_file(&path))?;
                 }
                 for dir in dirs {
                     let path = self.root.join(dir);
@@ -378,7 +380,7 @@ impl HistoryCleanup {
                         return Err(ProfileError::PlanChanged);
                     }
                     let path = self.root.join(relative);
-                    at(&path, fs::remove_file(&path))?;
+                    at(&path, links::remove_file(&path))?;
                 }
                 require_directory(&self.root)?;
                 at(&self.root, fs::remove_dir(&self.root))?;
@@ -386,6 +388,27 @@ impl HistoryCleanup {
                     sync_directory(parent);
                 }
                 Ok(())
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn restore_store_readonly(snapshot: &Generation, store: &Store) {
+    for entry in &snapshot.profile.entries {
+        if mutable::is_resource(entry) || !entry.has_plugin_unit() {
+            continue;
+        }
+        let Some(manifest) = store.read_entry(&entry.mod_id, &entry.version) else {
+            continue;
+        };
+        let Some(payload) = store.resolve(&entry.mod_id, &entry.version) else {
+            continue;
+        };
+        for file in &manifest.files {
+            let path = payload.join(&file.path);
+            if !links::is_writable_text(&path) {
+                let _ = links::set_readonly(&path);
             }
         }
     }
