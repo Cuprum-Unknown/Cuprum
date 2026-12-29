@@ -4,9 +4,7 @@
 use nsh_core::prelude::*;
 
 use crate::app_state::Ui;
-use crate::components::{
-    button, choice_button, focus_ring, pix, pixel_icon, rise_in, scaled, wrap_row,
-};
+use crate::components::{button, choice_button, focus_ring, pix, pixel_icon_16, scaled, wrap_row};
 use crate::palette::*;
 use crate::shell::icon_masks;
 
@@ -40,7 +38,6 @@ pub fn about(ui: &Ui) -> impl IntoElement {
         .w_full()
         .min_w(px(0.0))
         .items_center()
-        .bind_motion(&rise_in())
         .child(column)
 }
 
@@ -98,7 +95,7 @@ fn hero_card(ui: &Ui) -> View {
                     move || t!("about.badge_version"),
                     version,
                     ACCENT,
-                    ACCENT_SURFACE,
+                    SURFACE_RAISED,
                     Some(Box::new(move || releases_ui.open_link(RELEASES))),
                 ))
                 .child(readme_badge(
@@ -113,8 +110,8 @@ fn hero_card(ui: &Ui) -> View {
                     &z,
                     move || t!("about.badge_platform"),
                     "Windows | Linux",
-                    ACCENT,
-                    ACCENT_SURFACE,
+                    INFO,
+                    SURFACE_RAISED,
                     None,
                 ))
                 .child(readme_badge(
@@ -183,29 +180,29 @@ fn readme_badge(
 }
 
 fn features_card(z: &Signal<u8>) -> View {
-    const ITEMS: [([u8; 8], &str, &str); 5] = [
+    const ITEMS: [([u16; 16], &str, &str); 5] = [
         (
-            icon_masks::NEXUS,
+            icon_masks::CUR_16,
             "about.feat_browse_title",
             "about.feat_browse_desc",
         ),
         (
-            icon_masks::REMOTE,
+            icon_masks::REMOTE_16,
             "about.feat_install_title",
             "about.feat_install_desc",
         ),
         (
-            icon_masks::LOCAL,
+            icon_masks::LOCAL_16,
             "about.feat_maintain_title",
             "about.feat_maintain_desc",
         ),
         (
-            icon_masks::MULTIPLAYER,
+            icon_masks::MULTIPLAYER_16,
             "about.feat_mp_title",
             "about.feat_mp_desc",
         ),
         (
-            icon_masks::SETTINGS,
+            icon_masks::SETTINGS_16,
             "about.feat_theme_title",
             "about.feat_theme_desc",
         ),
@@ -230,7 +227,7 @@ fn features_card(z: &Signal<u8>) -> View {
                         .flex_row()
                         .items_center()
                         .gap(scaled(z, 6.0))
-                        .child(pixel_icon(icon, theme_color(ACCENT), z))
+                        .child(pixel_icon_16(icon, theme_color(ACCENT), z))
                         .child(pix(move || t!(title_key), 12.0, TEXT, z)),
                 )
                 .child(pix(move || t!(desc_key), 11.0, TEXT_MUTED, z)),

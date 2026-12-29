@@ -45,7 +45,7 @@ UCU Mod Manager 0.2.0 使用 OAuth 2.0 Authorization Code + PKCE（S256）、系
 
 ## Cuprum 现状与候选方案
 
-现有 `core::nexus` 使用 API v1 的 `apikey` 请求头；`core::nexus_auth` 使用本地 AES-256-GCM 凭据封装。详见 [Nexus 客户端](../core/nexus/overview.md) 与 [凭据存储](../core/nexus_auth/overview.md)。
+个人 Nexus API v1 客户端已移除（现仅保留只读社区目录、浏览器 `?tab=files` 跳转与本地压缩包导入）；本地 AES-256-GCM 凭据封装已抽象为 `core::secret_store`。详见 [凭据存储](../core/secret_store/overview.md) 与 [服务与凭据](../features/services.md)。
 
 建议独立 OAuth 编排、回调监听、令牌提供与存储接口；Nexus API 客户端仅消费经验证的认证上下文。沿用后台任务和系统浏览器入口，不牵涉包身份、求解器或部署事务。优先评估成熟 Rust OAuth/JWT/系统密钥库 crate，确认许可证、维护状态、依赖体积和各平台行为后再选型，不自行实现认证协议。现有 API Key 测试路径保留到迁移验收，公开分发须遵守 Nexus 注册要求。
 

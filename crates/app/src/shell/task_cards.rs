@@ -1,18 +1,14 @@
-//! Task cards and progress inside the task drawer.
+//! Task cards, redacted diagnostics, discrete progress, and recent deployment history.
 
 use super::keyboard::{Area, FocusItem, Keyboard};
-use crate::app_state::batch::BatchMode;
 use crate::app_state::{
     TaskAction, TaskCard, TaskKind, TaskProgress, TaskSection, Ui, bytes_label,
 };
-use crate::components::{choice_button, focus_ring, pix, scaled, spinner, states};
+use crate::components::{
+    button, choice_button, copy_button, focus_ring, meter, pix, scaled, spinner, wrap_row,
+};
 use crate::palette::*;
-use nsh_core::animation::{MotionSpec, stagger_delay};
 use nsh_core::prelude::*;
-
-const STAGGER_MS: f32 = 45.0;
-const STAGGER_STEPS: usize = 6;
-const BAR_HEIGHT: f32 = 6.0;
 
 const SECTIONS: [TaskSection; 3] = [
     TaskSection::Attention,
@@ -23,7 +19,9 @@ const SECTIONS: [TaskSection; 3] = [
 pub(super) fn card_list(z: &Signal<u8>, ui: &Ui) -> impl IntoElement {
     let z = *z;
     let list_ui = ui.clone();
+    let history_ui = ui.clone();
     let cards = computed(move || crate::app_state::cards(&list_ui));
+    let history = ui.task_history;
     let keyboard = Keyboard::get();
     effect(move || {
         let cards = cards.get();
@@ -49,8 +47,12 @@ pub(super) fn card_list(z: &Signal<u8>, ui: &Ui) -> impl IntoElement {
         view = view.child(task_group(&z, ui, cards, section));
     }
     view.child(when(
-        move || cards.get().is_empty(),
+        move || cards.with(Vec::is_empty) && history.with(Vec::is_empty),
         move || pix(move || t!("task.empty"), 11.0, TEXT_MUTED, &z),
+    ))
+    .child(when(
+        move || !history.with(Vec::is_empty),
+        move || history_section(&z, &history_ui),
     ))
 }
 
@@ -78,18 +80,90 @@ fn task_group(z: &Signal<u8>, ui: &Ui, cards: Memo<Vec<TaskCard>>, section: Task
                     .collect::<Vec<_>>()
             },
             |card: &TaskCard| card.key.clone(),
-            move |card: ReadSignal<TaskCard>, index: ReadSignal<usize>| {
+            move |card: ReadSignal<TaskCard>, _| {
                 let ui = row_ui.clone();
-                let spec = MotionSpec::from(MotionPreset::FadeInRight).timing(|timing| {
-                    timing.delay(
-                        stagger_delay(index.get(), STAGGER_STEPS, StaggerFrom::First) * STAGGER_MS,
-                    )
-                });
-                view()
-                    .bind_motion(&motion().entering(spec))
-                    .child(card_view(&z, &ui, card))
+                card_view(&z, &ui, card)
             },
         ))
+}
+
+fn history_section(z: &Signal<u8>, ui: &Ui) -> View {
+    let z = *z;
+    let history = ui.task_history;
+    let rollback_ui = ui.clone();
+    let diag_ui = ui.clone();
+    let can_rollback_os = cfg!(any(target_os = "linux", windows));
+    view()
+        .flex_col()
+        .gap(scaled(&z, 6.0))
+        .pt(scaled(&z, 8.0))
+        .border_t(scaled(&z, 1.0))
+        .border_t_color(theme_color(BORDER_DIM))
+        .child(pix(
+            move || t!("task.section_history"),
+            11.0,
+            TEXT_MUTED,
+            &z,
+        ))
+        .child(dynamic(move || {
+            let mut list = view().flex_col().gap(scaled(&z, 6.0));
+            for (index, item) in history.get().into_iter().enumerate() {
+                let rb = rollback_ui.clone();
+                let du = diag_ui.clone();
+                let diag_id = item.id.clone();
+                let diag_title = item.title.clone();
+                let diag_summary = item.summary.clone();
+                list = list.child(
+                    view()
+                        .flex_col()
+                        .gap(scaled(&z, 4.0))
+                        .p(scaled(&z, 8.0))
+                        .bg(theme_color(SURFACE))
+                        .border(scaled(&z, 1.0))
+                        .border_color(theme_color(BORDER_DIM))
+                        .border_l(scaled(&z, 3.0))
+                        .border_l_color(theme_color(if item.ok { SUCCESS } else { DANGER }))
+                        .child(
+                            wrap_row(&z, 8.0)
+                                .justify_between()
+                                .child(pix(item.title, 11.0, TEXT, &z))
+                                .child(pix(
+                                    if item.ok { "OK" } else { "FAILED" },
+                                    10.0,
+                                    if item.ok { SUCCESS } else { DANGER },
+                                    &z,
+                                )),
+                        )
+                        .child(pix(item.summary, 10.0, TEXT_MUTED, &z))
+                        .child(
+                            wrap_row(&z, 6.0)
+                                .justify_end()
+                                .child(copy_button(&z, "task.copy_diagnostics", move || {
+                                    Some(du.format_task_diagnostics(
+                                        &diag_id,
+                                        &diag_title,
+                                        Some(&diag_summary),
+                                    ))
+                                }))
+                                .child(when(
+                                    move || index == 0 && item.can_rollback && can_rollback_os,
+                                    move || {
+                                        let rb = rb.clone();
+                                        button(
+                                            &z,
+                                            move || t!("remote.joint_rollback_preview"),
+                                            true,
+                                            move || rb.preview_joint_rollback(),
+                                        )
+                                        .border_color(theme_color(DANGER))
+                                        .text_color(theme_color(DANGER))
+                                    },
+                                )),
+                        ),
+                );
+            }
+            list
+        }))
 }
 
 fn card_view(z: &Signal<u8>, ui: &Ui, card: ReadSignal<TaskCard>) -> View {
@@ -105,69 +179,72 @@ fn card_view(z: &Signal<u8>, ui: &Ui, card: ReadSignal<TaskCard>) -> View {
         let card = card.get();
         (card.copy_details, card.buttons)
     });
-    let body = states(
-        view()
-            .label(move || card.get().title)
-            .role(AccessibilityRole::Group)
-            .flex_col()
-            .w_full()
-            .gap(scaled(&z, 5.0))
-            .p(scaled(&z, 10.0))
-            .bg(theme_color(SURFACE))
-            .border(scaled(&z, 1.0))
-            .border_color(theme_color(BORDER))
-            .border_l(scaled(&z, 3.0))
-            .border_l_color(theme_color_with(move || card_accent(card.get().kind)))
-            .focus_within(|s| s.bg(theme_color(SURFACE_RAISED)))
-            .focus_visible(focus_ring(&z)),
-    )
-    .child(dynamic(move || card_description(&z, &card.get())))
-    .child(when(
-        move || card.with(|card| !card.dependency_evidence.is_empty()),
-        move || dependency_evidence(&z, card),
-    ))
-    .child(when(
-        move || actions.with(|(copy, buttons)| copy.is_some() || !buttons.is_empty()),
-        move || {
-            let ui = ui.clone();
-            view()
-                .element_ref(&actions_region)
-                .flex_col()
-                .child(dynamic(move || {
-                    let (copy, buttons) = actions.get();
-                    let mut actions = view()
-                        .flex_row()
-                        .flex_wrap()
-                        .items_center()
-                        .justify_end()
-                        .gap(scaled(&z, 6.0));
-                    let mut first = true;
-                    if copy.is_some() {
-                        actions = actions.child(
-                            crate::components::copy_button(&z, "task.copy_details", move || {
-                                card.get_untracked().copy_details
-                            })
-                            .element_ref(&first_action),
-                        );
-                        first = false;
-                    }
-                    for item in buttons {
-                        let press = ui.clone();
-                        let action = item.action;
-                        let mut button =
-                            crate::components::button(&z, item.label, item.enabled, move || {
-                                press_action(&press, action);
-                            });
-                        if first && item.enabled {
-                            button = button.element_ref(&first_action);
+    let body = view()
+        .label(move || card.get().title)
+        .role(AccessibilityRole::Group)
+        .flex_col()
+        .w_full()
+        .gap(scaled(&z, 5.0))
+        .p(scaled(&z, 10.0))
+        .bg(theme_color(SURFACE))
+        .border(scaled(&z, 1.0))
+        .border_color(theme_color(BORDER))
+        .border_l(scaled(&z, 3.0))
+        .border_l_color(theme_color_with(move || card_accent(card.get().kind)))
+        .focus_within(|s| s.border_color(theme_color(ACCENT)))
+        .focus_visible(focus_ring(&z))
+        .child(dynamic(move || card_description(&z, &card.get())))
+        .child(when(
+            move || card.with(|card| !card.dependency_evidence.is_empty()),
+            move || dependency_evidence(&z, card),
+        ))
+        .child(when(
+            move || actions.with(|(copy, buttons)| copy.is_some() || !buttons.is_empty()),
+            move || {
+                let ui = ui.clone();
+                view()
+                    .element_ref(&actions_region)
+                    .flex_col()
+                    .child(dynamic(move || {
+                        let (copy, buttons) = actions.get();
+                        let mut actions = view()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_end()
+                            .gap(scaled(&z, 6.0));
+                        let mut first = true;
+                        if copy.is_some() {
+                            let diag_ui = ui.clone();
+                            actions = actions.child(
+                                copy_button(&z, "task.copy_diagnostics", move || {
+                                    let snapshot = card.get_untracked();
+                                    Some(diag_ui.format_task_diagnostics(
+                                        &snapshot.key,
+                                        &snapshot.title,
+                                        snapshot.copy_details.as_deref(),
+                                    ))
+                                })
+                                .element_ref(&first_action),
+                            );
                             first = false;
                         }
-                        actions = actions.child(button);
-                    }
-                    actions
-                }))
-        },
-    ));
+                        for item in buttons {
+                            let press = ui.clone();
+                            let action = item.action;
+                            let mut btn = button(&z, item.label, item.enabled, move || {
+                                press_action(&press, action);
+                            });
+                            if first && item.enabled {
+                                btn = btn.element_ref(&first_action);
+                                first = false;
+                            }
+                            actions = actions.child(btn);
+                        }
+                        actions
+                    }))
+            },
+        ));
     Keyboard::get().item(
         body,
         FocusItem {
@@ -188,9 +265,8 @@ fn card_accent(kind: TaskKind) -> ColorRole {
     match kind {
         TaskKind::Install => ACCENT,
         TaskKind::Dependency | TaskKind::Cleanup => WARN,
-        TaskKind::BepInEx => ACCENT,
-        TaskKind::Batch => ACCENT,
-        TaskKind::Download => TEXT_MUTED,
+        TaskKind::BepInEx => INFO,
+        TaskKind::Download => ACCENT,
         TaskKind::Blocker => WARN,
         TaskKind::Failure => DANGER,
     }
@@ -208,7 +284,7 @@ fn card_description(z: &Signal<u8>, card: &TaskCard) -> View {
                     .flex_1()
                     .min_w(px(0.0)),
             )
-            .child(pix(kind_label(card.kind), 9.0, card_accent(card.kind), z)),
+            .child(pix(kind_label(card.kind), 10.0, card_accent(card.kind), z)),
     );
     if !card.subtitle.is_empty() {
         body = body.child(pix(card.subtitle.clone(), 11.0, TEXT_MUTED, z));
@@ -227,13 +303,13 @@ fn card_description(z: &Signal<u8>, card: &TaskCard) -> View {
                 .gap(scaled(z, 5.0))
                 .child(spinner(z))
                 .child(
-                    pix(card.status.clone(), 9.0, TEXT_MUTED, z)
+                    pix(card.status.clone(), 10.0, TEXT_MUTED, z)
                         .flex_1()
                         .min_w(px(0.0)),
                 ),
         );
     } else if !card.status.is_empty() {
-        body = body.child(pix(card.status.clone(), 9.0, TEXT_MUTED, z));
+        body = body.child(pix(card.status.clone(), 10.0, TEXT_MUTED, z));
     }
     body
 }
@@ -274,17 +350,6 @@ fn dependency_evidence(z: &Signal<u8>, card: ReadSignal<TaskCard>) -> View {
 fn progress_bar(z: &Signal<u8>, progress: TaskProgress) -> View {
     let z = *z;
     let fraction = progress.fraction();
-    let mut fill = view()
-        .h_full()
-        .w(relative(fraction))
-        .bg(theme_color(ACCENT));
-    if progress.total.is_none() {
-        fill = fill.animation(
-            KeyframeAnimation::new(Keyframes::Pulse)
-                .duration(900.0)
-                .frame_rate(20.0),
-        );
-    }
     let label = match progress.percent() {
         Some(percent) => t!(
             "task.progress",
@@ -301,15 +366,11 @@ fn progress_bar(z: &Signal<u8>, progress: TaskProgress) -> View {
         .flex_col()
         .gap(scaled(&z, 3.0))
         .child(if progress.total.is_some() {
-            crate::components::meter(&z, fraction, ACCENT)
+            meter(&z, fraction, ACCENT)
         } else {
-            view()
-                .h(scaled(&z, BAR_HEIGHT))
-                .w_full()
-                .bg(theme_color(BORDER_DIM))
-                .child(fill)
+            spinner(&z)
         })
-        .child(pix(label, 9.0, TEXT_MUTED, &z))
+        .child(pix(label, 10.0, TEXT_MUTED, &z))
 }
 
 fn kind_label(kind: TaskKind) -> String {
@@ -318,7 +379,6 @@ fn kind_label(kind: TaskKind) -> String {
         TaskKind::Dependency => t!("task.kind_dependency"),
         TaskKind::Cleanup => t!("task.kind_cleanup"),
         TaskKind::BepInEx => t!("task.kind_bepinex"),
-        TaskKind::Batch => t!("task.kind_batch"),
         TaskKind::Download => t!("task.kind_download"),
         TaskKind::Blocker => t!("task.kind_blocked"),
         TaskKind::Failure => t!("task.kind_failed"),
@@ -348,6 +408,7 @@ fn press_action(ui: &Ui, action: TaskAction) {
         TaskAction::ApplyJointRollback => ui.apply_joint_rollback(),
         TaskAction::SelectRollback(index) => ui.select_rollback(index),
         TaskAction::DismissJointPreview => {
+            ui.pacman_modal_open.set(false);
             ui.joint_preview.set(None);
             ui.joint_rollback.set(None);
             ui.cur_manual_files.set(std::collections::BTreeMap::new());
@@ -355,8 +416,6 @@ fn press_action(ui: &Ui, action: TaskAction) {
         }
         TaskAction::ApplyBepInEx => ui.apply_bepinex(),
         TaskAction::CancelBepInEx => ui.cancel_bepinex(),
-        TaskAction::UpdateSelected => ui.start_batch(BatchMode::Selected),
-        TaskAction::UpdateAll => ui.start_batch(BatchMode::All),
         TaskAction::OpenPage(page) => {
             ui.page.set(page);
             ui.task_open.set(false);

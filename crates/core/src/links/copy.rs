@@ -156,6 +156,14 @@ fn should_fallback_to_copy(error: &io::Error) -> bool {
 }
 
 pub(crate) fn copy_file(source: &Path, target: &Path) -> Result<(), LinkError> {
+    copy_file_inner(source, target, false)
+}
+
+pub(crate) fn copy_file_synced(source: &Path, target: &Path) -> Result<(), LinkError> {
+    copy_file_inner(source, target, true)
+}
+
+fn copy_file_inner(source: &Path, target: &Path, sync: bool) -> Result<(), LinkError> {
     let source_meta = fs::symlink_metadata(source).map_err(|error| io_error(source, error))?;
     if is_link(&source_meta) || !source_meta.is_file() {
         return Err(LinkError::ChangedTarget(source.to_path_buf()));
@@ -172,7 +180,7 @@ pub(crate) fn copy_file(source: &Path, target: &Path) -> Result<(), LinkError> {
         .open(target)
         .map_err(|error| io_error(target, error))?;
     let result = io::copy(&mut input, &mut output)
-        .and_then(|_| output.sync_all())
+        .and_then(|_| if sync { output.sync_all() } else { Ok(()) })
         .and_then(|_| output.set_permissions(permissions))
         .map_err(|error| io_error(target, error));
     drop(output);

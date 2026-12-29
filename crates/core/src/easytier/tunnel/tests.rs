@@ -3,7 +3,7 @@ use std::net::Ipv4Addr;
 use super::*;
 use crate::easytier::argument::command_arguments;
 use crate::easytier::status::parse_peers;
-use crate::room::{RoomCode, find_host};
+use crate::room::RoomCode;
 
 const SAMPLE: &str = "C1-7K3M-9Q2X-4H8P-V6RW";
 const PORT: u16 = 25565;
@@ -106,7 +106,8 @@ fn discovery_is_left_to_room() {
     assert_eq!(peers[0].address, Some(Ipv4Addr::new(10, 144, 144, 23)));
     assert!(peers[0].is_local);
     assert!(!peers[2].is_local);
-    let host = find_host(&peers, PORT).unwrap();
+    let (host, port) = discover_host(&peers, Some(PORT)).unwrap().unwrap();
+    assert_eq!(port, PORT);
     assert_eq!(host.hostname, "cuprum-host-25565");
     assert_eq!(host.address, HOST_ADDRESS);
 }
@@ -303,7 +304,7 @@ fn guest_discovers_and_retargets_without_reserving_the_hosts_port() {
         logs,
     )
     .unwrap();
-    assert!(tunnel.poll().unwrap().is_none());
+    assert!(tunnel.poll_snapshot().unwrap().0.is_none());
     assert_eq!(tunnel.forwarded_ports(), None);
     let local = tunnel.local_port.unwrap();
     assert_ne!(local, host_port);
@@ -312,30 +313,30 @@ fn guest_discovers_and_retargets_without_reserving_the_hosts_port() {
         &format!("--port-forward=udp://127.0.0.1:{local}/10.42.0.7:{host_port}"),
     );
     let local_address = (Ipv4Addr::LOCALHOST, local);
-    assert!(tunnel.poll().unwrap().is_none());
+    assert!(tunnel.poll_snapshot().unwrap().0.is_none());
     let tcp = TcpListener::bind(local_address).unwrap();
-    assert!(tunnel.poll().unwrap().is_none());
+    assert!(tunnel.poll_snapshot().unwrap().0.is_none());
     let udp = UdpSocket::bind(local_address).unwrap();
-    assert!(tunnel.poll().unwrap().is_some());
+    assert!(tunnel.poll_snapshot().unwrap().0.is_some());
     assert_eq!(tunnel.forwarded_ports(), Some((local, host_port)));
     drop((tcp, udp));
 
     let next = if host_port == 24444 { 24445 } else { 24444 };
     advertise(next);
-    assert!(tunnel.poll().unwrap().is_none());
+    assert!(tunnel.poll_snapshot().unwrap().0.is_none());
     wait_for_arguments(
         &args,
         &format!("--port-forward=udp://127.0.0.1:{local}/10.42.0.7:{next}"),
     );
     let _tcp = TcpListener::bind(local_address).unwrap();
     let _udp = UdpSocket::bind(local_address).unwrap();
-    assert!(tunnel.poll().unwrap().is_some());
+    assert!(tunnel.poll_snapshot().unwrap().0.is_some());
     assert_eq!(tunnel.forwarded_ports(), Some((local, next)));
 
     std::fs::write(&peers, "[]").unwrap();
-    assert!(tunnel.poll().unwrap().is_some());
-    assert!(tunnel.poll().unwrap().is_some());
-    assert!(tunnel.poll().unwrap().is_none());
+    assert!(tunnel.poll_snapshot().unwrap().0.is_some());
+    assert!(tunnel.poll_snapshot().unwrap().0.is_some());
+    assert!(tunnel.poll_snapshot().unwrap().0.is_none());
     assert_eq!(tunnel.forwarded_ports(), None);
     tunnel.stop();
     std::fs::remove_dir_all(&dir).unwrap();

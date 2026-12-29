@@ -96,19 +96,7 @@ fn release_tabs(
             move || kind.get() == target,
             move || kind.set(target),
         );
-        tabs = tabs.child(view().flex_row().flex_shrink_0().child(tab).child(when(
-            is_patina,
-            move || {
-                view()
-                    .absolute()
-                    .pointer_events(PointerEvents::None)
-                    .left(scaled(&z, -2.0))
-                    .top(scaled(&z, 6.0))
-                    .w(scaled(&z, 1.0))
-                    .h(scaled(&z, 14.0))
-                    .bg(theme_color(BORDER_DIM))
-            },
-        )));
+        tabs = tabs.child(view().flex_row().flex_shrink_0().child(tab));
     }
     view().flex_col().p(scaled(&z, 8.0)).child(tabs)
 }

@@ -8,7 +8,7 @@ use nsh_core::prelude::*;
 
 use crate::{
     app_state::Ui,
-    components::{button, pix, primary_button, rise_in, scaled, spinner, text_input, wrap_row},
+    components::{button, pix, primary_button, scaled, spinner, text_input, wrap_row},
     palette::*,
 };
 
@@ -35,7 +35,6 @@ pub fn localization(ui: &Ui) -> impl IntoElement {
         .flex_1()
         .min_w(px(0.0))
         .gap(scaled(&z, 14.0))
-        .bind_motion(&rise_in())
         .child(page_header(&ui))
         .child(dynamic(move || content(&ui, query, official_open)))
 }

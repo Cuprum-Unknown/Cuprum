@@ -178,13 +178,27 @@ pub(crate) fn snapshot(root: &Path, verify: bool) -> Result<Generation, ProfileE
     let generation: Generation = read_json(&root.join("deployment.json"))?;
     generation.validate_layout(root)?;
     if verify {
-        verify_plugins_with(
+        verify_plugins_parallel(
             &root.join("game/BepInEx/plugins"),
             &generation.units,
             generation.profile(),
-            runtime_data::verify,
+            true,
+            &runtime_data::verify,
         )?;
     }
+    Ok(generation)
+}
+
+pub(crate) fn snapshot_lightweight(root: &Path) -> Result<Generation, ProfileError> {
+    let generation: Generation = read_json(&root.join("deployment.json"))?;
+    generation.validate_layout(root)?;
+    verify_plugins_parallel(
+        &root.join("game/BepInEx/plugins"),
+        &generation.units,
+        generation.profile(),
+        false,
+        &runtime_data::verify_lightweight,
+    )?;
     Ok(generation)
 }
 
@@ -269,9 +283,36 @@ fn build_into(
 
     require_directory(&game.join("BepInEx"))?;
     let plugins = game.join("BepInEx").join(PLUGINS);
-    let generation = stage_plugins(profile, |_| store, &new_id("generation"), &plugins)?;
+    let mut skipped_resources = BTreeSet::new();
+    if let Some(prev) = previous_root
+        && let Ok(old) = snapshot(prev, false)
+        && old.profile.id == profile.id
+    {
+        for entry in old
+            .profile
+            .entries
+            .iter()
+            .filter(|e| e.enabled && mutable::is_resource(e))
+        {
+            let id = runtime_data::key(entry);
+            if profile
+                .entries
+                .iter()
+                .any(|e| e.enabled && mutable::is_resource(e) && runtime_data::key(e) == id)
+            {
+                skipped_resources.insert(id);
+            }
+        }
+    }
+    let generation = stage_plugins_with_skip(
+        profile,
+        |_| store,
+        &new_id("generation"),
+        &plugins,
+        &skipped_resources,
+    )?;
     if let Some(root) = previous_root {
-        runtime_data::inherit(root, staging, &generation, store)?;
+        runtime_data::inherit(root, staging, &generation, store, &skipped_resources)?;
     }
     cur_targets::apply_targets(staging, previous_root, profile, store)?;
     let record_path = staging.join("deployment.json");
@@ -283,11 +324,12 @@ fn build_into(
         ));
     }
     generation.validate_layout(staging)?;
-    verify_plugins_with(
+    verify_plugins_parallel(
         &plugins,
         &generation.units,
         generation.profile(),
-        runtime_data::verify,
+        true,
+        &|path, unit| runtime_data::verify_staged(path, unit, store),
     )?;
     let manifest = staging.join(MANIFEST);
     let record = RuntimeManifest {

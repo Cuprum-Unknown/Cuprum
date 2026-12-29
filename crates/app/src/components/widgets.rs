@@ -1,10 +1,11 @@
-//! Pixel-scaled widgets and motion helpers shared by app views.
+//! Pixel-scaled 1-bit terminal widgets shared by app views.
 
 use nsh_base::{Input, MenuElement, MenuItemElement, input, menu, menu_item};
-use nsh_core::element::{Dialog, FontAsset, StyleRefinement};
+use nsh_core::element::{Dialog, FontAsset, StyleRefinement, shaders_available};
 use nsh_core::prelude::*;
 
-use super::fx::{PRESS_SHIFT, states};
+use super::fx::PRESS_SHIFT;
+use super::shaders::dither_backdrop_shader;
 use crate::palette::*;
 
 pub const PIXEL_FONT: FontAsset = asset!("fonts/fusion-pixel-12px-proportional-zh_hans.ttf");
@@ -14,11 +15,17 @@ pub fn scaled(zoom: &Signal<u8>, base: f32) -> impl Fn() -> Points + Clone + use
     move || px(base * zoom.get() as f32)
 }
 
+/// Crisp 2px minimum terminal border width (2px at 1x/2x, 3px at 3x).
+pub fn border_w(zoom: &Signal<u8>) -> impl Fn() -> Points + Clone + use<> {
+    let zoom = *zoom;
+    move || px(f32::from(zoom.get()).max(2.0))
+}
+
+/// High-contrast outer focus ring so solid orange/white fills never swallow keyboard focus.
 pub fn focus_ring(zoom: &Signal<u8>) -> impl FnOnce(StyleRefinement) -> StyleRefinement + use<> {
     let zoom = *zoom;
     move |style| {
         style
-            .ring_inset()
             .ring(move || px(if zoom.get() == 3 { 3.0 } else { 2.0 }))
             .ring_color(theme_color(ACCENT))
     }
@@ -46,6 +53,7 @@ pub fn pix_c(
         .text_color(color)
 }
 
+/// Renders a crisp 8x8 1-bit pixel bitmap inside a 12x12 logical pixel box.
 pub fn pixel_icon(
     mask: [u8; 8],
     color: impl IntoReactive<AdaptiveColor> + Clone,
@@ -80,20 +88,57 @@ pub fn pixel_icon(
     icon
 }
 
-/// Multi-select controls keep their hit area independent of the pixel glyph.
+/// Renders a 16x16 1-bit hard pixel icon dynamically tinted by any reactive color token.
+pub fn pixel_icon_16(
+    mask: [u16; 16],
+    color: impl IntoReactive<AdaptiveColor> + Clone,
+    zoom: &Signal<u8>,
+) -> View {
+    let mut icon = view()
+        .w(scaled(zoom, 16.0))
+        .h(scaled(zoom, 16.0))
+        .flex_shrink_0();
+    for (y, row) in mask.into_iter().enumerate() {
+        let mut x = 0;
+        while x < 16 {
+            if row & (0x8000 >> x) == 0 {
+                x += 1;
+                continue;
+            }
+            let start = x;
+            while x < 16 && row & (0x8000 >> x) != 0 {
+                x += 1;
+            }
+            icon = icon.child(
+                view()
+                    .absolute()
+                    .left(scaled(zoom, start as f32))
+                    .top(scaled(zoom, y as f32))
+                    .w(scaled(zoom, (x - start) as f32))
+                    .h(scaled(zoom, 1.0))
+                    .bg(color.clone()),
+            );
+        }
+    }
+    icon
+}
+
+/// Multi-select pixel checkbox: solid square / partial bar / empty box, keeping full hit area.
 pub fn check_cell(
     z: &Signal<u8>,
     label: impl IntoReactive<SharedString>,
-    checked: impl Fn() -> nsh_core::Checked + Copy + 'static,
+    checked: impl Fn() -> nsh_core::Checked + Clone + 'static,
     press: impl Fn(bool) + 'static,
 ) -> View {
     use nsh_core::Checked;
     let z = *z;
+    let checked_a11y = checked.clone();
+    let checked_border = checked.clone();
     view()
         .role(AccessibilityRole::Checkbox)
         .label(label)
         .accessibility_state(move || AccessibilityState {
-            checked: Some(checked()),
+            checked: Some(checked_a11y()),
             ..Default::default()
         })
         .focusable(true)
@@ -104,7 +149,7 @@ pub fn check_cell(
         .items_center()
         .justify_center()
         .flex_shrink_0()
-        .hover(|s| s.bg(theme_color(ACCENT_PRESS)))
+        .hover(|s| s.bg(theme_color(SURFACE_RAISED)))
         .on_press(move |event: &nsh_core::PressEvent| press(event.modifiers.shift))
         .child(
             view()
@@ -114,39 +159,42 @@ pub fn check_cell(
                 .justify_center()
                 .border(scaled(&z, 1.))
                 .border_color(theme_color_with(move || {
-                    if checked() == Checked::False {
-                        BORDER
+                    if checked_border() == Checked::False {
+                        BORDER_DIM
                     } else {
                         ACCENT
                     }
                 }))
                 .bg(theme_color(BG))
-                .child(dynamic(move || {
-                    let glyph = match checked() {
-                        Checked::True => [0, 1, 3, 6, 204, 120, 48, 0],
-                        Checked::Mixed => [0, 0, 0, 126, 126, 0, 0, 0],
-                        Checked::False => [0; 8],
-                    };
-                    pixel_icon(glyph, theme_color(ACCENT), &z)
+                .child(dynamic(move || match checked() {
+                    Checked::True => view()
+                        .w(scaled(&z, 8.))
+                        .h(scaled(&z, 8.))
+                        .bg(theme_color(ACCENT)),
+                    Checked::Mixed => view()
+                        .w(scaled(&z, 8.))
+                        .h(scaled(&z, 2.))
+                        .bg(theme_color(ACCENT)),
+                    Checked::False => view().w(px(0.)).h(px(0.)),
                 })),
         )
 }
 
+/// 12-segment discrete solid block progress meter (`[██████░░░░░░]`).
 pub fn meter(z: &Signal<u8>, fraction: f32, color: ColorRole) -> View {
+    const SEGMENTS: usize = 12;
+    let filled = ((fraction.clamp(0.0, 1.0) * SEGMENTS as f32).round() as usize).min(SEGMENTS);
     let mut bar = view()
         .flex_row()
         .w_full()
-        .h(scaled(z, 5.))
-        .gap(scaled(z, 1.));
-    for i in 0..16 {
-        let part = (fraction * 16. - i as f32).clamp(0., 1.);
-        bar = bar.child(
-            view()
-                .flex_1()
-                .h_full()
-                .bg(theme_color(BORDER_DIM))
-                .child(view().w(relative(part)).h_full().bg(theme_color(color))),
-        );
+        .h(scaled(z, 6.))
+        .gap(scaled(z, 2.));
+    for i in 0..SEGMENTS {
+        bar = bar.child(view().flex_1().h_full().bg(theme_color(if i < filled {
+            color
+        } else {
+            DIVIDER
+        })));
     }
     bar
 }
@@ -161,17 +209,17 @@ pub fn panel(
         .flex_col()
         .min_w(px(0.0))
         .bg(theme_color(SURFACE))
-        .border(scaled(&z, 1.0))
-        .border_color(theme_color(BORDER_DIM))
+        .border(border_w(&z))
+        .border_color(theme_color(BORDER))
         .child(
             view()
                 .flex_row()
                 .items_center()
                 .gap(scaled(&z, 6.))
                 .px(scaled(&z, 8.))
-                .py(scaled(&z, 4.))
-                .bg(theme_color(SURFACE_RAISED))
-                .border_b(scaled(&z, 1.))
+                .py(scaled(&z, 5.))
+                .bg(theme_color(SURFACE))
+                .border_b(border_w(&z))
                 .border_b_color(theme_color(BORDER_DIM))
                 .child(
                     view()
@@ -187,7 +235,7 @@ pub fn panel(
                 .flex_col()
                 .flex_1()
                 .min_w(px(0.0))
-                .p(scaled(&z, 9.0))
+                .p(scaled(&z, 10.0))
                 .child(body),
         )
 }
@@ -203,31 +251,41 @@ pub fn wrap_row(zoom: &Signal<u8>, gap: f32) -> View {
         .max_w(percentage(1.0))
 }
 
+/// Centered alert dialog with WGSL 2x2 pixel dithering backdrop (falls back when shaders unavailable).
 pub fn confirmation_dialog(
     z: &Signal<u8>,
     title: impl IntoReactive<SharedString> + Clone,
     body: View,
 ) -> Dialog {
+    let content = panel(z, title.clone(), body)
+        .w(scaled(z, 460.0))
+        .max_w(percentage(0.9));
+    let backdrop: AnyElement = if shaders_available()
+        && let Some(program) = dither_backdrop_shader()
+    {
+        shader()
+            .source(program)
+            .size_full()
+            .items_center()
+            .justify_center()
+            .child(content)
+            .into_element()
+    } else {
+        view()
+            .size_full()
+            .bg(rgba(0x000000CC))
+            .items_center()
+            .justify_center()
+            .child(content)
+            .into_element()
+    };
     nsh_base::dialog()
         .animation(nsh_core::ModalAnimation::None)
         .role(AccessibilityRole::AlertDialog)
-        .label(title.clone())
+        .label(title)
         .close_on_escape(false)
         .close_on_backdrop_press(false)
-        .child(
-            view()
-                .size_full()
-                .bg(rgba(0x000000CC))
-                .bind_motion(&fade_in())
-                .items_center()
-                .justify_center()
-                .child(
-                    panel(z, title, body)
-                        .w(scaled(z, 460.0))
-                        .max_w(percentage(0.9))
-                        .bind_motion(&rise_in()),
-                ),
-        )
+        .child(backdrop)
 }
 
 pub fn text_input(zoom: &Signal<u8>) -> Input {
@@ -236,22 +294,19 @@ pub fn text_input(zoom: &Signal<u8>) -> Input {
         .text_size(scaled(zoom, 12.0))
         .h(scaled(zoom, 24.0))
         .px(scaled(zoom, 6.0))
-        .bg(theme_color_with(|| if is_patina() { SURFACE } else { BG }))
-        .border(scaled(zoom, 1.0))
-        .border_color(theme_color_with(control_edge))
+        .bg(theme_color(BG))
+        .border(border_w(zoom))
+        .border_color(theme_color(BORDER_DIM))
+        .focus(|s| s.border_color(theme_color(ACCENT)))
         .text_color(theme_color(TEXT))
-}
-
-fn control_surface() -> ColorRole {
-    if is_patina() { SURFACE } else { SURFACE_RAISED }
 }
 
 fn button_frame(z: &Signal<u8>, label: Text) -> Text {
     label
-        .px(scaled(z, 7.0))
-        .py(scaled(z, 3.0))
-        .bg(theme_color_with(control_surface))
-        .border(scaled(z, 1.0))
+        .px(scaled(z, 8.0))
+        .py(scaled(z, 4.0))
+        .bg(theme_color(SURFACE))
+        .border(border_w(z))
         .flex_shrink_0()
         .max_w(percentage(1.0))
 }
@@ -262,14 +317,14 @@ pub fn action_menu(z: &Signal<u8>, label: impl IntoReactive<SharedString>) -> Me
         .align(Align::End)
         .offset(scaled(&z, 4.0))
         .popup_style(move |s| {
-            s.bg(theme_color_with(control_surface))
-                .border(scaled(&z, 1.0))
+            s.bg(theme_color(SURFACE))
+                .border(border_w(&z))
                 .border_color(theme_color(BORDER))
         })
         .trigger(
             button(&z, label, false, || {})
                 .text_color(theme_color(TEXT))
-                .border_color(theme_color_with(control_edge)),
+                .border_color(theme_color(BORDER_DIM)),
         )
 }
 
@@ -277,8 +332,15 @@ pub fn action_menu_item(z: &Signal<u8>) -> MenuItemElement {
     menu_item()
         .px(scaled(z, 8.0))
         .py(scaled(z, 5.0))
-        .hover(|s| s.bg(theme_color(ACCENT_PRESS)))
-        .focus(|s| s.bg(theme_color(ACCENT_PRESS)))
+        .bg(theme_color(SURFACE))
+        .hover(|s| {
+            s.bg(theme_color(INVERSE_BG))
+                .text_color(theme_color(INVERSE_FG))
+        })
+        .focus(|s| {
+            s.bg(theme_color(INVERSE_BG))
+                .text_color(theme_color(INVERSE_FG))
+        })
         .focus_visible(focus_ring(z))
 }
 
@@ -299,21 +361,16 @@ pub(crate) enum ChoiceStyle {
 }
 
 impl ChoiceStyle {
-    fn colors(self, selected: bool) -> (ColorRole, ColorRole) {
-        let fill = match (self, is_patina(), selected) {
-            (Self::Category, _, true) | (_, true, true) => ACCENT_SURFACE,
-            (Self::Category, _, false) => SURFACE,
-            (Self::Setting, true, false) => SURFACE_RAISED,
-            _ => control_surface(),
-        };
-        let edge = if is_patina() && !matches!(self, Self::Category) {
-            fill
-        } else if selected && !is_patina() {
-            ACCENT
+    fn colors(self, selected: bool) -> (ColorRole, ColorRole, ColorRole) {
+        if selected {
+            (INVERSE_BG, ACCENT, TEXT)
         } else {
-            BORDER_DIM
-        };
-        (fill, edge)
+            let edge = match self {
+                Self::Category => BORDER_DIM,
+                Self::Setting | Self::Plain => BORDER_DIM,
+            };
+            (SURFACE, edge, TEXT_MUTED)
+        }
     }
 }
 
@@ -324,18 +381,17 @@ pub fn styled_choice(
     selected: impl Fn() -> bool + Clone + 'static,
     on_press: impl Fn() + 'static,
 ) -> Text {
-    let color = selected.clone();
+    let fg = selected.clone();
     let border = selected.clone();
     let fill = selected.clone();
     let underline = selected.clone();
-    let hover = selected.clone();
     let label = pix_c(
         label,
         12.0,
-        theme_color_with(move || if color() { ACCENT } else { TEXT_MUTED }),
+        theme_color_with(move || style.colors(fg()).2),
         z,
     );
-    states(button_frame(z, label))
+    button_frame(z, label)
         .bg(theme_color_with(move || style.colors(fill()).0))
         .border_color(theme_color_with(move || style.colors(border()).1))
         .border_b_color(theme_color_with(move || {
@@ -345,19 +401,13 @@ pub fn styled_choice(
                 style.colors(false).1
             }
         }))
-        .hover(move |s| {
-            s.bg(theme_color_with(move || {
-                if !is_patina() {
-                    ACCENT_SURFACE
-                } else if hover() {
-                    ACCENT_PRESS
-                } else {
-                    BG
-                }
-            }))
+        .hover(|s| {
+            s.bg(theme_color(INVERSE_BG))
+                .border_color(theme_color(ACCENT))
+                .text_color(theme_color(INVERSE_FG))
         })
         .focus_visible(focus_ring(z))
-        .active(|s| s.translate_y(px(PRESS_SHIFT)))
+        .active(|s| s.translate_x(px(PRESS_SHIFT)).translate_y(px(PRESS_SHIFT)))
         .cursor(Cursor::Pointer)
         .accessibility_state(move || AccessibilityState {
             selected: selected(),
@@ -373,25 +423,24 @@ pub fn button(
     on_press: impl Fn() + 'static,
 ) -> Text {
     let z = *zoom;
-    let mut button = states(
-        button_frame(
-            &z,
-            pix(label, 12.0, if enabled { TEXT } else { TEXT_DIM }, &z),
-        )
-        .border_color(theme_color_with(move || {
-            if enabled { control_edge() } else { BORDER_DIM }
-        })),
-    );
+    let mut button = button_frame(
+        &z,
+        pix(label, 12.0, if enabled { TEXT } else { TEXT_DIM }, &z),
+    )
+    .border_color(theme_color(if enabled { BORDER } else { DIVIDER }));
     if enabled {
         button = button
             .hover(|s| {
-                s.bg(theme_color(ACCENT_SURFACE))
+                s.bg(theme_color(INVERSE_BG))
                     .border_color(theme_color(ACCENT))
+                    .text_color(theme_color(ACCENT))
             })
             .focus_visible(focus_ring(&z))
             .active(|s| {
-                s.bg(theme_color(ACCENT_PRESS))
-                    .text_color(theme_color(TEXT))
+                s.bg(theme_color(SURFACE_RAISED))
+                    .border_color(theme_color(ACCENT))
+                    .text_color(theme_color(INVERSE_FG))
+                    .translate_x(px(PRESS_SHIFT))
                     .translate_y(px(PRESS_SHIFT))
             })
             .cursor(Cursor::Pointer)
@@ -400,35 +449,38 @@ pub fn button(
     button
 }
 
+/// Primary signal-orange CTA with pure black foreground (`#FF690B` / `#000000`).
 pub fn primary_button(
     zoom: &Signal<u8>,
     label: impl IntoReactive<SharedString>,
     enabled: bool,
     on_press: impl Fn() + 'static,
 ) -> Text {
-    let control = button(zoom, label, enabled, on_press);
+    let z = *zoom;
     if !enabled {
-        return control;
+        return button(zoom, label, false, on_press);
     }
-    control
-        .bg(theme_color_with(|| {
-            if is_patina() { WARN } else { ACCENT_SURFACE }
-        }))
-        .border_color(theme_color_with(|| if is_patina() { WARN } else { ACCENT }))
-        .text_color(theme_color_with(
-            || if is_patina() { SURFACE } else { ACCENT },
-        ))
+    button_frame(&z, pix(label, 12.0, ON_ACCENT, &z))
+        .bg(theme_color(ACCENT_SURFACE))
+        .border_color(theme_color(ACCENT))
         .hover(|s| {
-            s.bg(theme_color_with(|| {
-                if is_patina() { TEXT } else { ACCENT_PRESS }
-            }))
-            .border_color(theme_color_with(|| if is_patina() { TEXT } else { ACCENT }))
+            s.bg(theme_color(ACCENT))
+                .border_color(theme_color(BORDER))
+                .text_color(theme_color(ON_ACCENT))
         })
-        .focus_visible(|s| {
-            s.ring_color(theme_color_with(
-                || if is_patina() { SURFACE } else { ACCENT },
-            ))
+        .focus_visible(move |s| {
+            s.ring(move || px(if z.get() == 3 { 3.0 } else { 2.0 }))
+                .ring_color(theme_color(BORDER))
         })
+        .active(|s| {
+            s.bg(theme_color(ACCENT_PRESS))
+                .border_color(theme_color(ACCENT_PRESS))
+                .text_color(theme_color(ON_ACCENT))
+                .translate_x(px(PRESS_SHIFT))
+                .translate_y(px(PRESS_SHIFT))
+        })
+        .cursor(Cursor::Pointer)
+        .on_press(on_press)
 }
 
 pub fn danger_button(
@@ -438,24 +490,24 @@ pub fn danger_button(
     on_press: impl Fn() + 'static,
 ) -> Text {
     let z = *zoom;
-    let mut button = states(
-        button_frame(
-            &z,
-            pix(label, 12.0, if enabled { DANGER } else { TEXT_DIM }, &z),
-        )
-        .border_color(if enabled {
-            theme_color(DANGER)
-        } else {
-            theme_color(BORDER_DIM)
-        }),
-    );
+    let mut button = button_frame(
+        &z,
+        pix(label, 12.0, if enabled { DANGER } else { TEXT_DIM }, &z),
+    )
+    .border_color(theme_color(if enabled { DANGER } else { DIVIDER }));
     if enabled {
         button = button
             .focus_visible(focus_ring(&z))
-            .hover(|s| s.bg(theme_color(DANGER)).text_color(theme_color(BG)))
+            .hover(|s| {
+                s.bg(theme_color(DANGER))
+                    .border_color(theme_color(DANGER))
+                    .text_color(theme_color(ON_DANGER))
+            })
             .active(|s| {
                 s.bg(theme_color(DANGER))
-                    .text_color(theme_color(BG))
+                    .border_color(theme_color(DANGER))
+                    .text_color(theme_color(ON_DANGER))
+                    .translate_x(px(PRESS_SHIFT))
                     .translate_y(px(PRESS_SHIFT))
             })
             .cursor(Cursor::Pointer)
@@ -464,32 +516,25 @@ pub fn danger_button(
     button
 }
 
-pub fn rise_in() -> Motion {
-    motion().entering(MotionPreset::FadeInUp)
-}
-
-pub fn fade_in() -> Motion {
-    motion().entering(MotionPreset::FadeIn)
-}
-
+/// Low-FPS (6 Hz) stepped pixel block loader.
 pub fn spinner(zoom: &Signal<u8>) -> View {
     let z = *zoom;
-    let mut dots = view().flex_row().items_center().gap(scaled(&z, 2.0));
+    let mut blocks = view().flex_row().items_center().gap(scaled(&z, 2.0));
     for step in 0..4 {
-        dots = dots.child(
+        blocks = blocks.child(
             view()
-                .w(scaled(&z, 3.0))
-                .h(scaled(&z, 3.0))
+                .w(scaled(&z, 4.0))
+                .h(scaled(&z, 4.0))
                 .bg(theme_color(ACCENT))
                 .animation(
                     KeyframeAnimation::new(Keyframes::Pulse)
-                        .duration(640.0)
-                        .delay(step as f32 * 120.0)
-                        .frame_rate(20.0),
+                        .duration(666.0)
+                        .delay(step as f32 * 166.0)
+                        .frame_rate(6.0),
                 ),
         );
     }
-    dots
+    blocks
 }
 
 #[cfg(test)]
@@ -617,17 +662,14 @@ mod tests {
     }
 
     #[test]
-    fn patina_distinguishes_settings_from_plain_tabs() {
+    fn choice_styles_invert_when_selected_in_both_themes() {
         let runtime = nsh_core::element::reactive::Runtime::default();
         let _entered = runtime.enter();
-        apply_theme(Theme::Patina.palette(None));
-        assert!(ChoiceStyle::Setting.colors(false) == (SURFACE_RAISED, SURFACE_RAISED));
-        assert!(ChoiceStyle::Category.colors(false) == (SURFACE, BORDER_DIM));
-        assert!(ChoiceStyle::Plain.colors(false) == (SURFACE, SURFACE));
-        assert!(ChoiceStyle::Setting.colors(true).0 == ACCENT_SURFACE);
-
-        apply_theme(Theme::Copper.palette(None));
-        assert!(ChoiceStyle::Setting.colors(false) == ChoiceStyle::Plain.colors(false));
-        assert!(ChoiceStyle::Category.colors(true) == (ACCENT_SURFACE, ACCENT));
+        for theme in Theme::BUILT_INS {
+            apply_theme(theme.palette(None));
+            assert!(ChoiceStyle::Setting.colors(true) == (INVERSE_BG, ACCENT, TEXT));
+            assert!(ChoiceStyle::Setting.colors(false) == (SURFACE, BORDER_DIM, TEXT_MUTED));
+            assert!(ChoiceStyle::Category.colors(true) == (INVERSE_BG, ACCENT, TEXT));
+        }
     }
 }

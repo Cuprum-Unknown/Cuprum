@@ -1,7 +1,7 @@
 use super::super::cover::catalogue_cover;
 use super::{DetailSelection, Mode};
-use crate::app_state::{RemoteRow, Ui};
-use crate::components::{focus_ring, pix, pix_c, scaled};
+use crate::app_state::{BatchQueueItem, BatchSource, RemoteRow, Ui};
+use crate::components::{check_cell, focus_ring, pix, pix_c, scaled};
 use crate::palette::*;
 use nsh_core::{EllipsizeMode, prelude::*};
 
@@ -29,10 +29,10 @@ pub(super) fn card(
             if selected() { ACCENT } else { BORDER_DIM }
         }))
         .bg(theme_color_with(move || {
-            if selected() { ACCENT_SURFACE } else { SURFACE }
+            if selected() { SURFACE_RAISED } else { SURFACE }
         }))
         .cursor(Cursor::Pointer)
-        .hover(|style| style.bg(theme_color(SURFACE_RAISED)))
+        .hover(|style| style.border_color(theme_color(BORDER)))
         .focus_visible(focus_ring(&z))
         .role(AccessibilityRole::Button)
         .label(move || item.with(|row| format!("{} · {}", row.name(), status(row))))
@@ -41,6 +41,40 @@ pub(super) fn card(
             selected: selected(),
             ..Default::default()
         });
+    let queue_ui = ui.clone();
+    let toggle_ui = ui.clone();
+    let batch_box = check_cell(
+        &z,
+        move || t!("batch.queue_toggle"),
+        move || {
+            let key = item.with(|row| row.key.clone());
+            if queue_ui.in_batch_queue(&key) {
+                nsh_core::Checked::True
+            } else {
+                nsh_core::Checked::False
+            }
+        },
+        move |_| {
+            item.with(|row| {
+                let Some(pkg) = row.thunderstore.as_ref() else {
+                    return;
+                };
+                let Some(latest) = pkg.versions.first() else {
+                    return;
+                };
+                toggle_ui.toggle_batch_queue(BatchQueueItem {
+                    key: row.key.clone(),
+                    name: pkg.name.clone(),
+                    version: latest.version_number.clone(),
+                    source_label: "THUNDERSTORE",
+                    source: BatchSource::Thunderstore {
+                        id: pkg.full_name.clone(),
+                        version: latest.version_number.clone(),
+                    },
+                });
+            });
+        },
+    );
     let image = catalogue_cover(
         &z,
         move || item.with(cover_source),
@@ -50,7 +84,15 @@ pub(super) fn card(
     );
     let info = card_info(&z, item, mode);
     let body = if mode == Mode::Grid {
-        shell.flex_col().child(image).child(info.p(scaled(&z, 8.0)))
+        shell.flex_col().child(image).child(
+            view()
+                .flex_row()
+                .items_start()
+                .gap(scaled(&z, 4.0))
+                .p(scaled(&z, 8.0))
+                .child(info.flex_1())
+                .child(batch_box),
+        )
     } else {
         let side = if mode == Mode::List { 44.0 } else { 72.0 };
         shell
@@ -58,6 +100,7 @@ pub(super) fn card(
             .items_center()
             .gap(scaled(&z, 8.0))
             .p(scaled(&z, if mode == Mode::List { 5.0 } else { 8.0 }))
+            .child(batch_box)
             .child(view().flex_shrink_0().w(scaled(&z, side)).child(image))
             .child(info.flex_1())
     };

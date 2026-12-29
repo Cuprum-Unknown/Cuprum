@@ -1,14 +1,21 @@
 //! Mod list actions: toggles, source checks and pins, details and launch.
 
-use super::install::{DependencyPrompt, RemoteAttempt, accept_pending, prepare_update};
-use super::rows::build_local_rows;
-use super::state::Ui;
+use super::rows::build_local_rows_from_snapshot;
+use super::state::{Ui, compute_mod_refresh};
+use crate::i18n;
 use cuprum_core::{
     hub::{HubError, LocalTarget},
     transactions::TransactionPlan,
 };
 use nsh_core::prelude::*;
 use std::collections::BTreeSet;
+
+pub(crate) fn prune_selection(
+    selection: &BTreeSet<String>,
+    valid: &BTreeSet<String>,
+) -> BTreeSet<String> {
+    selection.intersection(valid).cloned().collect()
+}
 
 enum ToggleScope {
     All,
@@ -18,18 +25,26 @@ enum ToggleScope {
 
 impl Ui {
     pub fn rebuild_local_rows(&self) {
-        let loaded: BTreeSet<String> = self
-            .bridge
-            .get()
-            .status
-            .session
-            .map(|session| session.mods.into_iter().map(|entry| entry.guid).collect())
-            .unwrap_or_default();
+        let loaded = self.loaded_guids();
         let (rows, cur_installed) = {
             let hub = self.hub();
+            let snapshot = hub.local_mod_snapshot();
+            let cur = snapshot
+                .cur_installed
+                .iter()
+                .map(|(source, (version, enabled))| {
+                    (
+                        source.clone(),
+                        super::cur::CurInstalled {
+                            version: version.clone(),
+                            enabled: *enabled,
+                        },
+                    )
+                })
+                .collect();
             (
-                build_local_rows(&hub, &self.mods.get(), &loaded),
-                super::cur::installed_map(&hub),
+                build_local_rows_from_snapshot(&snapshot, &self.mods.get(), &loaded),
+                cur,
             )
         };
         let valid: BTreeSet<String> = rows
@@ -38,7 +53,7 @@ impl Ui {
             .map(|row| row.focus_key())
             .collect();
         let selection = self.batch_selection.get();
-        let pruned = super::batch::prune(&selection, &valid);
+        let pruned = prune_selection(&selection, &valid);
         if pruned != selection {
             self.batch_selection.set(pruned);
         }
@@ -80,27 +95,31 @@ impl Ui {
         } else {
             t!("notice.disabling", name = name)
         });
-        let hub = self.hub.clone();
+        let ctx = self.hub_snapshot();
+        let ts_packages = self.thunderstore_packages.get();
+        let loaded = self.loaded_guids();
+        let language = i18n::current_locale();
         let ui = self.clone();
         self.spawn_worker(async move {
             let result = blocking(move || {
-                let mut hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                hub.set_mod_enabled(&item, enabled)
-                    .map(|count| (count, hub.scan_mods(), hub.metadata().to_vec()))
+                ctx.set_mod_enabled(&item, enabled).map(|count| {
+                    (
+                        count,
+                        compute_mod_refresh(&ctx, &ts_packages, &loaded, language.as_str()),
+                    )
+                })
             })
             .await;
             match result {
-                Ok(Ok((count, Ok(mods), metadata))) => {
-                    ui.apply_scanned_mods(mods, &metadata);
+                Ok(Ok((count, Ok(snapshot)))) => {
+                    ui.apply_mod_refresh(snapshot);
                     ui.notice.set(if enabled {
                         t!("notice.enabled", name = name, count = count)
                     } else {
                         t!("notice.disabled", name = name, count = count)
                     });
                 }
-                Ok(Ok((_, Err(error), _))) => {
-                    ui.notice.set(t!("notice.scan_failed", error = error))
-                }
+                Ok(Ok((_, Err(error)))) => ui.notice.set(t!("notice.scan_failed", error = error)),
                 Ok(Err(HubError::EnableConfirmation(plan))) => ui.preview_enable(*plan),
                 Ok(Err(error)) => ui.notice.set(if enabled {
                     t!("notice.enable_failed", name = name, error = error)
@@ -163,25 +182,32 @@ impl Ui {
         } else {
             t!("notice.disabling_all")
         });
-        let hub = self.hub.clone();
+        let ctx = self.hub_snapshot();
+        let ts_packages = self.thunderstore_packages.get();
+        let loaded = self.loaded_guids();
+        let language = i18n::current_locale();
         let ui = self.clone();
         self.spawn_worker(async move {
             let result = blocking(move || {
-                let mut hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                 match scope {
                     ToggleScope::Selected(entries) => {
-                        hub.set_selected_mods_enabled(&entries, enabled)
+                        ctx.set_selected_mods_enabled(&entries, enabled)
                     }
-                    ToggleScope::All => hub.set_all_mods_enabled(enabled),
-                    ToggleScope::Confirmed(plan) => hub.confirm_enable(&plan),
+                    ToggleScope::All => ctx.set_all_mods_enabled(enabled),
+                    ToggleScope::Confirmed(plan) => ctx.confirm_enable(&plan),
                 }
-                .map(|count| (count, hub.scan_mods(), hub.metadata().to_vec()))
+                .map(|count| {
+                    (
+                        count,
+                        compute_mod_refresh(&ctx, &ts_packages, &loaded, language.as_str()),
+                    )
+                })
             })
             .await;
             ui.bulk_busy.set(false);
             match result {
-                Ok(Ok((count, Ok(mods), metadata))) => {
-                    ui.apply_scanned_mods(mods, &metadata);
+                Ok(Ok((count, Ok(snapshot)))) => {
+                    ui.apply_mod_refresh(snapshot);
                     ui.notice.set(if selected {
                         t!("local.changed", count = count)
                     } else if enabled {
@@ -190,9 +216,7 @@ impl Ui {
                         t!("notice.disabled_all", count = count)
                     });
                 }
-                Ok(Ok((_, Err(error), _))) => {
-                    ui.notice.set(t!("notice.scan_failed", error = error))
-                }
+                Ok(Ok((_, Err(error)))) => ui.notice.set(t!("notice.scan_failed", error = error)),
                 Ok(Err(HubError::EnableConfirmation(plan))) => ui.preview_enable(*plan),
                 Ok(Err(error)) => ui.notice.set(if selected {
                     t!("notice.selected_failed", error = error)
@@ -209,11 +233,7 @@ impl Ui {
     }
 
     pub fn install_preparing(&self) -> bool {
-        self.local_import_busy.get()
-            || self.update_busy.get().is_some()
-            || self.remote_busy.get().is_some()
-            || self.apply_running.get()
-            || self.batch_progress.get().is_some()
+        self.local_import_busy.get() || self.remote_busy.get().is_some() || self.apply_running.get()
     }
 
     pub fn mod_files_busy(&self) -> bool {
@@ -226,17 +246,12 @@ impl Ui {
     }
 
     pub fn update_source(&self, key: String) {
-        if self.update_busy.get().is_some() {
-            self.notice.set(t!("notice.update_preparing"));
-            return;
-        }
         if self.pending_install.get().is_some() {
             self.notice.set(t!("notice.pending_first"));
             return;
         }
         if self.remote_busy.get().is_some()
             || self.apply_running.get()
-            || self.batch_progress.get().is_some()
             || self.dependency_prompt.get().is_some()
             || self.profiles.is_busy()
         {
@@ -263,40 +278,9 @@ impl Ui {
             }
             return;
         }
-        let Some(nexus_id) = item.metadata_id.clone() else {
-            return;
-        };
-        let name = item.name.clone();
-        self.update_busy.set(Some(key));
-        self.notice.set(t!("notice.preparing_update", name = name));
-        let hub = self.hub.clone();
-        let ui = self.clone();
-        self.spawn_worker(async move {
-            let result = blocking(move || {
-                let hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                prepare_update(&hub, &item, &nexus_id)
-            })
-            .await;
-            match result {
-                Ok(Ok(RemoteAttempt::Ready(pending))) => {
-                    let name = pending.mod_name.clone();
-                    let files = pending.package.files.len();
-                    if accept_pending(&ui, *pending) {
-                        ui.notice
-                            .set(t!("notice.update_ready", name = name, files = files));
-                    }
-                }
-                Ok(Ok(RemoteAttempt::Blocked(issues))) => {
-                    ui.dependency_prompt.set(Some(DependencyPrompt { issues }));
-                    ui.notice.set(t!("dependency.blocked"));
-                }
-                Ok(Err(error)) => ui.notice.set(t!("notice.update_failed", error = error)),
-                Err(error) => ui
-                    .notice
-                    .set(t!("notice.update_worker_stopped", error = error)),
-            }
-            ui.update_busy.set(None);
-        });
+        if let Some(nexus_id) = item.metadata_id {
+            self.open_nexus_download(nexus_id);
+        }
     }
 
     pub fn launch_game(&self) {
@@ -351,5 +335,21 @@ impl Ui {
             }
             None => self.notice.set(t!("notice.game_not_found")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pruning_drops_stale_keys() {
+        let selection: BTreeSet<String> =
+            ["a", "b", "c"].iter().map(|key| key.to_string()).collect();
+        let valid: BTreeSet<String> = ["b", "c", "d"].iter().map(|key| key.to_string()).collect();
+        let pruned = prune_selection(&selection, &valid);
+        assert_eq!(pruned.len(), 2);
+        assert!(pruned.contains("b"));
+        assert!(pruned.contains("c"));
     }
 }

@@ -13,7 +13,7 @@ use cuprum_core::cur::{CurSourceConfig, PackageKind, RepoCatalog, RepoSummary};
 use nsh_core::prelude::*;
 
 use crate::app_state::{CATALOGUE_PAGE_SIZE, CurInstalled, CurSourceKey, Ui, catalogue_page_count};
-use crate::components::{rise_in, scaled};
+use crate::components::scaled;
 use crate::pages::mod_browser::{compact_browser, layout};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -161,6 +161,13 @@ impl CurPageState {
                     .collect()
             })
         });
+        let selection = layout::DetailSelection::new();
+        effect(move || {
+            selection.focus.set_order(
+                page_rows.with(|rows| rows.iter().map(|(_, summary)| summary.id.clone()).collect()),
+                false,
+            )
+        });
         Self {
             selected_source,
             active_config,
@@ -172,7 +179,7 @@ impl CurPageState {
             requested_page,
             scroll_offset: signal(0.0),
             help_open: signal(false),
-            selection: layout::DetailSelection::new(),
+            selection,
             compact,
             wide,
             catalog,
@@ -357,7 +364,6 @@ pub fn cur(ui: &Ui) -> impl IntoElement {
         })
         .p(scaled(&z, 12.0))
         .gap(scaled(&z, 8.0))
-        .bind_motion(&rise_in())
         .child(when(
             move || {
                 !state.compact.get() && (state.wide.get() || state.selection.current().is_none())

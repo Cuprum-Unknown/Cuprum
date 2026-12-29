@@ -29,6 +29,15 @@ impl Hub {
             .active_snapshot(&installation, verify)?)
     }
 
+    pub(super) fn active_runtime_lightweight(&self) -> Result<Option<(String, Profile)>, HubError> {
+        let Some(installation) = self.v2_installation()? else {
+            return Ok(None);
+        };
+        Ok(self
+            .profile_catalog()
+            .active_snapshot_lightweight(&installation)?)
+    }
+
     pub fn desktop_profiles(&self) -> Result<Vec<Profile>, HubError> {
         let active = self.active_runtime(false)?.map(|(_, profile)| profile);
         let mut profiles: Vec<_> = self

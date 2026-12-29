@@ -1,9 +1,76 @@
 //! Resolves explicit package providers and verifies cached payload equivalence.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use super::{DependencyState, Hub, Profile, profiles};
 use crate::{mods, paths, store};
+
+/// Per-solve cache avoiding repeated full directory scans, DLL parses, and runtime hashes.
+#[derive(Default)]
+pub(super) struct LocalDepCache {
+    dlls: Option<Vec<(PathBuf, Option<mods::DllEvidence>)>>,
+    scanned: Option<Vec<mods::InstalledMod>>,
+    entry_targets: Option<Vec<Option<PathBuf>>>,
+    verified_active: Option<Option<Profile>>,
+}
+
+impl LocalDepCache {
+    fn entry_targets<'a>(
+        &'a mut self,
+        hub: &Hub,
+        profile: &Profile,
+        plugins: &Path,
+    ) -> &'a [Option<PathBuf>] {
+        self.entry_targets.get_or_insert_with(|| {
+            profile
+                .entries
+                .iter()
+                .map(|entry| profiles::entry_target(entry, &hub.store, plugins))
+                .collect()
+        })
+    }
+
+    fn dlls<'a>(&'a mut self, plugins: &Path) -> &'a [(PathBuf, Option<mods::DllEvidence>)] {
+        self.dlls.get_or_insert_with(|| {
+            mods::collect_dlls(plugins)
+                .into_iter()
+                .map(|path| {
+                    let evidence = mods::read_dll_evidence(&path);
+                    (path, evidence)
+                })
+                .collect()
+        })
+    }
+
+    fn scanned<'a>(&'a mut self, hub: &Hub) -> Option<&'a [mods::InstalledMod]> {
+        if self.scanned.is_none() {
+            self.scanned = hub.scan_mods().ok();
+        }
+        self.scanned.as_deref()
+    }
+
+    fn entry_deployed(&mut self, hub: &Hub, entry: &profiles::ProfileEntry) -> bool {
+        if !entry.enabled {
+            return false;
+        }
+        let active = self.verified_active.get_or_insert_with(|| {
+            hub.active_runtime(true)
+                .ok()
+                .flatten()
+                .map(|(_, profile)| profile)
+        });
+        active
+            .as_ref()
+            .is_some_and(|profile| profile.entries.iter().any(|candidate| candidate == entry))
+    }
+
+    pub(super) fn seed_verified(&mut self, verified: Option<&Profile>) {
+        if let Some(profile) = verified {
+            self.verified_active = Some(Some(profile.clone()));
+        }
+    }
+}
 
 impl Hub {
     pub(super) fn local_thunderstore_dependency(
@@ -13,14 +80,27 @@ impl Hub {
         profile: &Profile,
         plugins: &Path,
     ) -> Option<DependencyState> {
+        let mut cache = LocalDepCache::default();
+        self.local_thunderstore_dependency_with(package, version, profile, plugins, &mut cache)
+    }
+
+    pub(super) fn local_thunderstore_dependency_with(
+        &self,
+        package: &str,
+        version: &str,
+        profile: &Profile,
+        plugins: &Path,
+        cache: &mut LocalDepCache,
+    ) -> Option<DependencyState> {
         let Some(identity) = self.catalogs.identities.get(package) else {
-            return self.cached_provider(package, version, profile, plugins);
+            return self.cached_provider_with(package, version, profile, plugins, cache);
         };
         let mut disabled = Vec::new();
         let mut candidates = Vec::new();
         let mut unverified_deployment = Vec::new();
-        for path in mods::collect_dlls(plugins) {
-            let evidence = mods::read_dll_evidence(&path);
+        let targets: Vec<Option<PathBuf>> = cache.entry_targets(self, profile, plugins).to_vec();
+        let dlls: Vec<(PathBuf, Option<mods::DllEvidence>)> = cache.dlls(plugins).to_vec();
+        for (path, evidence) in dlls {
             let plugin_version = evidence.as_ref().filter(|dll| {
                 dll.plugin_guid
                     .as_deref()
@@ -36,15 +116,16 @@ impl Hub {
             if plugin_version.is_none() && !named {
                 continue;
             }
-            let managed = profile.entries.iter().find(|entry| {
-                profiles::entry_target(entry, &self.store, plugins).is_some_and(|target| {
-                    paths::same_target(&path, &target) || path.starts_with(&target)
-                })
+            let managed = profile.entries.iter().zip(&targets).find_map(|(entry, t)| {
+                t.as_ref()
+                    .is_some_and(|target| {
+                        paths::same_target(&path, target) || path.starts_with(target)
+                    })
+                    .then_some(entry)
             });
             if mods::is_disabled_path(&path) || managed.is_some_and(|entry| !entry.enabled) {
                 disabled.push(path);
-            } else if managed.is_some_and(|entry| !self.thunderstore_entry_deployed(entry, plugins))
-            {
+            } else if managed.is_some_and(|entry| !cache.entry_deployed(self, entry)) {
                 unverified_deployment.push(path);
             } else {
                 candidates.push((
@@ -69,7 +150,7 @@ impl Hub {
                 Some(self.identify_local_dependency(package, path, version, plugins))
             }
             [(path, Some(installed))] => self
-                .cached_provider(package, version, profile, plugins)
+                .cached_provider_with(package, version, profile, plugins, cache)
                 .or_else(|| {
                     Some(conflict(
                         &format!("Provider plugin version {installed} does not match {version}"),
@@ -87,12 +168,13 @@ impl Hub {
         }
     }
 
-    fn cached_provider(
+    fn cached_provider_with(
         &self,
         package: &str,
         version: &str,
         profile: &Profile,
         plugins: &Path,
+        cache: &mut LocalDepCache,
     ) -> Option<DependencyState> {
         let mod_id = format!("thunderstore.{}", package.to_ascii_lowercase());
         let manifest = self.store.read_entry(&mod_id, version)?;
@@ -108,34 +190,41 @@ impl Hub {
             .files
             .iter()
             .find(|file| crate::install::is_dll_file(Path::new(&file.path)))?;
+        let targets: Vec<Option<PathBuf>> = cache.entry_targets(self, profile, plugins).to_vec();
+        let scanned_roots: Vec<PathBuf> = cache
+            .scanned(self)?
+            .iter()
+            .filter(|item| !item.disabled && item.source_path.starts_with(plugins))
+            .map(|item| item.source_path.clone())
+            .collect();
         let mut found = Vec::new();
-        for item in self
-            .scan_mods()
-            .ok()?
-            .into_iter()
-            .filter(|item| !item.disabled)
-        {
-            let root = &item.source_path;
-            if !root.starts_with(plugins) {
-                continue;
+        let mut target_index: BTreeMap<&Path, &profiles::ProfileEntry> = BTreeMap::new();
+        for (entry, target) in profile.entries.iter().zip(&targets) {
+            if let Some(target) = target.as_deref() {
+                target_index.insert(target, entry);
             }
-            let managed = profile.entries.iter().find(|entry| {
-                profiles::entry_target(entry, &self.store, plugins)
-                    .is_some_and(|target| paths::same_target(root, &target))
+        }
+        for root in scanned_roots {
+            let managed = target_index.get(root.as_path()).copied().or_else(|| {
+                profile.entries.iter().zip(&targets).find_map(|(entry, t)| {
+                    t.as_ref()
+                        .is_some_and(|target| paths::same_target(&root, target))
+                        .then_some(entry)
+                })
             });
-            if managed.is_some_and(|entry| !self.thunderstore_entry_deployed(entry, plugins)) {
+            if managed.is_some_and(|entry| !cache.entry_deployed(self, entry)) {
                 continue;
             }
             let path = if root.is_file() {
                 if manifest.files.len() != 1
                     || root.file_name() != Path::new(&dll.path).file_name()
-                    || store::hash_file(root).ok().as_ref() != Some(&dll.sha256)
+                    || store::hash_file(&root).ok().as_ref() != Some(&dll.sha256)
                 {
                     continue;
                 }
-                root.clone()
+                root
             } else {
-                if store::verify_payload(root, &manifest).is_err() {
+                if store::verify_payload(&root, &manifest).is_err() {
                     continue;
                 }
                 root.join(&dll.path)

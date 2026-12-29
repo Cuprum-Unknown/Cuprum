@@ -40,7 +40,67 @@ impl LocalTarget {
     }
 }
 
+/// Single-pass active profile metadata used by UI row builders without repeated disk reads.
+#[derive(Debug, Clone, Default)]
+pub struct LocalModSnapshot {
+    pub managed_paths: std::collections::BTreeSet<PathBuf>,
+    pub legacy_github_paths: std::collections::BTreeSet<PathBuf>,
+    pub targets: std::collections::BTreeMap<PathBuf, LocalTarget>,
+    pub cur_installed: std::collections::BTreeMap<String, (String, bool)>,
+    pub thunderstore_installed: Vec<(String, String)>,
+}
+
 impl Hub {
+    pub fn local_mod_snapshot(&self) -> LocalModSnapshot {
+        let mut snapshot = LocalModSnapshot::default();
+        let Some((_, profile)) = self.active_profile() else {
+            return snapshot;
+        };
+        let plugins = self.plugins_dir().ok();
+        let mut seen_targets = std::collections::BTreeSet::new();
+        for entry in profile.entries {
+            if let Some(source) = entry.source.as_deref() {
+                if source.starts_with(crate::cur::PREFIX) {
+                    snapshot
+                        .cur_installed
+                        .insert(source.to_owned(), (entry.version.clone(), entry.enabled));
+                } else if let Some(ts_id) = source.strip_prefix(crate::thunderstore::SOURCE_PREFIX)
+                {
+                    snapshot
+                        .thunderstore_installed
+                        .push((ts_id.to_owned(), entry.version.clone()));
+                }
+            }
+            let Some(plugins) = plugins.as_deref() else {
+                continue;
+            };
+            let Some(path) = profiles::entry_target(&entry, &self.store, plugins) else {
+                continue;
+            };
+            snapshot.managed_paths.insert(path.clone());
+            if entry
+                .source
+                .as_deref()
+                .is_some_and(|source| source.starts_with("github:"))
+            {
+                snapshot.legacy_github_paths.insert(path.clone());
+            }
+            if !seen_targets.insert(path.clone()) || protected_runtime_entry(&entry) {
+                snapshot.targets.remove(&path);
+                continue;
+            }
+            snapshot.targets.insert(
+                path.clone(),
+                LocalTarget {
+                    path,
+                    entry,
+                    profile_id: profile.id.clone(),
+                },
+            );
+        }
+        snapshot
+    }
+
     pub fn local_targets(&self) -> std::collections::BTreeMap<PathBuf, LocalTarget> {
         let mut targets = std::collections::BTreeMap::new();
         let (Some((_, profile)), Ok(plugins)) = (self.active_profile(), self.plugins_dir()) else {
@@ -99,7 +159,7 @@ impl Hub {
     }
 
     pub fn set_selected_mods_enabled(
-        &mut self,
+        &self,
         selected: &[LocalTarget],
         enabled: bool,
     ) -> Result<usize, HubError> {
@@ -132,9 +192,15 @@ impl Hub {
     pub fn scan_mods(&self) -> Result<Vec<InstalledMod>, HubError> {
         let game = self.game_folder().ok_or(HubError::NoGameFolder)?;
         let root = paths::game_paths(&game)?;
-        let plugins = self.v2_plugins()?.or_else(|| mods::find_plugins_dir(&root));
-        let Some(plugins) = plugins else {
-            return Ok(Vec::new());
+        let active_runtime = self.active_runtime_with_plugins()?;
+        let (plugins, active_profile) = match active_runtime {
+            Some((plugins, profile)) => (plugins, Some(profile)),
+            None => {
+                let Some(plugins) = mods::find_plugins_dir(&root) else {
+                    return Ok(Vec::new());
+                };
+                (plugins, None)
+            }
         };
         let mut mods = mods::scan(
             &plugins,
@@ -142,10 +208,12 @@ impl Hub {
             &self.catalogs,
             &self.settings.ignored_dependency_names,
         )?;
-        self.apply_profile_identity(&plugins, &mut mods);
-        let disabled = self.disabled_profile_mods(&plugins, &mods);
-        mods.extend(disabled);
-        self.annotate_thunderstore_versions(&plugins, &mut mods);
+        if let Some(profile) = active_profile.as_ref() {
+            self.apply_profile_identity_with(&plugins, profile, &mut mods);
+            let disabled = self.disabled_profile_mods_with(&plugins, profile, &mods);
+            mods.extend(disabled);
+            self.annotate_thunderstore_versions_with(&plugins, profile, &mut mods);
+        }
         mods::annotate(
             &mut mods,
             &self.catalogs,
@@ -158,6 +226,25 @@ impl Hub {
         Ok(mods)
     }
 
+    fn active_runtime_with_plugins(
+        &self,
+    ) -> Result<Option<(PathBuf, profiles::Profile)>, HubError> {
+        let Some(installation) = self.v2_installation()? else {
+            return Ok(None);
+        };
+        let catalog = self.profile_catalog();
+        let Some(launch) = catalog.selected_launch(&installation)? else {
+            return Ok(None);
+        };
+        let loader = launch
+            .preloader
+            .ancestors()
+            .nth(2)
+            .ok_or(ProfileError::PlanChanged)?;
+        let (_, _, profile) = catalog.snapshot_for_launch(&launch, false)?;
+        Ok(Some((loader.join("plugins"), profile)))
+    }
+
     pub fn managed_mod_status(&self, mods: &[InstalledMod]) -> Vec<bool> {
         let targets: std::collections::BTreeSet<_> = self.profile_targets().into_iter().collect();
         mods.iter()
@@ -165,11 +252,7 @@ impl Hub {
             .collect()
     }
 
-    pub fn set_mod_enabled(
-        &mut self,
-        item: &InstalledMod,
-        enabled: bool,
-    ) -> Result<usize, HubError> {
+    pub fn set_mod_enabled(&self, item: &InstalledMod, enabled: bool) -> Result<usize, HubError> {
         self.require_generation_deployment()?;
         let (_, mut profile, index) = self
             .profile_entry_index(&item.source_path)
@@ -186,7 +269,7 @@ impl Hub {
         Ok(1)
     }
 
-    pub fn set_all_mods_enabled(&mut self, enabled: bool) -> Result<usize, HubError> {
+    pub fn set_all_mods_enabled(&self, enabled: bool) -> Result<usize, HubError> {
         self.require_generation_deployment()?;
         let (_, mut profile) = self.active_profile().ok_or(HubError::ManagedByProfile)?;
         let previous = profile.clone();
@@ -207,14 +290,12 @@ impl Hub {
         Ok(count)
     }
 
-    pub(super) fn disabled_profile_mods(
+    pub(super) fn disabled_profile_mods_with(
         &self,
         plugins: &Path,
+        profile: &profiles::Profile,
         scanned: &[InstalledMod],
     ) -> Vec<InstalledMod> {
-        let Some((_, profile)) = self.active_profile() else {
-            return Vec::new();
-        };
         let mut added = Vec::new();
         for entry in profile.entries.iter().filter(|entry| !entry.enabled) {
             let Some(payload) = self.store.resolve(&entry.mod_id, &entry.version) else {
@@ -237,10 +318,12 @@ impl Hub {
         added
     }
 
-    pub(super) fn apply_profile_identity(&self, plugins: &Path, mods: &mut [InstalledMod]) {
-        let Some((_, profile)) = self.active_profile() else {
-            return;
-        };
+    pub(super) fn apply_profile_identity_with(
+        &self,
+        plugins: &Path,
+        profile: &profiles::Profile,
+        mods: &mut [InstalledMod],
+    ) {
         for entry in profile.entries.iter().filter(|entry| entry.enabled) {
             let Some(source) = self.source_entry_for(entry) else {
                 continue;

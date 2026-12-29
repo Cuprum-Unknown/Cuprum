@@ -64,7 +64,7 @@ package-linux:
     nsh package --target linux --out dist/linux
     install -m 0644 LICENSE README.md README.zh-CN.md dist/linux/Cuprum/
     mkdir -p dist/linux/Cuprum/docs/third-party
-    install -m 0644 docs/archive/ARCHITECTURE.md docs/FEATURES.md docs/archive/HANDOVER.md dist/linux/Cuprum/docs/
+    install -m 0644 docs/FEATURES.md dist/linux/Cuprum/docs/
     install -m 0644 docs/third-party/terracotta.md dist/linux/Cuprum/docs/third-party/
     rm -f dist/linux/Cuprum.tar.gz
     tar -czf dist/linux/Cuprum.tar.gz -C dist/linux Cuprum

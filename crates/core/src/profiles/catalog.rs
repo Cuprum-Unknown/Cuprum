@@ -145,6 +145,13 @@ pub(crate) struct InstallationRuntimes {
     pub(crate) orphaned: Vec<PathBuf>,
 }
 
+#[derive(Clone, Copy)]
+enum SnapshotVerify {
+    None,
+    Lightweight,
+    Full,
+}
+
 #[derive(Debug)]
 pub struct ProfileCatalog {
     app_data: PathBuf,
@@ -363,10 +370,35 @@ impl ProfileCatalog {
         Ok(Some((id, profile)))
     }
 
+    pub(crate) fn active_snapshot_lightweight(
+        &self,
+        installation: &str,
+    ) -> Result<Option<(String, Profile)>, ProfileError> {
+        let Some(launch) = self.selected_launch(installation)? else {
+            return Ok(None);
+        };
+        let (id, _, profile) =
+            self.snapshot_for_launch_mode(&launch, SnapshotVerify::Lightweight)?;
+        Ok(Some((id, profile)))
+    }
+
     pub(crate) fn snapshot_for_launch(
         &self,
         launch: &DoorstopLaunch,
         verify: bool,
+    ) -> Result<(String, super::generations::Generation, Profile), ProfileError> {
+        let mode = if verify {
+            SnapshotVerify::Full
+        } else {
+            SnapshotVerify::None
+        };
+        self.snapshot_for_launch_mode(launch, mode)
+    }
+
+    fn snapshot_for_launch_mode(
+        &self,
+        launch: &DoorstopLaunch,
+        verify: SnapshotVerify,
     ) -> Result<(String, super::generations::Generation, Profile), ProfileError> {
         let root = launch
             .preloader
@@ -378,7 +410,11 @@ impl ProfileCatalog {
             .and_then(|name| name.to_str())
             .filter(|id| valid_id(id, "runtime"))
             .ok_or_else(|| invalid(root, "invalid runtime ID"))?;
-        let generation = runtime_image::snapshot(root, verify)?;
+        let generation = match verify {
+            SnapshotVerify::None => runtime_image::snapshot(root, false)?,
+            SnapshotVerify::Lightweight => runtime_image::snapshot_lightweight(root)?,
+            SnapshotVerify::Full => runtime_image::snapshot(root, true)?,
+        };
         let mut profile = generation.profile().clone();
         let parent = root
             .parent()

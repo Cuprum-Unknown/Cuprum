@@ -176,12 +176,6 @@ impl DependencyCatalog {
         result.sort_by_key(|requirement| requirement.name.to_lowercase());
         result
     }
-
-    pub fn has_entry_for_any(&self, mod_names: &[&str]) -> bool {
-        mod_names
-            .iter()
-            .any(|name| self.requirements.contains_key(&normalize_key(name)))
-    }
 }
 
 impl IncompatibilityCatalog {
@@ -308,8 +302,6 @@ mod tests {
         assert_eq!(requirements[1].name, "ScavLib API");
         assert_eq!(requirements[1].minimum_version.as_deref(), Some("0.3"));
         assert_eq!(requirements[2].display_label(), "ScavLib API");
-        assert!(catalogs.dependencies.has_entry_for_any(&["full save"]));
-        assert!(!catalogs.dependencies.has_entry_for_any(&["Save"]));
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -396,8 +388,8 @@ mod tests {
         )
         .unwrap();
         let catalogs = Catalogs::load(&dir);
-        assert!(catalogs.dependencies.has_entry_for_any(&["New"]));
-        assert!(!catalogs.dependencies.has_entry_for_any(&["Old"]));
+        assert!(!catalogs.dependencies.requirements_for(&["New"]).is_empty());
+        assert!(catalogs.dependencies.requirements_for(&["Old"]).is_empty());
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -406,7 +398,12 @@ mod tests {
         let dir = temp_dir("catalogs-missing");
         let catalogs = Catalogs::load(&dir);
         assert!(catalogs.errors.is_empty());
-        assert!(!catalogs.dependencies.has_entry_for_any(&["Anything"]));
+        assert!(
+            catalogs
+                .dependencies
+                .requirements_for(&["Anything"])
+                .is_empty()
+        );
         assert!(
             catalogs
                 .incompatibilities
@@ -424,7 +421,12 @@ mod tests {
         assert_eq!(catalogs.errors.len(), 1);
         let message = catalogs.errors[0].to_string();
         assert!(message.contains("DependencyCatalog.json"));
-        assert!(!catalogs.dependencies.has_entry_for_any(&["Anything"]));
+        assert!(
+            catalogs
+                .dependencies
+                .requirements_for(&["Anything"])
+                .is_empty()
+        );
         let _ = fs::remove_dir_all(dir);
     }
 }

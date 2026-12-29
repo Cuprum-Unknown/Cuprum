@@ -128,6 +128,10 @@ pub fn is_inside(candidate: &Path, container: &Path) -> bool {
         .all(|(a, b)| same_component(a, b))
 }
 
+pub fn has_game_executable(root: &Path) -> bool {
+    find_child(root, "CasualtiesUnknown.exe").is_some()
+}
+
 pub fn game_paths(selected: &Path) -> Result<PathBuf, PathError> {
     let selected = std::path::absolute(selected).map_err(|source| PathError::Io {
         path: selected.to_path_buf(),
@@ -263,6 +267,9 @@ mod tests {
         let root = dir.join("Casualties Unknown");
         fs::create_dir_all(&root).unwrap();
         assert_eq!(game_paths(&root).unwrap(), root);
+        assert!(!has_game_executable(&root));
+        fs::write(root.join("casualtiesunknown.exe"), b"MZ").unwrap();
+        assert!(has_game_executable(&root));
         let _ = fs::remove_dir_all(dir);
     }
 

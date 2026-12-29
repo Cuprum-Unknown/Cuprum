@@ -1,4 +1,4 @@
-//! Encrypted local storage for the API credentials used by Cuprum.
+//! Encrypted local storage for credentials used by Cuprum.
 
 use std::fs;
 use std::io;
@@ -7,10 +7,6 @@ use std::path::{Path, PathBuf};
 use aes_gcm::aead::{AeadCore, AeadInPlace, KeyInit, OsRng};
 use aes_gcm::{Aes256Gcm, Nonce, Tag};
 
-const NEXUS_DATA_FILE: &str = "NexusApiKey.dat";
-const NEXUS_KEY_FILE: &str = "NexusApiKey.key";
-const GITHUB_DATA_FILE: &str = "GithubToken.dat";
-const GITHUB_KEY_FILE: &str = "GithubToken.key";
 const MAGIC: &[u8; 4] = b"CHK1";
 const NONCE_LEN: usize = 12;
 const TAG_LEN: usize = 16;
@@ -42,67 +38,36 @@ impl std::error::Error for KeyStoreError {
     }
 }
 
-pub struct NexusKeyStore {
+#[derive(Clone)]
+pub struct SecretStore {
     data_dir: PathBuf,
+    data_file: &'static str,
+    key_file: &'static str,
 }
 
-impl NexusKeyStore {
-    pub fn new(data_dir: PathBuf) -> Self {
-        Self { data_dir }
+impl SecretStore {
+    pub fn new(data_dir: PathBuf, data_file: &'static str, key_file: &'static str) -> Self {
+        Self {
+            data_dir,
+            data_file,
+            key_file,
+        }
     }
 
     pub fn data_path(&self) -> PathBuf {
-        self.data_dir.join(NEXUS_DATA_FILE)
+        self.data_dir.join(self.data_file)
     }
 
     pub fn key_path(&self) -> PathBuf {
-        self.data_dir.join(NEXUS_KEY_FILE)
+        self.data_dir.join(self.key_file)
     }
 
     pub fn load(&self) -> Option<String> {
         load_secret(&self.data_path(), &self.key_path())
     }
 
-    pub fn save(&self, key: &str) -> Result<(), KeyStoreError> {
-        save_secret(&self.data_dir, &self.data_path(), &self.key_path(), key)
-    }
-
-    pub fn clear(&self) -> Result<(), KeyStoreError> {
-        clear_secret([self.data_path(), self.key_path()])
-    }
-
-    pub fn is_configured(&self) -> bool {
-        self.load().is_some()
-    }
-
-    pub fn protection_note() -> &'static str {
-        PROTECTION_NOTE
-    }
-}
-
-pub struct GithubTokenStore {
-    data_dir: PathBuf,
-}
-
-impl GithubTokenStore {
-    pub fn new(data_dir: PathBuf) -> Self {
-        Self { data_dir }
-    }
-
-    pub fn data_path(&self) -> PathBuf {
-        self.data_dir.join(GITHUB_DATA_FILE)
-    }
-
-    pub fn key_path(&self) -> PathBuf {
-        self.data_dir.join(GITHUB_KEY_FILE)
-    }
-
-    pub fn load(&self) -> Option<String> {
-        load_secret(&self.data_path(), &self.key_path())
-    }
-
-    pub fn save(&self, token: &str) -> Result<(), KeyStoreError> {
-        save_secret(&self.data_dir, &self.data_path(), &self.key_path(), token)
+    pub fn save(&self, secret: &str) -> Result<(), KeyStoreError> {
+        save_secret(&self.data_dir, &self.data_path(), &self.key_path(), secret)
     }
 
     pub fn clear(&self) -> Result<(), KeyStoreError> {
@@ -219,10 +184,17 @@ mod tests {
     use super::*;
     use crate::test_support::temp_dir;
 
+    const TEST_DATA_FILE: &str = "TestSecret.dat";
+    const TEST_KEY_FILE: &str = "TestSecret.key";
+
+    fn store_in(directory: PathBuf) -> SecretStore {
+        SecretStore::new(directory, TEST_DATA_FILE, TEST_KEY_FILE)
+    }
+
     #[test]
-    fn round_trips_the_key_without_plaintext_on_disk() {
-        let directory = temp_dir("nexus-key-round-trip");
-        let store = NexusKeyStore::new(directory.clone());
+    fn round_trips_the_secret_without_plaintext_on_disk() {
+        let directory = temp_dir("secret-store-round-trip");
+        let store = store_in(directory.clone());
         store.save("  abc123  ").unwrap();
         assert_eq!(store.load().as_deref(), Some("abc123"));
         assert!(store.is_configured());
@@ -241,8 +213,8 @@ mod tests {
     #[test]
     fn restricts_the_directory_and_files() {
         use std::os::unix::fs::PermissionsExt;
-        let directory = temp_dir("nexus-key-permissions");
-        let store = NexusKeyStore::new(directory.join("data"));
+        let directory = temp_dir("secret-store-permissions");
+        let store = store_in(directory.join("data"));
         store.save("abc123").unwrap();
         let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&directory.join("data")), 0o700);
@@ -252,9 +224,9 @@ mod tests {
     }
 
     #[test]
-    fn clearing_removes_both_files_and_an_empty_key_clears() {
-        let directory = temp_dir("nexus-key-clear");
-        let store = NexusKeyStore::new(directory.clone());
+    fn clearing_removes_both_files_and_an_empty_secret_clears() {
+        let directory = temp_dir("secret-store-clear");
+        let store = store_in(directory.clone());
         store.save("abc123").unwrap();
         store.clear().unwrap();
         assert!(!store.data_path().exists());
@@ -267,9 +239,9 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_or_corrupt_envelope_loads_as_no_key() {
-        let directory = temp_dir("nexus-key-corrupt");
-        let store = NexusKeyStore::new(directory.clone());
+    fn a_missing_or_corrupt_envelope_loads_as_no_secret() {
+        let directory = temp_dir("secret-store-corrupt");
+        let store = store_in(directory.clone());
         assert_eq!(store.load(), None);
         store.save("abc123").unwrap();
         let data = store.data_path();
@@ -282,41 +254,12 @@ mod tests {
     }
 
     #[test]
-    fn a_wrong_key_file_loads_as_no_key() {
-        let directory = temp_dir("nexus-key-wrong-key");
-        let store = NexusKeyStore::new(directory.clone());
+    fn a_wrong_key_file_loads_as_no_secret() {
+        let directory = temp_dir("secret-store-wrong-key");
+        let store = store_in(directory.clone());
         store.save("abc123").unwrap();
         fs::write(store.key_path(), [0_u8; KEY_LEN]).unwrap();
         assert_eq!(store.load(), None);
-        fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[test]
-    fn the_github_token_store_uses_its_own_files() {
-        let directory = temp_dir("github-token-round-trip");
-        let nexus = NexusKeyStore::new(directory.clone());
-        let github = GithubTokenStore::new(directory.clone());
-        github.save("ghp_example").unwrap();
-        assert_eq!(github.load().as_deref(), Some("ghp_example"));
-        assert_eq!(github.data_path().file_name().unwrap(), GITHUB_DATA_FILE);
-        assert_eq!(github.key_path().file_name().unwrap(), GITHUB_KEY_FILE);
-        assert_eq!(nexus.load(), None);
-        assert!(!nexus.data_path().exists());
-        fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[test]
-    fn two_stores_in_one_directory_keep_separate_secrets() {
-        let directory = temp_dir("github-token-separate");
-        let nexus = NexusKeyStore::new(directory.clone());
-        let github = GithubTokenStore::new(directory.clone());
-        nexus.save("nexus-key").unwrap();
-        github.save("github-token").unwrap();
-        assert_eq!(nexus.load().as_deref(), Some("nexus-key"));
-        assert_eq!(github.load().as_deref(), Some("github-token"));
-        github.clear().unwrap();
-        assert_eq!(github.load(), None);
-        assert_eq!(nexus.load().as_deref(), Some("nexus-key"));
         fs::remove_dir_all(directory).unwrap();
     }
 }

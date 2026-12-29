@@ -373,7 +373,6 @@ mod tests {
             page_url: None,
             adult,
             has_page: false,
-            download_id: None,
             status,
             installed_version: None,
         }

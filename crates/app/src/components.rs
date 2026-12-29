@@ -1,7 +1,8 @@
-//! Shared pixel controls, typography and motion.
+//! Shared pixel controls, typography, shaders and scrollbars.
 mod clipboard;
 mod fx;
 mod markdown;
+pub(crate) mod shaders;
 pub(crate) use markdown::markdown;
 mod widgets;
 
@@ -25,9 +26,10 @@ pub(crate) fn install_scrollbars(zoom: nsh_core::prelude::Signal<u8>) {
 }
 
 pub(crate) use clipboard::copy_button;
-pub(crate) use fx::{PRESS_SHIFT, STATE_MS, states};
+pub(crate) use fx::PRESS_SHIFT;
 pub(crate) use widgets::{
-    ChoiceStyle, PIXEL_FONT, action_menu, action_menu_item, button, check_cell, choice_button,
-    confirmation_dialog, danger_button, fade_in, focus_ring, meter, panel, pix, pix_c, pixel_icon,
-    primary_button, rise_in, scaled, spinner, styled_choice, text_input, wrap_row,
+    ChoiceStyle, PIXEL_FONT, action_menu, action_menu_item, border_w, button, check_cell,
+    choice_button, confirmation_dialog, danger_button, focus_ring, meter, panel, pix, pix_c,
+    pixel_icon, pixel_icon_16, primary_button, scaled, spinner, styled_choice, text_input,
+    wrap_row,
 };

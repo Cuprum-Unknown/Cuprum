@@ -2,7 +2,7 @@
 
 Thunderstore 以完整的 `namespace-name` 标识包。同名不触发替换或迁移，部署检查插件 BepInEx GUID 冲突。浏览默认隐藏 `is_deprecated = true` 的包，可勾选显示。已安装页对弃用包独立显示警告，禁用和移除仍可用。弃用状态不影响依赖解析。 旧缓存没有该字段时先按未标记处理，刷新后更新。
 
-已安装列表在一次扫描内共享一次完整部署校验，校验失败的已启用项仍显示未知状态。联合安装的版本例外见[事务规则](../transactions/overview.md)，「查找兼容版本」仍只接受严格解。
+已安装列表在一次扫描内共享一次轻量部署校验（核对活动运行目录清单、目录结构、非链接普通文件与文件大小），校验失败的已启用项仍显示未知状态；变更事务、切档、回滚与存储清理继续执行完整内容校验。Hub 按文件元数据在内存中缓存已解析的 `Cache/Thunderstore/packages.json`，避免重复读取解析整表 JSON。联合安装的版本例外见[事务规则](../transactions/overview.md)，「查找兼容版本」仍只接受严格解。
 
 模组浏览的 Thunderstore 页签使用 Thunderstore 的 Casualties: Unknown 社区 v1 `package-listing-index`。索引列出 gzip JSON 分块的地址。客户端校验 HTTPS、已知 Thunderstore 域名与 `blob-storage/sha256` 对象目录。对象名以 SHA-256 开头、以 `.blob` 结尾，中间的存储后缀可变。非法地址只报告块序号、域名及原因。核心沿用现有 HTTP 限时、限量和下载进度，并限制分块数量和解压大小。
 
@@ -32,7 +32,7 @@ ZIP 下载要求实际大小与目录一致，沿用安全解包、根清单与�
 
 `BepInEx-BepInExPack-5.4.2305` 由游戏目录里的运行时满足。此包对应 BepInEx 5.4.23.5，要求完整的 Mono BepInEx 5，按 DLL 的四段装配版本判断是否达到下限。准备与确认安装时都会重新检测，BepInEx 本体继续由独立入口管理。[Thunderstore 的版本说明](https://thunderstore.io/c/casualties-unknown/p/BepInEx/BepInExPack/v/5.4.2305)。
 
-准备下载前，`preview_thunderstore_transaction` 读取目录快照和当前档案，通过统一求解器解析精确版本与依赖。本地提供者检查只为求解和安装复核提供证据。无解时任务中心展示版本要求和冲突点。解析阶段检测到的互斥来自候选约束，归档展开后发现的重复插件来自实际 GUID 证据。确认后复核求解计划及归档，构建并验证完整运行快照后才切换部署。用户取消、过期预览、刷新目录失败各有对应状态。
+准备下载前，`preview_thunderstore_transaction` 读取目录快照和当前档案，仅对请求包及当前档案可达依赖集合检查外部提供者，通过统一求解器解析精确版本与依赖。本地提供者检查只为求解和安装复核提供证据。无解时任务中心展示版本要求和冲突点。解析阶段检测到的互斥来自候选约束，归档展开后发现的重复插件来自实际 GUID 证据。确认后复核求解计划及归档，构建并验证完整运行快照后才切换部署。用户取消、过期预览、刷新目录失败各有对应状态。
 约定来源：[Thunderstore 服务端](https://github.com/thunderstore-io/Thunderstore) · [包格式](https://wiki.thunderstore.io/mods/creating-a-package) · [BepInEx 目录](https://wiki.thunderstore.io/mods/packaging-your-mods)。
 
 模组浏览默认展示 Thunderstore，页内可切换到 Nexus。Cuprum 可把已部署的 CUCoreLib 识别为 `Jimmyking-CUCoreLib` 的本地提供者。匹配使用 DLL 中的 BepInEx GUID `net.cucorelib` 与插件版本，其中上游源码的 `1.1` 对应包版本 `1.1.0`。若 Store 已有同版本 Thunderstore 包，Cuprum 先校验 Store，再按完整部署文件清单和 SHA-256 比对本地内容。一致时可直接复用。仅 GUID 与插件版本吻合时，任务中心显示候选版本和路径，玩家须明确确认复用。确认绑定本次计划中的 DLL SHA-256。旧版中断记录里的本地路径须在续装时重新确认。版本不一致、无法确认身份或部署、以及同时检测到多个启用候选时报告路径。确认与续装时重新检查。

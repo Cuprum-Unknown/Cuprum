@@ -102,11 +102,26 @@ FunctionEnd
 
 !macro CheckRunningBody
   ${Do}
-    nsExec::ExecToStack '"$SYSDIR\tasklist.exe" /FI "IMAGENAME eq ${APP_EXE}" /NH'
+    nsExec::ExecToStack '"$SYSDIR\tasklist.exe" /FI "IMAGENAME eq ${APP_EXE}" /FO CSV /NH'
     Pop $0
     Pop $1
-    StrCpy $2 $1 10
-    StrCmp $2 "${APP_EXE}" 0 done
+    StrCpy $2 "$\"${APP_EXE}$\""
+    StrLen $3 $2
+    StrLen $4 $1
+    IntOp $4 $4 - $3
+    StrCpy $5 0
+    StrCpy $6 0
+    ${DoWhile} $5 <= $4
+      StrCpy $7 $1 $3 $5
+      ${If} $7 == $2
+        StrCpy $6 1
+        ${ExitDo}
+      ${EndIf}
+      IntOp $5 $5 + 1
+    ${Loop}
+    ${If} $6 = 0
+      ${ExitDo}
+    ${EndIf}
     ${If} ${Silent}
       nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /IM ${APP_EXE}'
       Pop $0
@@ -118,7 +133,6 @@ FunctionEnd
     ${EndIf}
     loop:
   ${Loop}
-  done:
 !macroend
 
 Function CheckRunning

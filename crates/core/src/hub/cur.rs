@@ -62,7 +62,8 @@ impl Hub {
         progress: &mut dyn FnMut(DownloadProgress),
         cancel: &AtomicBool,
     ) -> Result<(), HubError> {
-        let ts_catalogue = self.thunderstore_catalogue().cached().unwrap_or_default();
+        let ts_catalogue = self.cached_thunderstore_packages().ok();
+        let ts_slice = ts_catalogue.as_deref().map(Vec::as_slice).unwrap_or(&[]);
         let refresh = |before: &Profile, id: &str, version: &str| {
             let registry = self.cur_registry();
             if let Some(repo_id) = repo_id_from_package(id) {
@@ -95,7 +96,7 @@ impl Hub {
         };
         let mut import = |item: CurImport<'_>| match item {
             CurImport::Thunderstore(entry) => {
-                self.stage_thunderstore_entry(entry, &ts_catalogue, progress, Some(cancel))
+                self.stage_thunderstore_entry(entry, ts_slice, progress, Some(cancel))
             }
             CurImport::Recipe(recipe) => {
                 self.fetch_and_import_recipe(recipe, manual_files, progress, cancel)
@@ -111,7 +112,7 @@ impl Hub {
         before: &Profile,
         mut check: impl FnMut() -> Result<(), HubError>,
     ) -> Result<Vec<Recipe>, HubError> {
-        let registry = self.cur_registry();
+        let network = crate::network::Network::same_host(registry::REGISTRY_HOST)?;
         let mut fetched = BTreeSet::new();
         let mut pending = VecDeque::from([root_id.to_owned()]);
         let mut all = Vec::new();
@@ -120,7 +121,7 @@ impl Hub {
                 continue;
             }
             check()?;
-            let shard = registry.fetch_package(catalog, &pkg_id)?;
+            let shard = registry::fetch_package(&network, catalog, &pkg_id)?;
             for recipe in &shard {
                 if !recipe.available() {
                     continue;
@@ -183,11 +184,22 @@ impl Hub {
         version: &str,
         load: impl FnOnce(&Profile) -> Result<Vec<Recipe>, HubError>,
     ) -> Result<TransactionPlan, HubError> {
+        self.preview_cur_with_verified(id, version, load)
+            .map(|(plan, _)| plan)
+    }
+
+    fn preview_cur_with_verified(
+        &self,
+        id: &str,
+        version: &str,
+        load: impl FnOnce(&Profile) -> Result<Vec<Recipe>, HubError>,
+    ) -> Result<(TransactionPlan, (String, Profile)), HubError> {
         self.require_generation_deployment()?;
-        let (_, before) = self
+        let verified_active = self
             .active_runtime(true)?
             .ok_or(ProfileError::PlanChanged)?;
-        let mut current = TransactionPlan::between(&before, &before).map_err(HubError::Plan)?;
+        let before = &verified_active.1;
+        let mut current = TransactionPlan::between(before, before).map_err(HubError::Plan)?;
         if let Some(old) = before.entries.iter().find(|entry| {
             entry.enabled
                 && entry.source.as_deref() == Some(id)
@@ -206,13 +218,13 @@ impl Hub {
         }
         self.validate_generation_plan(&current)?;
         let context = (self.plugins_dir()?, self.store.root().to_owned());
-        let recipes = load(&before)?;
+        let recipes = load(before)?;
         let mut plan = self.solve_cur(&recipes, &current, id, version)?;
         self.validate_generation_plan(&plan)?;
         plan.generation_active = true;
         plan.unmanaged = self.unmanaged_plugins()?;
         plan.deployment_context = Some(context);
-        Ok(plan)
+        Ok((plan, verified_active))
     }
 
     pub(in crate::hub::cur) fn solve_cur(
@@ -230,7 +242,9 @@ impl Hub {
             )));
         }
         let mut ts_catalogue = if local::needs_thunderstore_catalogue(recipes) {
-            self.thunderstore_catalogue().cached().unwrap_or_default()
+            self.cached_thunderstore_packages()
+                .map(|pkgs| pkgs.as_ref().clone())
+                .unwrap_or_default()
         } else {
             Vec::new()
         };
@@ -300,13 +314,16 @@ impl Hub {
             .request
             .as_ref()
             .ok_or(ProfileError::PlanChanged)?;
-        let current =
-            match self.preview_cur_with(id, version, |before| refresh(before, id, version)) {
-                Err(HubError::Plan(_) | HubError::DependencyResolution(_)) => {
-                    return Err(ProfileError::PlanChanged.into());
-                }
-                result => result?,
-            };
+        let (current, verified_active) = match self.preview_cur_with_verified(
+            id,
+            version,
+            |before| refresh(before, id, version),
+        ) {
+            Err(HubError::Plan(_) | HubError::DependencyResolution(_)) => {
+                return Err(ProfileError::PlanChanged.into());
+            }
+            result => result?,
+        };
         if current != *confirmed {
             return Err(ProfileError::PlanChanged.into());
         }
@@ -344,9 +361,12 @@ impl Hub {
             check_cancel(cancel)?;
             import(CurImport::Recipe(recipe))?;
         }
-        self.publish_v2(Some(&current.before), &current.after, || {
-            check_cancel(cancel)
-        })?;
+        self.publish_v2_verified(
+            Some(&current.before),
+            Some(&verified_active),
+            &current.after,
+            |_| check_cancel(cancel),
+        )?;
         drop(_lock);
         for recipe in &lang_recipes {
             check_cancel(cancel)?;

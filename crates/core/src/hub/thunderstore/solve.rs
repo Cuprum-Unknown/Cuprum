@@ -1,10 +1,11 @@
 //! Read-only joint upgrade preview with conservative local-provider evidence.
+use super::local_dependency::LocalDepCache;
 use super::*;
 use crate::transactions::{
     TransactionPlan, solver,
     universe::{CandidateUniverse, ExactRequirement, VerifiedProvider},
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 impl Hub {
     pub fn preview_thunderstore_transaction(
@@ -12,14 +13,29 @@ impl Hub {
         package: &str,
         version: &str,
     ) -> Result<TransactionPlan, HubError> {
-        let catalogue = self
-            .thunderstore_catalogue()
-            .cached()
-            .map_err(HubError::Io)?;
+        self.preview_thunderstore_transaction_verified(package, version, None)
+            .map(|(plan, _)| plan)
+    }
+
+    pub(super) fn preview_thunderstore_transaction_verified(
+        &self,
+        package: &str,
+        version: &str,
+        already_verified: Option<&(String, Profile)>,
+    ) -> Result<(TransactionPlan, Option<(String, Profile)>), HubError> {
+        let catalogue = self.cached_thunderstore_packages().map_err(HubError::Io)?;
         let plugins = self.plugins_dir()?;
         let profile = self.profile_for_planning()?;
-        self.check_transaction_deployment(&profile)?;
-        self.solve_thunderstore_snapshot(package, version, &catalogue, &plugins, &profile)
+        let verified = self.check_transaction_deployment(&profile, already_verified)?;
+        let plan = self.solve_thunderstore_snapshot(
+            package,
+            version,
+            &catalogue,
+            &plugins,
+            &profile,
+            verified.as_ref().map(|(_, p)| p),
+        )?;
+        Ok((plan, verified))
     }
 
     pub fn preview_compatible_thunderstore(
@@ -29,13 +45,10 @@ impl Hub {
     ) -> Result<Option<TransactionPlan>, HubError> {
         use crate::version::HubVersion;
 
-        let catalogue = self
-            .thunderstore_catalogue()
-            .cached()
-            .map_err(HubError::Io)?;
+        let catalogue = self.cached_thunderstore_packages().map_err(HubError::Io)?;
         let plugins = self.plugins_dir()?;
         let profile = self.profile_for_planning()?;
-        self.check_transaction_deployment(&profile)?;
+        let verified = self.check_transaction_deployment(&profile, None)?;
         let mut alternatives = catalogue
             .iter()
             .find(|candidate| candidate.full_name.eq_ignore_ascii_case(package))
@@ -56,9 +69,14 @@ impl Hub {
                 .take(12)
                 .map(|(_, version)| version),
         ) {
-            match self
-                .solve_thunderstore_snapshot(package, candidate, &catalogue, &plugins, &profile)
-            {
+            match self.solve_thunderstore_snapshot(
+                package,
+                candidate,
+                &catalogue,
+                &plugins,
+                &profile,
+                verified.as_ref().map(|(_, p)| p),
+            ) {
                 Ok(plan)
                     if plan.pending_mismatches().next().is_none()
                         && plan.changes.iter().any(|change| {
@@ -74,22 +92,35 @@ impl Hub {
         Ok(None)
     }
 
-    fn check_transaction_deployment(&self, profile: &Profile) -> Result<(), HubError> {
-        if profile.entries.iter().any(|entry| {
+    fn check_transaction_deployment(
+        &self,
+        profile: &Profile,
+        already_verified: Option<&(String, Profile)>,
+    ) -> Result<Option<(String, Profile)>, HubError> {
+        let needs_check = profile.entries.iter().any(|entry| {
             entry.enabled
                 && entry
                     .source
                     .as_deref()
                     .is_some_and(|source| source.starts_with(SOURCE_PREFIX))
-        }) && self
-            .active_runtime(true)?
-            .as_ref()
-            .map(|(_, current)| current)
-            != Some(profile)
-        {
-            return Err(profiles::ProfileError::PlanChanged.into());
+        });
+        if let Some(verified) = already_verified {
+            let current = self.active_runtime(false)?;
+            if current.as_ref() != Some(verified)
+                || (needs_check && current.as_ref().map(|(_, p)| p) != Some(profile))
+            {
+                return Err(profiles::ProfileError::PlanChanged.into());
+            }
+            return Ok(current);
         }
-        Ok(())
+        if needs_check {
+            let active = self.active_runtime(true)?;
+            if active.as_ref().map(|(_, current)| current) != Some(profile) {
+                return Err(profiles::ProfileError::PlanChanged.into());
+            }
+            return Ok(active);
+        }
+        Ok(None)
     }
 
     fn solve_thunderstore_snapshot(
@@ -99,12 +130,22 @@ impl Hub {
         catalogue: &[Package],
         plugins: &Path,
         profile: &Profile,
+        verified_profile: Option<&Profile>,
     ) -> Result<TransactionPlan, HubError> {
         let requested =
             ExactRequirement::parse(&format!("{package}-{version}")).map_err(plan_error)?;
+        let generation_active = self.generation_active()?;
+        let bepinex_status = self.bepinex_status()?;
         let mut catalogue = catalogue.to_vec();
-        let external =
-            self.transaction_external_providers(profile, plugins, &mut catalogue, &requested)?;
+        let external = self.transaction_external_providers(
+            profile,
+            plugins,
+            &mut catalogue,
+            &requested,
+            generation_active,
+            &bepinex_status,
+            verified_profile,
+        )?;
         let mut universe = CandidateUniverse::build(
             profile,
             &catalogue,
@@ -113,44 +154,80 @@ impl Hub {
             &self.catalogs.identities,
         )
         .map_err(plan_error)?;
-        universe.bepinex_version = self
-            .bepinex_status()
-            .ok()
-            .and_then(|status| crate::cur::bepinex_version_triplet(&status));
+        universe.bepinex_version = crate::cur::bepinex_version_triplet(&bepinex_status);
         let mut plan = solver::preview(universe).map_err(HubError::DependencyResolution)?;
         plan.request = Some((package.to_owned(), version.to_owned()));
         plan.unmanaged = self.unmanaged_plugins()?;
         plan.deployment_context = Some((plugins.to_owned(), self.store.root().to_owned()));
-        plan.generation_active = self.generation_active()?;
+        plan.generation_active = generation_active;
         Ok(plan)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn transaction_external_providers(
         &self,
         profile: &Profile,
         plugins: &Path,
         catalogue: &mut Vec<Package>,
         requested: &ExactRequirement,
+        generation_active: bool,
+        bepinex_status: &crate::install::Status,
+        verified_profile: Option<&Profile>,
     ) -> Result<Vec<VerifiedProvider>, HubError> {
         let mut requirements = BTreeSet::new();
+        let mut queue = VecDeque::new();
+        let mut visited_packages = BTreeSet::new();
+
+        let by_name: HashMap<String, usize> = catalogue
+            .iter()
+            .enumerate()
+            .map(|(index, pkg)| (pkg.full_name.to_ascii_lowercase(), index))
+            .collect();
+
         requirements.insert(format!("{}-{}", requested.package, requested.version));
+        queue.push_back(requested.package.to_ascii_lowercase());
+
         for entry in profile.entries.iter().filter(|entry| entry.enabled) {
-            if entry
+            if let Some(source) = entry
                 .source
                 .as_deref()
-                .is_some_and(|source| source.starts_with(SOURCE_PREFIX))
+                .and_then(|source| source.strip_prefix(SOURCE_PREFIX))
             {
-                requirements.extend(entry.dependencies.iter().cloned());
+                queue.push_back(source.to_ascii_lowercase());
+                for dep in &entry.dependencies {
+                    requirements.insert(dep.clone());
+                    if let Some((dep_pkg, _)) = thunderstore::dependency(dep) {
+                        queue.push_back(dep_pkg.to_ascii_lowercase());
+                    }
+                }
             }
         }
-        for package in catalogue.iter() {
-            for version in &package.versions {
-                requirements.extend(version.dependencies.iter().cloned());
+
+        while let Some(pkg_lower) = queue.pop_front() {
+            if !visited_packages.insert(pkg_lower.clone()) {
+                continue;
+            }
+            if let Some(&index) = by_name.get(&pkg_lower) {
+                for ver in &catalogue[index].versions {
+                    for dep in &ver.dependencies {
+                        requirements.insert(dep.clone());
+                        if let Some((dep_pkg, _)) = thunderstore::dependency(dep) {
+                            let dep_lower = dep_pkg.to_ascii_lowercase();
+                            if !visited_packages.contains(&dep_lower) {
+                                queue.push_back(dep_lower);
+                            }
+                        }
+                    }
+                }
             }
         }
+
         let mut blocked = BTreeSet::new();
         let mut external = BTreeMap::<String, VerifiedProvider>::new();
-        let runtime_ready = satisfies_bepinex_pack(&self.bepinex_status()?);
+        let runtime_ready = satisfies_bepinex_pack(bepinex_status);
+        let mut dep_cache = LocalDepCache::default();
+        dep_cache.seed_verified(verified_profile);
+
         for raw in requirements {
             let requirement = ExactRequirement::parse(&raw).map_err(plan_error)?;
             if requirement.package.eq_ignore_ascii_case(BEPINEX_PACK) {
@@ -173,7 +250,7 @@ impl Hub {
             {
                 continue;
             }
-            if self.generation_active()?
+            if generation_active
                 && self.verified_profile_provider(
                     profile,
                     &requirement.package,
@@ -199,11 +276,12 @@ impl Hub {
                 );
                 continue;
             }
-            match self.local_thunderstore_dependency(
+            match self.local_thunderstore_dependency_with(
                 &requirement.package,
                 &requirement.version,
                 profile,
                 plugins,
+                &mut dep_cache,
             ) {
                 Some(DependencyState::VerifiedLocal(local)) => {
                     blocked.insert(requirement.package.clone());

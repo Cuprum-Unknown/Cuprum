@@ -251,12 +251,8 @@ impl Ui {
             }
             HubError::GameRunning => "task.game_running",
             HubError::Dependencies(_) => "task.reason_dependencies",
-            HubError::Network(_) | HubError::NetworkUnavailable | HubError::Nexus(_) => {
-                "task.reason_network"
-            }
-            HubError::Credentials(_)
-            | HubError::MissingGithubToken
-            | HubError::GithubTokenRejected => "task.reason_credentials",
+            HubError::Network(_) | HubError::NetworkUnavailable => "task.reason_network",
+            HubError::Credentials(_) => "task.reason_credentials",
             HubError::Package(PackageError::PayloadConflict { .. }) => "task.reason_store_conflict",
             HubError::Package(PackageError::StoreChanged(_)) => "task.reason_store_changed",
             HubError::Plan(_) => "task.reason_conflict",

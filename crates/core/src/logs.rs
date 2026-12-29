@@ -1,39 +1,113 @@
-//! Session log files, in-memory tail and crash reports. I/O failures are swallowed.
+//! Session log files, in-memory tail, and zero-coupling read-only task log routing.
 
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use chrono::Local;
 
 const MAX_ENTRIES: usize = 500;
 const KEPT_FILES: usize = 5;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LogLevel {
+    Info,
+    Activity,
+    Warn,
+    Error,
+}
+
+impl LogLevel {
+    fn tag(self) -> &'static str {
+        match self {
+            Self::Info => "INFO",
+            Self::Activity => "ACTIVITY",
+            Self::Warn => "WARN",
+            Self::Error => "ERROR",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskLogEntry {
+    pub task_id: String,
+    pub level: LogLevel,
+    pub line: String,
+}
+
+pub type LogSink = Arc<dyn Fn(TaskLogEntry) + Send + Sync>;
+
+thread_local! {
+    static CURRENT_TASK_ID: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Runs `f` on the current thread with `task_id` attached so any `Logs` write is mirrored
+/// to the installed read-only task sink without coupling `cuprum-core` to UI state.
+pub fn with_task_log_scope<T>(task_id: impl Into<String>, f: impl FnOnce() -> T) -> T {
+    struct Guard(Option<String>);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            let previous = self.0.take();
+            CURRENT_TASK_ID.with(|slot| *slot.borrow_mut() = previous);
+        }
+    }
+    let previous = CURRENT_TASK_ID.with(|slot| slot.borrow_mut().replace(task_id.into()));
+    let _guard = Guard(previous);
+    f()
+}
+
+/// Masks local user home and game directories before diagnostic text is copied or shared.
+pub fn redact_paths(text: &str, home_dir: Option<&Path>, game_dir: Option<&Path>) -> String {
+    let mut out = text.to_owned();
+    for (dir, token) in [(game_dir, "<GAME_DIR>"), (home_dir, "<HOME>")] {
+        let Some(path) = dir else {
+            continue;
+        };
+        let raw = path.display().to_string();
+        let trimmed = raw.trim_end_matches(['/', '\\']);
+        if trimmed.is_empty() {
+            continue;
+        }
+        out = out.replace(trimmed, token);
+        let slash_variant = trimmed.replace('\\', "/");
+        if slash_variant != trimmed {
+            out = out.replace(&slash_variant, token);
+        }
+    }
+    out
+}
+
 pub struct Logs {
-    crash_dir: PathBuf,
     session: PathBuf,
     entries: Mutex<VecDeque<String>>,
+    sink: Mutex<Option<LogSink>>,
 }
 
 impl Logs {
     pub fn start(app_data: &Path) -> Self {
         let log_dir = app_data.join("Logs");
-        let crash_dir = app_data.join("Crash Reports");
         let _ = fs::create_dir_all(&log_dir);
-        let _ = fs::create_dir_all(&crash_dir);
         Self::prune(&log_dir);
-        Self::prune(&crash_dir);
         let session = log_dir.join(format!(
             "Log {}.log",
             Local::now().format("%Y-%m-%d_%H-%M-%S")
         ));
         Self {
-            crash_dir,
             session,
             entries: Mutex::new(VecDeque::new()),
+            sink: Mutex::new(None),
         }
+    }
+
+    pub fn set_task_sink(&self, sink: Option<LogSink>) {
+        let mut slot = self
+            .sink
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *slot = sink;
     }
 
     pub fn session_path(&self) -> &Path {
@@ -45,56 +119,27 @@ impl Logs {
     }
 
     pub fn info(&self, message: &str) {
-        self.write("INFO", message);
+        self.write(LogLevel::Info, message);
     }
 
     pub fn activity(&self, area: &str, message: &str) {
-        self.write("ACTIVITY", &format!("[{area}] {message}"));
+        self.write(LogLevel::Activity, &format!("[{area}] {message}"));
+    }
+
+    pub fn warn(&self, message: &str) {
+        self.write(LogLevel::Warn, message);
     }
 
     pub fn error(&self, message: &str, error: &dyn std::error::Error) {
-        self.write("ERROR", &format!("{message}: {error}"));
+        self.write(LogLevel::Error, &format!("{message}: {error}"));
     }
 
-    pub fn create_crash_report(&self, game_snapshot: &str, panic: Option<&str>) -> Option<PathBuf> {
-        fs::create_dir_all(&self.crash_dir).ok()?;
-        let file = self.crash_dir.join(format!(
-            "Crash Report {}.log",
-            Local::now().format("%Y-%m-%d_%H-%M-%S")
-        ));
-        let mut report = String::new();
-        report.push_str("Cuprum crash report\n");
-        report.push_str(&format!("Created: {}\n", Local::now().to_rfc3339()));
-        report.push_str(&format!("Version: {}\n", env!("CARGO_PKG_VERSION")));
-        report.push_str(&format!(
-            "OS: {} {}\n",
-            std::env::consts::OS,
-            std::env::consts::ARCH
-        ));
-        report.push_str("\nGame and mods:\n");
-        report.push_str(game_snapshot);
-        if !game_snapshot.ends_with('\n') {
-            report.push('\n');
-        }
-        report.push_str("\nSession log:\n");
-        for line in self.entries().into_iter().rev() {
-            report.push_str(&line);
-            report.push('\n');
-        }
-        if let Some(panic) = panic {
-            report.push_str("\nPanic:\n");
-            report.push_str(panic);
-            if !panic.ends_with('\n') {
-                report.push('\n');
-            }
-        }
-        fs::write(&file, report).ok()?;
-        Self::prune(&self.crash_dir);
-        Some(file)
-    }
-
-    fn write(&self, level: &str, message: &str) {
-        let line = format!("[{}] {level}  {message}", Local::now().format("%H:%M:%S"));
+    fn write(&self, level: LogLevel, message: &str) {
+        let line = format!(
+            "[{}] {}  {message}",
+            Local::now().format("%H:%M:%S"),
+            level.tag()
+        );
         {
             let mut entries = self.lock();
             if entries.len() == MAX_ENTRIES {
@@ -108,6 +153,21 @@ impl Logs {
             .open(&self.session)
         {
             let _ = writeln!(file, "{line}");
+        }
+        let task_id = CURRENT_TASK_ID.with(|slot| slot.borrow().clone());
+        if let Some(task_id) = task_id {
+            let sink = self
+                .sink
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone();
+            if let Some(sink) = sink {
+                sink(TaskLogEntry {
+                    task_id,
+                    level,
+                    line,
+                });
+            }
         }
     }
 
@@ -175,6 +235,42 @@ mod tests {
     }
 
     #[test]
+    fn task_sink_receives_only_scoped_entries() {
+        let dir = temp_dir("logs-task-sink");
+        let logs = Logs::start(&dir);
+        let captured = Arc::new(Mutex::new(Vec::<TaskLogEntry>::new()));
+        let sink_buf = Arc::clone(&captured);
+        logs.set_task_sink(Some(Arc::new(move |entry| {
+            sink_buf.lock().unwrap().push(entry);
+        })));
+        logs.info("unscoped background log");
+        with_task_log_scope("task-42", || {
+            logs.info("step 1");
+            logs.warn("slow mirror");
+        });
+        logs.info("after scope");
+
+        let captured = captured.lock().unwrap();
+        assert_eq!(captured.len(), 2);
+        assert_eq!(captured[0].task_id, "task-42");
+        assert_eq!(captured[0].level, LogLevel::Info);
+        assert_eq!(captured[1].level, LogLevel::Warn);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn redacts_home_and_game_directories() {
+        let home = Path::new("/home/alice");
+        let game = Path::new("/home/alice/Steam/Casualties Unknown");
+        let raw = "Failed reading /home/alice/Steam/Casualties Unknown/BepInEx/plugins and /home/alice/.config/cuprum";
+        let masked = redact_paths(raw, Some(home), Some(game));
+        assert_eq!(
+            masked,
+            "Failed reading <GAME_DIR>/BepInEx/plugins and <HOME>/.config/cuprum"
+        );
+    }
+
+    #[test]
     fn session_logs_are_pruned_to_five() {
         let dir = temp_dir("logs-prune");
         let logs_dir = dir.join("Logs");
@@ -199,21 +295,6 @@ mod tests {
             })
             .count();
         assert_eq!(count, KEPT_FILES);
-        let _ = fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn crash_report_contains_snapshot_and_log() {
-        let dir = temp_dir("logs-crash");
-        let logs = Logs::start(&dir);
-        logs.info("ready");
-        let path = logs
-            .create_crash_report("Game version 1.0", Some("boom"))
-            .unwrap();
-        let raw = fs::read_to_string(path).unwrap();
-        assert!(raw.contains("Game version 1.0"));
-        assert!(raw.contains("INFO  ready"));
-        assert!(raw.contains("boom"));
         let _ = fs::remove_dir_all(dir);
     }
 }

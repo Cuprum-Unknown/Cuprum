@@ -30,6 +30,22 @@ pub(crate) fn compacted(root: &Path) -> Result<bool, ProfileError> {
 
 impl Generation {
     pub(crate) fn verify_store(&self, store: &Store) -> Result<(), ProfileError> {
+        self.verify_store_inner(store, None)
+    }
+
+    pub(crate) fn verify_store_for_runtime(
+        &self,
+        store: &Store,
+        runtime_root: &Path,
+    ) -> Result<(), ProfileError> {
+        self.verify_store_inner(store, Some(&runtime_root.join("game/BepInEx/plugins")))
+    }
+
+    fn verify_store_inner(
+        &self,
+        store: &Store,
+        verified_plugins: Option<&Path>,
+    ) -> Result<(), ProfileError> {
         self.validate_layout(store.root())?;
         for (entry, unit) in self
             .profile
@@ -38,12 +54,65 @@ impl Generation {
             .filter(|e| e.enabled && e.has_plugin_unit())
             .zip(&self.units)
         {
-            if entry.source.as_ref().is_some_and(|source| {
-                !store
-                    .read_entry(&entry.mod_id, &entry.version)
-                    .is_some_and(|manifest| &manifest.source == source)
-            }) || deployment_unit(store, &entry.mod_id, &entry.version)?.0 != *unit
+            let Some(manifest) = store.read_entry(&entry.mod_id, &entry.version) else {
+                return Err(invalid(store.root(), "snapshot and Store differ"));
+            };
+            if entry
+                .source
+                .as_ref()
+                .is_some_and(|source| &manifest.source != source)
             {
+                return Err(invalid(store.root(), "snapshot and Store differ"));
+            }
+            if let Some(plugins) = verified_plugins {
+                let candidate = unit_from_manifest(store, &entry.mod_id, &entry.version)?;
+                if candidate != *unit {
+                    return Err(invalid(store.root(), "snapshot and Store differ"));
+                }
+                if let Some(payload) = store.resolve(&entry.mod_id, &entry.version) {
+                    let store_base = if manifest.is_v2_layout() {
+                        payload.join("plugins")
+                    } else {
+                        payload.clone()
+                    };
+                    let live_base = plugins.join(&unit.target);
+                    let all_hardlinked = !manifest.is_v2_layout()
+                        && !unit.files.is_empty()
+                        && unit.files.iter().all(|file| {
+                            let live = if unit.directory {
+                                live_base.join(&file.path)
+                            } else {
+                                live_base.clone()
+                            };
+                            let stored = if unit.directory {
+                                store_base.join(&file.path)
+                            } else {
+                                store_base.join(&unit.target)
+                            };
+                            links::same_file(&live, &stored).unwrap_or(false)
+                        });
+                    if all_hardlinked {
+                        let (files, dirs) = at(
+                            &payload,
+                            store::payload_inventory(&payload).map_err(io::Error::other),
+                        )?;
+                        let dirs_ok = manifest
+                            .directories
+                            .as_ref()
+                            .is_none_or(|expected| expected == &dirs);
+                        if dirs_ok
+                            && files.len() == manifest.files.len()
+                            && files
+                                .iter()
+                                .zip(&manifest.files)
+                                .all(|(actual, expected)| actual == &expected.path)
+                        {
+                            continue;
+                        }
+                    }
+                }
+            }
+            if deployment_unit(store, &entry.mod_id, &entry.version)?.0 != *unit {
                 return Err(invalid(store.root(), "snapshot and Store differ"));
             }
         }
@@ -71,7 +140,11 @@ pub struct HistoryCleanup {
     kind: CleanupKind,
 }
 
-fn matches_file(root: &Path, relative: &Path, file: &StoreFile) -> Result<bool, ProfileError> {
+fn matches_file_metadata(
+    root: &Path,
+    relative: &Path,
+    file: &StoreFile,
+) -> Result<bool, ProfileError> {
     let mut path = root.to_owned();
     require_directory(&path)?;
     for part in relative.components() {
@@ -84,10 +157,135 @@ fn matches_file(root: &Path, relative: &Path, file: &StoreFile) -> Result<bool, 
         }
     }
     let meta = at(&path, fs::symlink_metadata(&path))?;
-    Ok(meta.is_file()
-        && !paths::is_link(&meta)
-        && meta.len() == file.len
-        && at(&path, store::hash_file(&path))? == file.sha256)
+    Ok(meta.is_file() && !paths::is_link(&meta) && meta.len() == file.len)
+}
+
+fn matches_file(root: &Path, relative: &Path, file: &StoreFile) -> Result<bool, ProfileError> {
+    if !matches_file_metadata(root, relative, file)? {
+        return Ok(false);
+    }
+    let path = root.join(relative);
+    Ok(at(&path, store::hash_file(&path))? == file.sha256)
+}
+
+/// Single-pass compaction for a runtime just superseded within the same deployment lock.
+/// Skips redundant Store & hard-link SHA-256 re-hashing and `BepInEx/core` hashing while
+/// preserving crash-safe marker ordering and user-data / rollback-manifest retention.
+pub(crate) fn compact_superseded(
+    root: &Path,
+    snapshot: &Generation,
+    store: &Store,
+) -> Result<(), ProfileError> {
+    snapshot.validate_layout(root)?;
+    let mut files_to_remove: Vec<PathBuf> = Vec::new();
+
+    for entry in &snapshot.profile.entries {
+        if mutable::is_resource(entry) || !entry.has_plugin_unit() {
+            continue;
+        }
+        let Some(manifest) = store.read_entry(&entry.mod_id, &entry.version) else {
+            continue;
+        };
+        if entry
+            .source
+            .as_ref()
+            .is_some_and(|source| &manifest.source != source)
+        {
+            continue;
+        }
+        let Some(payload) = store.resolve(&entry.mod_id, &entry.version) else {
+            continue;
+        };
+        let store_base = if manifest.is_v2_layout() {
+            payload.join("plugins")
+        } else {
+            payload
+        };
+        let (base, unit) = if entry.enabled {
+            let Some(u) = snapshot.units.iter().find(|u| u.mod_id == entry.mod_id) else {
+                continue;
+            };
+            (
+                PathBuf::from("game/BepInEx/plugins").join(&u.target),
+                u.clone(),
+            )
+        } else {
+            let dir = root.join("disabled");
+            if !exists(&dir)? {
+                continue;
+            }
+            require_directory(&dir)?;
+            let parked = PathBuf::from("disabled").join(runtime_data::key(entry));
+            if !exists(&root.join(&parked))? {
+                continue;
+            }
+            let Ok(u) = unit_from_manifest(store, &entry.mod_id, &entry.version) else {
+                continue;
+            };
+            (parked, u)
+        };
+        for file in &unit.files {
+            let rel = if unit.directory {
+                base.join(&file.path)
+            } else {
+                base.clone()
+            };
+            if !matches_file_metadata(root, &rel, file)? {
+                continue;
+            }
+            let live = root.join(&rel);
+            let stored = if unit.directory {
+                store_base.join(&file.path)
+            } else {
+                store_base.join(&unit.target)
+            };
+            let removable = links::same_file(&live, &stored).unwrap_or(false)
+                || at(&live, store::hash_file(&live))? == file.sha256;
+            if removable {
+                files_to_remove.push(live);
+            }
+        }
+    }
+
+    let mut core_dirs = Vec::new();
+    let game = root.join("game");
+    let loader = game.join("BepInEx");
+    let core = loader.join("core");
+    if exists(&game)? {
+        require_directory(&game)?;
+        if exists(&loader)? {
+            require_directory(&loader)?;
+            if exists(&core)? {
+                let (core_files, subdirs) = scan_cleanup_tree(&core)?;
+                for rel in core_files {
+                    files_to_remove.push(core.join(rel));
+                }
+                core_dirs = subdirs.into_iter().map(|dir| core.join(dir)).collect();
+                core_dirs.push(core);
+                core_dirs = deepest_first(core_dirs);
+            }
+        }
+    }
+
+    if files_to_remove.is_empty() && core_dirs.is_empty() {
+        return Ok(());
+    }
+    let marker = root.join("compacted");
+    if !compacted(root)? {
+        at(
+            &marker,
+            crate::atomic::replace(&marker, snapshot.id().as_bytes()),
+        )?;
+    }
+    for path in files_to_remove {
+        at(&path, links::remove_file(&path))?;
+    }
+    #[cfg(windows)]
+    restore_store_readonly(snapshot, store);
+    for dir in core_dirs {
+        remove_empty_dir(&dir)?;
+    }
+    Ok(())
 }
 
 fn scan_cleanup_tree(root: &Path) -> Result<(Vec<String>, Vec<String>), ProfileError> {
@@ -341,7 +539,7 @@ impl HistoryCleanup {
                 }
                 // If cleanup stops midway, the marker prevents selecting the partial tree.
                 for (relative, expected) in self.files.iter().zip(&self.expected) {
-                    if !matches_file(&self.root, relative, expected)? {
+                    if !matches_file_metadata(&self.root, relative, expected)? {
                         return Err(ProfileError::PlanChanged);
                     }
                     let path = self.root.join(relative);
@@ -358,13 +556,15 @@ impl HistoryCleanup {
                 if Self::preview_removal(self.root.clone())?.as_ref() != Some(self) {
                     return Err(ProfileError::PlanChanged);
                 }
+                #[cfg(windows)]
+                let snapshot = runtime_image::snapshot(&self.root, false).ok();
                 let mut trailing = Vec::new();
                 for (relative, expected) in self.files.iter().zip(&self.expected) {
                     if removal_priority(&expected.path) >= 2 {
                         trailing.push((relative, expected));
                         continue;
                     }
-                    if !matches_file(&self.root, relative, expected)? {
+                    if !matches_file_metadata(&self.root, relative, expected)? {
                         return Err(ProfileError::PlanChanged);
                     }
                     let path = self.root.join(relative);
@@ -376,11 +576,15 @@ impl HistoryCleanup {
                     at(&path, fs::remove_dir(&path))?;
                 }
                 for (relative, expected) in trailing {
-                    if !matches_file(&self.root, relative, expected)? {
+                    if !matches_file_metadata(&self.root, relative, expected)? {
                         return Err(ProfileError::PlanChanged);
                     }
                     let path = self.root.join(relative);
                     at(&path, links::remove_file(&path))?;
+                }
+                #[cfg(windows)]
+                if let Some(snapshot) = snapshot {
+                    restore_store_readonly(&snapshot, store);
                 }
                 require_directory(&self.root)?;
                 at(&self.root, fs::remove_dir(&self.root))?;

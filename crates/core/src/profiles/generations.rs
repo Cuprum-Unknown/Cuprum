@@ -87,6 +87,16 @@ fn stage_plugins<'a>(
     id: &str,
     plugins: &Path,
 ) -> Result<Generation, ProfileError> {
+    stage_plugins_with_skip(profile, store_for, id, plugins, &BTreeSet::new())
+}
+
+fn stage_plugins_with_skip<'a>(
+    profile: &Profile,
+    store_for: impl Fn(&crate::profiles::ProfileEntry) -> &'a Store,
+    id: &str,
+    plugins: &Path,
+    skip_resources: &BTreeSet<String>,
+) -> Result<Generation, ProfileError> {
     at(plugins, fs::create_dir(plugins))?;
     let mut targets = BTreeSet::new();
     let mut mods = BTreeSet::new();
@@ -109,21 +119,33 @@ fn stage_plugins<'a>(
                 "profile source differs from Store manifest",
             ));
         }
-        let (unit, source) = deployment_unit(store, &entry.mod_id, &entry.version)?;
+        let skip_resource =
+            mutable::is_resource(entry) && skip_resources.contains(&runtime_data::key(entry));
+        let (unit, source) = if skip_resource {
+            (
+                unit_from_manifest(store, &entry.mod_id, &entry.version)?,
+                None,
+            )
+        } else {
+            let (unit, source) = deployment_unit(store, &entry.mod_id, &entry.version)?;
+            (unit, Some(source))
+        };
         let target = plugins.join(&unit.target);
         if !targets.insert(unit.target.to_lowercase()) {
             return Err(ProfileError::DuplicateTarget(target));
         }
-        if mutable::is_resource(entry) {
-            if unit.directory {
-                links::copy_tree(&source, &target)?;
+        if let Some(source) = source {
+            if mutable::is_resource(entry) {
+                if unit.directory {
+                    links::copy_tree(&source, &target)?;
+                } else {
+                    links::copy_file(&source, &target)?;
+                }
+            } else if unit.directory {
+                links::materialize_tree(&source, &target)?;
             } else {
-                links::copy_file(&source, &target)?;
+                links::materialize_file(&source, &target)?;
             }
-        } else if unit.directory {
-            links::materialize_tree(&source, &target)?;
-        } else {
-            links::materialize_file(&source, &target)?;
         }
         units.push(unit);
     }
@@ -135,6 +157,58 @@ fn stage_plugins<'a>(
         id: id.to_owned(),
         profile,
         units,
+    })
+}
+
+fn unit_from_manifest(store: &Store, id: &str, version: &str) -> Result<Unit, ProfileError> {
+    let missing = || ProfileError::MissingVersion {
+        mod_id: id.to_owned(),
+        version: version.to_owned(),
+    };
+    let manifest = store.read_entry(id, version).ok_or_else(missing)?;
+    let payload = store.resolve(id, version).ok_or_else(missing)?;
+    if !paths::is_inside(&payload, store.root()) {
+        return Err(invalid(
+            &payload,
+            "Store payload has escaped the content library",
+        ));
+    }
+    validate_file_paths(&payload, &manifest.files, manifest.directories.as_deref())?;
+    let layout = crate::profiles::deployment::manifest_deployment(&manifest);
+    let (target, directory) = match layout {
+        Deployment::File(name) => (name, false),
+        Deployment::Directory => (manifest_directory_name(id, &manifest).to_owned(), true),
+    };
+    if !crate::install::is_safe_component(&target) {
+        return Err(invalid(&payload, "unsafe deployment target"));
+    }
+    let (files, directories) = if manifest.is_v2_layout() {
+        let files = manifest
+            .files
+            .into_iter()
+            .filter_map(|mut file| {
+                let rel = file.path.strip_prefix("plugins/")?.to_owned();
+                file.path = rel;
+                Some(file)
+            })
+            .collect();
+        let directories = manifest.directories.map(|dirs| {
+            dirs.into_iter()
+                .filter_map(|dir| dir.strip_prefix("plugins/").map(str::to_owned))
+                .collect()
+        });
+        (files, directories)
+    } else {
+        (manifest.files, manifest.directories)
+    };
+    Ok(Unit {
+        mod_id: id.to_owned(),
+        version: version.to_owned(),
+        target,
+        directory,
+        files,
+        directories,
+        mutable_link: false,
     })
 }
 
@@ -241,7 +315,139 @@ fn verify_plugins(
     units: &[Unit],
     profile: &Profile,
 ) -> Result<Vec<PathBuf>, ProfileError> {
-    verify_plugins_with(root, units, profile, verify_unit)
+    verify_plugins_parallel(root, units, profile, true, &verify_unit)
+}
+
+fn verify_plugins_parallel(
+    root: &Path,
+    units: &[Unit],
+    profile: &Profile,
+    check_guids: bool,
+    verify: &(impl Fn(&Path, &Unit) -> Result<(), ProfileError> + Sync),
+) -> Result<Vec<PathBuf>, ProfileError> {
+    require_directory(root)?;
+    let mut expected = BTreeSet::new();
+    let mut folded = BTreeSet::new();
+    let mut planned = Vec::with_capacity(units.len());
+    for unit in units {
+        if !is_valid_name(&unit.target)
+            || !crate::install::is_safe_component(&unit.target)
+            || !folded.insert(unit.target.to_lowercase())
+        {
+            return Err(ProfileError::DuplicateTarget(root.join(&unit.target)));
+        }
+        expected.insert(std::ffi::OsString::from(&unit.target));
+        let target = root.join(&unit.target);
+        validate_file_paths(&target, &unit.files, unit.directories.as_deref())?;
+        let resource = profile
+            .entries
+            .iter()
+            .find(|entry| entry.mod_id == unit.mod_id && entry.version == unit.version)
+            .is_some_and(mutable::is_resource);
+        if resource {
+            if unit.mutable_link || !unit.directory || unit.target != unit.mod_id {
+                return Err(invalid(&target, "invalid runtime resource layout"));
+            }
+        } else if unit.mutable_link {
+            return Err(invalid(&target, "unexpected mutable link"));
+        }
+        planned.push((unit, target, resource));
+    }
+
+    let check_one = |(unit, target, resource): &(&Unit, PathBuf, bool)| -> Result<Vec<(String, String)>, ProfileError> {
+        if *resource {
+            if check_guids {
+                mutable::resource_inventory(target)?;
+            } else {
+                require_directory(target)?;
+            }
+            return Ok(Vec::new());
+        }
+        verify(target, unit)?;
+        let mut found = Vec::new();
+        if check_guids {
+            for file in &unit.files {
+                let path = if unit.directory {
+                    target.join(&file.path)
+                } else {
+                    target.clone()
+                };
+                if path
+                    .extension()
+                    .is_some_and(|suffix| suffix.eq_ignore_ascii_case("dll"))
+                    && let Some(evidence) = mods::read_dll_evidence(&path)
+                {
+                    let label = format!("{}@{}", unit.mod_id, unit.version);
+                    for guid in evidence.plugin_guids {
+                        found.push((guid, label.clone()));
+                    }
+                }
+            }
+        }
+        Ok(found)
+    };
+
+    let workers = if planned.len() >= 4 {
+        std::thread::available_parallelism()
+            .map(|count| count.get())
+            .unwrap_or(1)
+            .clamp(1, 8)
+            .min(planned.len())
+    } else {
+        1
+    };
+
+    let per_unit: Vec<Result<Vec<(String, String)>, ProfileError>> = if workers <= 1 {
+        planned.iter().map(check_one).collect()
+    } else {
+        let chunk_size = planned.len().div_ceil(workers);
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = planned
+                .chunks(chunk_size)
+                .map(|chunk| {
+                    scope.spawn(move || {
+                        chunk
+                            .iter()
+                            .map(check_one)
+                            .collect::<Vec<Result<Vec<(String, String)>, ProfileError>>>()
+                    })
+                })
+                .collect();
+            let mut out = Vec::with_capacity(planned.len());
+            for handle in handles {
+                match handle.join() {
+                    Ok(part) => out.extend(part),
+                    Err(_) => {
+                        out.push(Err(invalid(root, "plugin verification worker failed")));
+                    }
+                }
+            }
+            out
+        })
+    };
+
+    let mut guids = std::collections::BTreeMap::new();
+    for result in per_unit {
+        for (guid, label) in result? {
+            if let Some(first) = guids.insert(guid.to_ascii_lowercase(), label.clone()) {
+                return Err(ProfileError::DuplicatePlugin {
+                    guid,
+                    first,
+                    second: label,
+                });
+            }
+        }
+    }
+
+    let mut unmanaged = Vec::new();
+    for entry in at(root, fs::read_dir(root))? {
+        let entry = at(root, entry)?;
+        if !expected.contains(&entry.file_name()) {
+            unmanaged.push(entry.path());
+        }
+    }
+    unmanaged.sort();
+    Ok(unmanaged)
 }
 
 fn verify_plugins_with(
@@ -443,7 +649,16 @@ pub(crate) fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T
     )
 }
 
-pub(super) fn lock_file(path: &Path) -> io::Result<File> {
+#[derive(Debug)]
+pub(crate) struct FileLockGuard(File);
+
+impl Drop for FileLockGuard {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+pub(super) fn lock_file(path: &Path) -> io::Result<FileLockGuard> {
     if let Ok(metadata) = fs::symlink_metadata(path)
         && (paths::is_link(&metadata) || !metadata.is_file())
     {
@@ -459,7 +674,7 @@ pub(super) fn lock_file(path: &Path) -> io::Result<File> {
         .write(true)
         .open(path)?;
     file.try_lock()?;
-    Ok(file)
+    Ok(FileLockGuard(file))
 }
 
 pub(super) fn invalid(path: &Path, message: &str) -> ProfileError {

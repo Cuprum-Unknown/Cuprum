@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use cuprum_core::install::Flavor;
 use nsh_core::prelude::*;
 
@@ -13,7 +15,9 @@ use crate::palette::*;
 pub(super) fn game(ui: &Ui) -> View {
     let z = ui.zoom;
     let folder = ui.clone();
+    let warn_folder = ui.clone();
     let detect = ui.clone();
+    let browse = ui.clone();
     let rescan = ui.clone();
     let wizard = ui.clone();
     view()
@@ -26,6 +30,14 @@ pub(super) fn game(ui: &Ui) -> View {
                 .child(path_row(&z, move || {
                     game_folder_path(&folder).unwrap_or_else(|| t!("common.not_set"))
                 }))
+                .child(when(
+                    move || {
+                        game_folder_path(&warn_folder).is_some_and(|path| {
+                            !cuprum_core::paths::has_game_executable(Path::new(&path))
+                        })
+                    },
+                    move || pix(move || t!("wizard.game.exe_missing"), 11.0, WARN, &z),
+                ))
                 .child(
                     view()
                         .flex_row()
@@ -37,6 +49,14 @@ pub(super) fn game(ui: &Ui) -> View {
                             true,
                             move || {
                                 detect.detect_game();
+                            },
+                        ))
+                        .child(button(
+                            &z,
+                            move || t!("wizard.game.browse"),
+                            true,
+                            move || {
+                                browse.browse_game_folder();
                             },
                         ))
                         .child(button(

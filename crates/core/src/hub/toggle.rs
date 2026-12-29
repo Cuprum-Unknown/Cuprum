@@ -9,7 +9,7 @@ impl Hub {
     }
 
     /// Only replay the enabled flags. Rebuild all other fields from the locked snapshot.
-    pub fn confirm_enable(&mut self, plan: &TransactionPlan) -> Result<usize, HubError> {
+    pub fn confirm_enable(&self, plan: &TransactionPlan) -> Result<usize, HubError> {
         self.require_generation_deployment()?;
         let mut after = plan.before.clone();
         let mut count = 0;
@@ -91,7 +91,6 @@ impl Hub {
             }
             Ok(())
         };
-        recheck()?;
         transaction.start(&self.app_data, &root)?;
         let result = (|| -> Result<(), HubError> {
             transaction.apply(&root)?;

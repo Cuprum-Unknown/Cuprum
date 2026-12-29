@@ -1,17 +1,17 @@
-//! Title bar: the frameless window's own HUD strip, with its window controls.
+//! Title bar: frameless window HUD strip with hard 1-bit pixel window controls.
 
 use nsh_core::desktop::WindowControl;
 use nsh_core::prelude::*;
 
 use super::icon_masks;
 use crate::app_state::Ui;
-use crate::components::{PRESS_SHIFT, STATE_MS, pix, pixel_icon, scaled};
+use crate::components::{PRESS_SHIFT, border_w, pix, pixel_icon, scaled};
 use crate::palette::*;
 
 const BAR_BASE: f32 = 40.0;
 const BUTTON_W: f32 = 34.0;
 const BUTTON_H: f32 = 26.0;
-pub(crate) const APP_ICON: ImageAsset = asset!("branding/cuprum.png");
+const APP_ICON: ImageAsset = asset!("branding/cuprum.png");
 
 pub fn title_bar(ui: &Ui, window_width: Signal<f32>) -> impl IntoElement {
     let z = ui.zoom;
@@ -26,9 +26,9 @@ pub fn title_bar(ui: &Ui, window_width: Signal<f32>) -> impl IntoElement {
         .pl(scaled(&z, 10.0))
         .pr(scaled(&z, 10.0))
         .gap(scaled(&z, 8.0))
-        .bg(theme_color_with(chrome))
-        .border_b(scaled(&z, 1.0))
-        .border_b_color(theme_color(BORDER_DIM))
+        .bg(theme_color(SURFACE))
+        .border_b(border_w(&z))
+        .border_b_color(theme_color(BORDER))
         .window_drag(true)
         .child(
             image(APP_ICON)
@@ -50,14 +50,14 @@ pub fn title_bar(ui: &Ui, window_width: Signal<f32>) -> impl IntoElement {
                     .child(pix(
                         format!("v{}", env!("CARGO_PKG_VERSION")),
                         10.0,
-                        TEXT_DIM,
+                        TEXT_MUTED,
                         &z,
                     ))
                     .child(
                         view()
-                            .w(scaled(&z, 16.0))
+                            .w(scaled(&z, 14.0))
                             .h(scaled(&z, 2.0))
-                            .bg(theme_color(WARN)),
+                            .bg(theme_color(ACCENT)),
                     )
             },
         ))
@@ -108,20 +108,20 @@ fn window_button(z: &Signal<u8>, control: WindowControl, icon: [u8; 8], danger: 
         .flex_shrink_0()
         .w(scaled(z, BUTTON_W))
         .h(scaled(z, BUTTON_H))
-        .bg(theme_color_with(chrome))
-        .border(scaled(z, 1.0))
-        .border_color(theme_color_with(|| {
-            if is_patina() { chrome() } else { BORDER_DIM }
-        }))
+        .bg(theme_color(SURFACE))
+        .border(border_w(z))
+        .border_color(theme_color(BORDER_DIM))
         .hover(move |s| {
-            s.bg(theme_color_with(chrome_hover))
+            s.bg(theme_color(if danger { DANGER } else { INVERSE_BG }))
                 .border_color(theme_color(if danger { DANGER } else { ACCENT }))
         })
-        .active(|s| s.bg(theme_color(BORDER_DIM)).translate_y(px(PRESS_SHIFT)))
-        .transition()
-        .duration(STATE_MS)
+        .active(|s| {
+            s.bg(theme_color(ACCENT_PRESS))
+                .translate_x(px(PRESS_SHIFT))
+                .translate_y(px(PRESS_SHIFT))
+        })
         .cursor(Cursor::Pointer)
         .window_control(control)
         .window_drag(false)
-        .child(pixel_icon(icon, theme_color(TEXT_MUTED), z))
+        .child(pixel_icon(icon, theme_color(TEXT), z))
 }

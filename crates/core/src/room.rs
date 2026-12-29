@@ -176,15 +176,6 @@ pub fn find_host_candidates(peers: &[EasyTierMember], port: u16) -> Vec<HostCand
     candidates
 }
 
-pub fn find_host(peers: &[EasyTierMember], port: u16) -> Option<HostCandidate> {
-    let mut candidates = find_host_candidates(peers, port);
-    if candidates.len() == 1 {
-        candidates.pop()
-    } else {
-        None
-    }
-}
-
 pub(crate) fn discover_host(
     peers: &[EasyTierMember],
     port_override: Option<u16>,
@@ -242,7 +233,7 @@ fn decode(byte: u8) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::easytier::NatType;
+    use crate::easytier::{NatType, PeerRoute};
 
     const SAMPLE: &str = "C1-7K3M-9Q2X-4H8P-V6RW";
 
@@ -252,6 +243,12 @@ mod tests {
             address: Some(address.parse().unwrap()),
             is_local,
             nat: NatType::Unknown,
+            route: if is_local {
+                PeerRoute::Local
+            } else {
+                PeerRoute::P2p
+            },
+            latency_ms: (!is_local).then_some(15),
         }
     }
 
@@ -399,64 +396,6 @@ mod tests {
     }
 
     #[test]
-    fn finds_the_host_by_hostname() {
-        let peers = [
-            member("cuprum-host-25566", "10.42.0.8", false),
-            member("cuprum-host-25565", "10.42.0.7", false),
-            member("guest-laptop", "10.42.0.9", false),
-        ];
-        let found = find_host(&peers, 25565).unwrap();
-        assert_eq!(found.hostname, "cuprum-host-25565");
-        assert_eq!(found.address, Ipv4Addr::new(10, 42, 0, 7));
-    }
-
-    #[test]
-    fn ignores_peers_on_another_port() {
-        let peers = [
-            member("cuprum-host-25566", "10.42.0.7", false),
-            member("cuprum-host-1", "10.42.0.7", false),
-        ];
-        assert!(find_host(&peers, 25565).is_none());
-    }
-
-    #[test]
-    fn ignores_similar_hostnames() {
-        let peers = [
-            member("cuprum-host-25565-alt", "10.42.0.7", false),
-            member("cuprum-host-", "10.42.0.7", false),
-            member("cuprum-host-abc", "10.42.0.7", false),
-            member("cuprum-host-025565", "10.42.0.7", false),
-            member("cuprum-host-25565 ", "10.42.0.7", false),
-            member("cuprum-hostx-25565", "10.42.0.7", false),
-            member("xcuprum-host-25565", "10.42.0.7", false),
-        ];
-        assert!(find_host(&peers, 25565).is_none());
-    }
-
-    #[test]
-    fn ignores_the_local_member_and_members_without_an_address() {
-        let peers = [
-            member("cuprum-host-25565", "10.42.0.7", true),
-            EasyTierMember {
-                hostname: "cuprum-host-25565".to_owned(),
-                address: None,
-                is_local: false,
-                nat: NatType::Unknown,
-            },
-        ];
-        assert!(find_host(&peers, 25565).is_none());
-    }
-
-    #[test]
-    fn refuses_to_choose_between_multiple_hosts() {
-        let peers = [
-            member("cuprum-host-25565", "10.42.0.7", false),
-            member("cuprum-host-25565", "10.42.0.8", false),
-        ];
-        assert!(find_host(&peers, 25565).is_none());
-    }
-
-    #[test]
     fn accepts_a_code_without_the_version_prefix() {
         let code = RoomCode::parse(&SAMPLE.replace("C1-", "")).unwrap();
         assert_eq!(code.encode(), SAMPLE);
@@ -471,24 +410,5 @@ mod tests {
         ];
         let candidates = find_host_candidates(&peers, 25565);
         assert_eq!(candidates.len(), 2);
-        assert!(find_host(&peers, 25565).is_none());
-    }
-
-    #[test]
-    fn accepts_repeated_rows_for_the_same_host() {
-        let peers = [
-            member("cuprum-host-25565", "10.42.0.7", false),
-            member("cuprum-host-25565", "10.42.0.7", false),
-        ];
-        assert_eq!(
-            find_host(&peers, 25565).unwrap().address,
-            Ipv4Addr::new(10, 42, 0, 7)
-        );
-    }
-
-    #[test]
-    fn rejects_port_zero() {
-        let peers = [member("cuprum-host-0", "10.42.0.7", false)];
-        assert!(find_host(&peers, 0).is_none());
     }
 }

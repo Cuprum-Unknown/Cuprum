@@ -11,7 +11,7 @@ pub(crate) struct Toggle {
     after: Generation,
 }
 
-pub(crate) fn doorstop_lock(game: &Path) -> Result<File, ProfileError> {
+pub(crate) fn doorstop_lock(game: &Path) -> Result<FileLockGuard, ProfileError> {
     let path = game.join(".cuprum-doorstop.lock");
     at(&path, lock_file(&path))
 }
@@ -84,19 +84,25 @@ impl Toggle {
             .collect();
         // Reject drift before writing the journal. Unchanged units need structural
         // checks (including unexpected executables), but no second content digest.
-        verify_plugins_with(&plugins, &before.units, &before.profile, |path, unit| {
-            if !enabled.contains(&unit.mod_id) {
-                return runtime_data::verify(path, unit);
-            }
-            if unit.directory {
-                return runtime_data::check_structure(path, unit);
-            }
-            let meta = at(path, path.symlink_metadata())?;
-            if paths::is_link(&meta) || !meta.is_file() || meta.len() != unit.files[0].len {
-                return Err(invalid(path, "deployment has changed"));
-            }
-            Ok(())
-        })?;
+        verify_plugins_parallel(
+            &plugins,
+            &before.units,
+            &before.profile,
+            true,
+            &|path, unit| {
+                if !enabled.contains(&unit.mod_id) {
+                    return runtime_data::verify(path, unit);
+                }
+                if unit.directory {
+                    return runtime_data::check_structure(path, unit);
+                }
+                let meta = at(path, path.symlink_metadata())?;
+                if paths::is_link(&meta) || !meta.is_file() || meta.len() != unit.files[0].len {
+                    return Err(invalid(path, "deployment has changed"));
+                }
+                Ok(())
+            },
+        )?;
         let taken = before.check_unmanaged(&plugins)?;
         let previous: BTreeMap<_, _> = before
             .units
@@ -158,8 +164,9 @@ impl Toggle {
             let parked = disabled.join(key(entry));
             if !exists(&parked)? {
                 seed(root, entry, &unit, &source, &parked)?;
+            } else {
+                runtime_data::verify(&parked, &unit)?;
             }
-            runtime_data::verify(&parked, &unit)?;
             require_absent(&plugins.join(&unit.target))?;
             after.units.push(unit);
         }
@@ -173,7 +180,7 @@ impl Toggle {
         for (unit, enabling, id) in value.changes() {
             if !enabling {
                 require_absent(&disabled.join(id))?;
-                if deployment_unit(store, &unit.mod_id, &unit.version)?.0 != *unit {
+                if unit_from_manifest(store, &unit.mod_id, &unit.version)? != *unit {
                     return Err(ProfileError::PlanChanged);
                 }
             }
@@ -237,7 +244,12 @@ impl Toggle {
             })
     }
 
-    fn reconcile(&self, root: &Path, forward: bool) -> Result<(), ProfileError> {
+    fn reconcile(
+        &self,
+        root: &Path,
+        forward: bool,
+        verify_content: bool,
+    ) -> Result<(), ProfileError> {
         let plugins = root.join("game/BepInEx/plugins");
         let disabled = root.join("disabled");
         require_directory(&plugins)?;
@@ -252,11 +264,21 @@ impl Toggle {
             };
             match (exists(src)?, exists(dst)?) {
                 (true, false) => {
-                    runtime_data::verify(src, unit)?;
+                    if verify_content {
+                        runtime_data::verify(src, unit)?;
+                    } else {
+                        runtime_data::verify_lightweight(src, unit)?;
+                    }
                     require_absent(dst)?;
                     at(dst, fs::rename(src, dst))?;
                 }
-                (false, true) => runtime_data::verify(dst, unit)?,
+                (false, true) => {
+                    if verify_content {
+                        runtime_data::verify(dst, unit)?;
+                    } else {
+                        runtime_data::verify_lightweight(dst, unit)?;
+                    }
+                }
                 _ => return Err(invalid(&live, "ambiguous plugin location during toggle")),
             }
         }
@@ -276,11 +298,15 @@ impl Toggle {
     }
 
     pub(crate) fn apply(&self, root: &Path) -> Result<(), ProfileError> {
-        self.reconcile(root, true)?;
+        self.reconcile(root, true, false)?;
         let plugins = root.join("game/BepInEx/plugins");
-        verify_plugins_with(&plugins, &self.after.units, &self.after.profile, |_, _| {
-            Ok(())
-        })?;
+        verify_plugins_parallel(
+            &plugins,
+            &self.after.units,
+            &self.after.profile,
+            true,
+            &|_, _| Ok(()),
+        )?;
         Ok(())
     }
 
@@ -309,7 +335,7 @@ impl Toggle {
         };
         self.before.verify_store(store)?;
         self.after.verify_store(store)?;
-        self.reconcile(root, forward)?;
+        self.reconcile(root, forward, true)?;
         runtime_image::snapshot(root, true)?;
         clear(app)
     }

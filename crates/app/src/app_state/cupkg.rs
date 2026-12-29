@@ -254,6 +254,14 @@ impl Ui {
         }
     }
 
+    pub(crate) fn open_cupkg_import_file(&self, path: PathBuf, default_name: String) {
+        let draft = self.profiles.cupkg;
+        draft.reset();
+        draft.name.set(default_name);
+        draft.source.set(Some((CupkgSource::Import, path)));
+        self.preview_cupkg(None);
+    }
+
     fn cupkg_picked(&self, source: CupkgSource, result: Result<Option<PathBuf>, String>) {
         self.profiles.busy.set(ProfilesBusy::None);
         match result {
@@ -296,14 +304,10 @@ impl Ui {
         draft.error.set(String::new());
         let name = draft.name.get().trim().to_owned();
         let export = matches!(source, CupkgSource::Export(_));
-        let hub = self.hub.clone();
+        let ctx = self.hub_snapshot();
         let ui = self.clone();
         self.spawn_worker(async move {
-            let result = blocking(move || {
-                let hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                preview(&hub, source, &path, &name, change)
-            })
-            .await;
+            let result = blocking(move || preview(&ctx, source, &path, &name, change)).await;
             match result {
                 Ok(Ok(Preview::Versions(keys))) => draft.versions.set(keys),
                 Ok(Ok(Preview::Pack(plan))) => draft.plan.set(Some(plan)),
@@ -335,13 +339,12 @@ impl Ui {
         draft.cancel.set(cancel.clone());
         let name = shown.name.clone();
         let attached = (!export && !shown.translations().is_empty()).then(|| shown.clone());
-        let hub = self.hub.clone();
+        let ctx = self.hub_snapshot();
         let ui = self.clone();
         self.spawn_worker(async move {
             let result = blocking(move || {
-                let hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                hub.apply_cupkg_controlled(&shown, cancel.as_deref())?;
-                Ok::<_, HubError>((!export).then(|| (hub.scan_mods(), hub.metadata().to_vec())))
+                ctx.apply_cupkg_controlled(&shown, cancel.as_deref())?;
+                Ok::<_, HubError>((!export).then(|| (ctx.scan_mods(), ctx.metadata().to_vec())))
             })
             .await;
             draft.cancel.set(None);

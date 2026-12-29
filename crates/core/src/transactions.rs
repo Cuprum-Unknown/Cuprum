@@ -92,24 +92,6 @@ impl TransactionPlan {
             unmanaged: Vec::new(),
         })
     }
-
-    pub fn dependencies_of<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a DependencyEdge> {
-        self.dependencies
-            .iter()
-            .filter(move |edge| edge.dependent.eq_ignore_ascii_case(id))
-    }
-
-    pub fn dependents_of<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a DependencyEdge> {
-        self.dependencies
-            .iter()
-            .filter(move |edge| match &edge.state {
-                DependencyState::Matched { provider }
-                | DependencyState::VersionMismatch { provider, .. } => {
-                    provider.eq_ignore_ascii_case(id)
-                }
-                _ => false,
-            })
-    }
 }
 
 fn entries(profile: &Profile) -> Result<BTreeMap<String, &ProfileEntry>, String> {

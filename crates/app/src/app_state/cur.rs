@@ -372,20 +372,24 @@ impl Ui {
         self.cur_manual_files.set(BTreeMap::new());
         self.remote_busy.set(Some(RemoteWork::CurPreview));
         self.spawn_worker(async move {
-            let hub = ui.hub.clone();
+            let ctx = ui.hub_snapshot();
             let result = blocking(move || {
-                hub.lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .preview_cur_local_recipe(&path)
+                ctx.preview_cur_local_recipe(&path)
                     .map_err(|error| error.to_string())
             })
             .await;
             ui.remote_busy.set(None);
             ui.joint_rollback.set(None);
-            ui.joint_preview
-                .set(Some(result.unwrap_or_else(|error| Err(error.to_string()))));
-            ui.task_focus.set(Some("joint-preview"));
-            ui.task_open.set(true);
+            let outcome = result.unwrap_or_else(|error| Err(error.to_string()));
+            let auto_apply = outcome
+                .as_ref()
+                .is_ok_and(crate::app_state::is_auto_applicable);
+            ui.joint_preview.set(Some(outcome));
+            if auto_apply {
+                ui.apply_joint_upgrade();
+            } else {
+                ui.pacman_modal_open.set(true);
+            }
         });
     }
 
@@ -462,13 +466,12 @@ impl Ui {
         let ui = self.clone();
         self.remote_busy.set(Some(RemoteWork::CurPreview));
         self.spawn_worker(async move {
-            let hub = ui.hub.clone();
+            let ctx = ui.hub_snapshot();
             let snapshot = catalog.clone();
             let result = blocking(move || {
-                let locked = hub.lock().unwrap_or_else(|error| error.into_inner());
                 match &source {
-                    Some(cfg) => locked.preview_cur_repo_recipe(cfg, &snapshot, &id, &version),
-                    None => locked.preview_cur_snapshot(&snapshot, &id, &version),
+                    Some(cfg) => ctx.preview_cur_repo_recipe(cfg, &snapshot, &id, &version),
+                    None => ctx.preview_cur_snapshot(&snapshot, &id, &version),
                 }
                 .map_err(|error| error.to_string())
             })
@@ -478,16 +481,22 @@ impl Ui {
                 return;
             }
             ui.joint_rollback.set(None);
-            ui.joint_preview
-                .set(Some(result.unwrap_or_else(|error| Err(error.to_string()))));
-            ui.task_focus.set(Some("joint-preview"));
-            ui.task_open.set(true);
+            let outcome = result.unwrap_or_else(|error| Err(error.to_string()));
+            let auto_apply = outcome
+                .as_ref()
+                .is_ok_and(crate::app_state::is_auto_applicable);
+            ui.joint_preview.set(Some(outcome));
+            if auto_apply {
+                ui.apply_joint_upgrade();
+            } else {
+                ui.pacman_modal_open.set(true);
+            }
         });
     }
 
     pub(super) fn apply_cur(&self, plan: TransactionPlan) {
         let ui = self.clone();
-        let hub = self.hub.clone();
+        let ctx = self.hub_snapshot();
         let cancel = self.joint_cancel.clone();
         let manual_files = self.cur_manual_files.get();
         cancel.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -495,31 +504,40 @@ impl Ui {
         self.spawn_worker(async move {
             let mut tracker = DownloadTracker::start("CUR");
             let result = blocking(move || {
-                let locked = hub.lock().unwrap_or_else(|error| error.into_inner());
-                if plan.cur_local_recipe_path.is_some() {
-                    locked.apply_cur_local_recipe(
-                        &plan,
-                        &manual_files,
-                        &mut |progress| tracker.report(progress),
-                        &cancel,
-                    )
-                } else {
-                    locked.apply_cur_transaction(
-                        &plan,
-                        &manual_files,
-                        &mut |progress| tracker.report(progress),
-                        &cancel,
-                    )
-                }
+                cuprum_core::logs::with_task_log_scope("cur-apply", || {
+                    if plan.cur_local_recipe_path.is_some() {
+                        ctx.apply_cur_local_recipe(
+                            &plan,
+                            &manual_files,
+                            &mut |progress| tracker.report(progress),
+                            &cancel,
+                        )
+                    } else {
+                        ctx.apply_cur_transaction(
+                            &plan,
+                            &manual_files,
+                            &mut |progress| tracker.report(progress),
+                            &cancel,
+                        )
+                    }
+                })
             })
             .await;
             ui.remote_busy.set(None);
             match result {
                 Ok(Ok(())) => {
                     ui.joint_preview.set(None);
+                    ui.pacman_modal_open.set(false);
                     ui.cur_manual_files.set(BTreeMap::new());
-                    ui.refresh_mods();
+                    ui.refresh_mods_quiet();
                     ui.profiles_refresh();
+                    ui.record_task_history(
+                        "cur-apply",
+                        t!("cur.transaction"),
+                        true,
+                        t!("remote.joint_applied"),
+                        true,
+                    );
                     ui.notice.set(t!("remote.joint_applied"));
                 }
                 Ok(Err(error)) => {

@@ -112,19 +112,23 @@ fn install_button(z: &Signal<u8>, ui: &Ui) -> impl IntoElement {
         move || button(&z, move || t!("local.bridge_installing"), false, || {}),
     )
     .otherwise(move || {
+        let controls = controls.clone();
         let action = action.clone();
-        button(
-            &z,
+        let label = move || {
+            if status.get().is_some_and(|status| status.installed) {
+                t!("local.bridge_reinstall")
+            } else {
+                t!("local.bridge_install")
+            }
+        };
+        when(
+            move || !controls.mod_files_busy() && !controls.profiles.is_busy(),
             move || {
-                if status.get().is_some_and(|status| status.installed) {
-                    t!("local.bridge_reinstall")
-                } else {
-                    t!("local.bridge_install")
-                }
+                let action = action.clone();
+                button(&z, label, true, move || action.start_bridge_install())
             },
-            !controls.mod_files_busy() && !controls.profiles.is_busy(),
-            move || action.start_bridge_install(),
         )
+        .otherwise(move || button(&z, label, false, || {}))
     })
 }
 

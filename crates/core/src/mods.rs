@@ -13,6 +13,7 @@ mod scan;
 
 pub(crate) use dependencies::check_requirements;
 pub use dependencies::{DependencyIssue, IssueKind};
+pub(crate) use dotnet::DllEvidence;
 pub(crate) use dotnet::bridge_protocol;
 pub(crate) use dotnet::read_dll as read_dll_evidence;
 pub(crate) use scan::{
@@ -141,13 +142,6 @@ impl InstalledMod {
         }
     }
 
-    pub fn author_label(&self) -> String {
-        self.author
-            .clone()
-            .filter(|value| !value.trim().is_empty())
-            .unwrap_or_else(|| String::from("Unknown author"))
-    }
-
     pub fn evidence_label(&self) -> String {
         let mut evidence = Vec::new();
         if let Some(version) = &self.bepinex_version {
@@ -166,10 +160,6 @@ impl InstalledMod {
         }
     }
 
-    pub fn status_label(&self) -> &'static str {
-        self.status.label()
-    }
-
     pub fn status_detail(&self) -> String {
         match self.status {
             ModStatus::Disabled => String::from("Disabled — re-enable to manage updates."),
@@ -184,12 +174,5 @@ impl InstalledMod {
             ),
             ModStatus::Unknown => String::from("No comparable version or modified time was found."),
         }
-    }
-
-    pub fn description_label(&self) -> String {
-        self.description
-            .clone()
-            .filter(|value| !value.trim().is_empty())
-            .unwrap_or_else(|| String::from("No description was supplied by the mod author."))
     }
 }

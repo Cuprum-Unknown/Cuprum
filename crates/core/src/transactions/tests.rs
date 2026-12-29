@@ -24,10 +24,10 @@ fn reports_joint_upgrade_and_reverse_dependencies_without_mutating_profiles() {
     let mut target = before.clone();
     target.entries[1].version = "2.0.0".into();
     let blocked = TransactionPlan::between(&before, &target).unwrap();
-    assert!(matches!(
-        blocked.dependents_of("B").next().unwrap().state,
-        DependencyState::VersionMismatch { .. }
-    ));
+    assert!(blocked.dependencies.iter().any(|edge| matches!(
+        &edge.state,
+        DependencyState::VersionMismatch { provider, .. } if provider == "B"
+    )));
     target.entries[0] = entry("A", "2.0.0", &["Test-B-2.0.0", "Test-C-1.0.0"]);
     target.entries.push(entry("C", "1.0.0", &[]));
     let plan = TransactionPlan::between(&before, &target).unwrap();
@@ -42,7 +42,13 @@ fn reports_joint_upgrade_and_reverse_dependencies_without_mutating_profiles() {
             PackageAction::Install
         ]
     );
-    assert_eq!(plan.dependencies_of("A").count(), 2);
+    assert_eq!(
+        plan.dependencies
+            .iter()
+            .filter(|edge| edge.dependent == "A")
+            .count(),
+        2
+    );
     assert!(
         plan.dependencies
             .iter()

@@ -335,28 +335,7 @@ impl Hub {
         )))
     }
 
-    pub fn prepare_nexus_package(
-        &self,
-        archive: &Path,
-        id: u64,
-        name: &str,
-    ) -> Result<PackagePlan, HubError> {
-        let staged = self.stage_download(archive, &self.staging_root())?;
-        let requirements = self.catalogs.dependencies.requirements_for(&[name]);
-        let result = self.finish_package(
-            &staged,
-            None,
-            Some(name),
-            &format!("nexus:{id}"),
-            requirements,
-        );
-        if result.is_err() {
-            self.discard_staging(&staged.staging_root);
-        }
-        result
-    }
-
-    pub fn apply_package(&mut self, plan: &PackagePlan) -> Result<PackageReport, HubError> {
+    pub fn apply_package(&self, plan: &PackagePlan) -> Result<PackageReport, HubError> {
         self.require_generation_deployment()?;
         if plan.source.starts_with(crate::thunderstore::SOURCE_PREFIX) && plan.replacement.is_none()
         {

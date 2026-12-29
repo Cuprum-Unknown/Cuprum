@@ -9,7 +9,7 @@ mod thunderstore;
 pub(super) mod toolbar;
 
 use crate::app_state::{Ui, catalogue_page_count};
-use crate::components::{button, pix, rise_in, scaled};
+use crate::components::{button, pix, scaled};
 use crate::palette::*;
 use nsh_core::prelude::*;
 use toolbar::Controls;
@@ -175,7 +175,6 @@ pub fn page(ui: &Ui) -> impl IntoElement {
         })
         .p(scaled(&z, 12.0))
         .gap(scaled(&z, 8.0))
-        .bind_motion(&rise_in())
         .child(when(
             move || {
                 !compact.get()

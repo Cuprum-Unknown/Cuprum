@@ -6,17 +6,17 @@ use super::DeleteDrift;
 
 use crate::bridge::server::BridgeError;
 use crate::easytier::{ReleaseError, TunnelError};
+use crate::github_gist::GithubGistError;
 use crate::launch::LaunchError;
 use crate::metadata;
 use crate::mods::{self, DependencyIssue, ModsError};
 use crate::multiplayer::PortError;
 use crate::network::NetworkError;
-use crate::nexus::NexusError;
-use crate::nexus_auth::KeyStoreError;
 use crate::packages::PackageError;
 use crate::paths::PathError;
 use crate::profiles::ProfileError;
 use crate::room::RoomError;
+use crate::secret_store::KeyStoreError;
 use crate::sources;
 
 #[derive(Debug)]
@@ -49,11 +49,7 @@ pub enum HubError {
     Settings(io::Error),
     Network(NetworkError),
     Cache(metadata::MetadataCacheError),
-    Nexus(NexusError),
     Credentials(KeyStoreError),
-    MissingGithubToken,
-    GithubTokenRejected,
-    GithubResponse(String),
     Json(serde_json::Error),
     UnexpectedContent,
     NetworkUnavailable,
@@ -73,6 +69,7 @@ pub enum HubError {
     Apply(String),
     GameRunning,
     Github(String),
+    GithubGist(GithubGistError),
     Update(String),
     Io(io::Error),
 }
@@ -141,20 +138,7 @@ impl std::fmt::Display for HubError {
             Self::Settings(error) => write!(formatter, "Could not save settings: {error}"),
             Self::Network(error) => error.fmt(formatter),
             Self::Cache(error) => error.fmt(formatter),
-            Self::Nexus(error) => error.fmt(formatter),
             Self::Credentials(error) => error.fmt(formatter),
-            Self::MissingGithubToken => formatter.write_str(
-                "No GitHub token is saved. Add one in Settings to raise the GitHub API rate limit.",
-            ),
-            Self::GithubTokenRejected => {
-                formatter.write_str("GitHub rejected the token. Save a valid one in Settings.")
-            }
-            Self::GithubResponse(message) => {
-                write!(
-                    formatter,
-                    "GitHub returned an unexpected response: {message}"
-                )
-            }
             Self::Json(error) => write!(
                 formatter,
                 "The community catalogue is not valid JSON: {error}"
@@ -212,6 +196,7 @@ impl std::fmt::Display for HubError {
                 )
             }
             Self::Github(message) => write!(formatter, "GitHub update failed: {message}"),
+            Self::GithubGist(error) => error.fmt(formatter),
             Self::Update(message) => write!(formatter, "Could not prepare the update: {message}"),
             Self::Io(error) => write!(formatter, "I/O error: {error}"),
         }
@@ -245,8 +230,8 @@ impl std::error::Error for HubError {
             Self::Settings(error) => Some(error),
             Self::Network(error) => Some(error),
             Self::Cache(error) => Some(error),
-            Self::Nexus(error) => Some(error),
             Self::Credentials(error) => Some(error),
+            Self::GithubGist(error) => Some(error),
             Self::Json(error) => Some(error),
             Self::Io(error) => Some(error),
             Self::Dependencies(_)
@@ -259,10 +244,7 @@ impl std::error::Error for HubError {
             | Self::Apply(_)
             | Self::GameRunning
             | Self::Github(_)
-            | Self::Update(_)
-            | Self::MissingGithubToken
-            | Self::GithubTokenRejected
-            | Self::GithubResponse(_) => None,
+            | Self::Update(_) => None,
         }
     }
 }
@@ -297,9 +279,9 @@ impl From<KeyStoreError> for HubError {
     }
 }
 
-impl From<NexusError> for HubError {
-    fn from(error: NexusError) -> Self {
-        Self::Nexus(error)
+impl From<GithubGistError> for HubError {
+    fn from(error: GithubGistError) -> Self {
+        Self::GithubGist(error)
     }
 }
 

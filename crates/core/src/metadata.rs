@@ -60,35 +60,6 @@ pub struct MetadataStatistics {
 }
 
 impl MetadataMod {
-    /// Candidate primary plugins, not a proof of package identity.
-    pub fn own_plugin_candidates(&self) -> Vec<(&str, &str)> {
-        const SHARED: &[&str] = &[
-            "net.cucorelib",
-            "com.rushellxyz.rshlib",
-            "com.vertigo.traplib",
-            "com.deltash.craftingframework",
-            "kef.casualtiesunknown.pluginruntime",
-            "ICEneco.ICEnecoCustomItemAPI",
-            "com.kanisuko.scavsetlib",
-            "lite.npclib",
-        ];
-        let entries: Vec<_> = self
-            .bepinex_plugins
-            .iter()
-            .map(|(guid, version)| (guid.as_str(), version.as_str()))
-            .collect();
-        let primary: Vec<_> = entries
-            .iter()
-            .copied()
-            .filter(|(guid, _)| {
-                !SHARED
-                    .iter()
-                    .any(|shared| shared.eq_ignore_ascii_case(guid))
-            })
-            .collect();
-        if primary.is_empty() { entries } else { primary }
-    }
-
     pub fn image_url(&self) -> Option<&str> {
         self.links.icon.as_deref()
     }
@@ -167,34 +138,6 @@ impl MetadataMod {
             }
         }
         None
-    }
-
-    pub fn file_size_label(&self) -> String {
-        match self.latest_file_size_bytes() {
-            Some(bytes) => format!("Size {}", format_size(bytes)),
-            None => "Size not supplied".to_string(),
-        }
-    }
-
-    pub fn total_downloads_label(&self) -> String {
-        format!(
-            "{} total downloads",
-            format_number(self.statistics.total_downloads)
-        )
-    }
-
-    pub fn unique_downloads_label(&self) -> String {
-        format!(
-            "{} unique downloads",
-            format_number(self.statistics.unique_downloads)
-        )
-    }
-
-    pub fn endorsements_label(&self) -> String {
-        format!(
-            "{} endorsements",
-            format_number(self.statistics.endorsements)
-        )
     }
 
     pub fn is_adult_content(&self) -> bool {
@@ -327,6 +270,7 @@ impl std::error::Error for MetadataCacheError {
     }
 }
 
+#[derive(Clone)]
 pub struct MetadataCache {
     cache_path: PathBuf,
     state_path: PathBuf,
@@ -346,10 +290,6 @@ impl MetadataCache {
 
     pub fn state_path(&self) -> &Path {
         &self.state_path
-    }
-
-    pub fn has_cache(&self) -> bool {
-        self.cache_path.is_file()
     }
 
     pub fn is_stale(&self) -> bool {
@@ -491,38 +431,6 @@ fn parse_timestamp(text: &str) -> Option<DateTime<Utc>> {
     None
 }
 
-fn format_number(value: i64) -> String {
-    let negative = value < 0;
-    let digits = value.unsigned_abs().to_string();
-    let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
-    for (index, character) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            grouped.push(',');
-        }
-        grouped.push(character);
-    }
-    if negative {
-        format!("-{grouped}")
-    } else {
-        grouped
-    }
-}
-
-fn format_size(bytes: i64) -> String {
-    let mut value = bytes as f64;
-    let units = ["B", "KB", "MB", "GB"];
-    let mut unit = 0;
-    while value >= 1024.0 && unit < units.len() - 1 {
-        value /= 1024.0;
-        unit += 1;
-    }
-    let mut text = format!("{value:.2}");
-    if text.contains('.') {
-        text = text.trim_end_matches('0').trim_end_matches('.').to_string();
-    }
-    format!("{text} {}", units[unit])
-}
-
 fn read_limited(path: &Path) -> Option<String> {
     let metadata = fs::metadata(path).ok()?;
     if metadata.len() > crate::network::DEFAULT_MAX_BODY_BYTES {
@@ -604,9 +512,6 @@ mod tests {
             Some("2026-01-02T03:04:05+00:00".to_string())
         );
         assert_eq!(first.latest_file_size_bytes(), Some(2048));
-        assert_eq!(first.file_size_label(), "Size 2 KB");
-        assert_eq!(first.total_downloads_label(), "5,678 total downloads");
-        assert_eq!(first.endorsements_label(), "12 endorsements");
 
         let url = "https://example.com/mod?tab=description";
         let mut with_query = first.clone();
@@ -628,7 +533,6 @@ mod tests {
             Some(1_700_000_000)
         );
         assert_eq!(mods[0].latest_file_size_bytes(), Some(1_048_576));
-        assert_eq!(mods[0].file_size_label(), "Size 1 MB");
     }
 
     #[test]
@@ -646,7 +550,6 @@ mod tests {
             last_modified: Some("Wed, 21 Oct 2026 07:28:00 GMT".to_string()),
         };
         cache.store(SAMPLE, &state).unwrap();
-        assert!(cache.has_cache());
         assert_eq!(cache.load_cached().unwrap().len(), 2);
         assert_eq!(cache.load_state(), state);
         assert_eq!(
@@ -692,7 +595,6 @@ mod tests {
     fn missing_or_corrupt_cache_is_none_and_state_defaults() {
         let dir = temp_dir("metadata-missing");
         let cache = MetadataCache::new(&dir);
-        assert!(!cache.has_cache());
         assert!(cache.load_cached().is_none());
         assert!(cache.is_stale());
         assert_eq!(cache.load_state(), HttpState::default());
@@ -712,10 +614,6 @@ mod identity_evidence_tests {
         let hash = "A".repeat(64);
         let input = serde_json::json!([{"Id":"nexus-1","bepinexPlugins":{"net.cucorelib":"1.1","main.plugin":"4.0.8.3"}, "dllSHA256s":{"main.dll":hash,"bad.dll":"bad"},"SHA256":"invalid"}]);
         let items = parse_mods(&input.to_string()).unwrap();
-        assert_eq!(
-            items[0].own_plugin_candidates(),
-            vec![("main.plugin", "4.0.8.3")]
-        );
         assert_eq!(items[0].dll_sha256s["main.dll"], "a".repeat(64));
         assert_eq!(items[0].dll_sha256s.len(), 1);
         assert!(items[0].archive_sha256.is_none());

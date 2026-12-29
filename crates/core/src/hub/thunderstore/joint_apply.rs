@@ -4,7 +4,7 @@ use crate::transactions::{PackageAction, TransactionPlan};
 
 impl Hub {
     pub fn apply_thunderstore_transaction_control(
-        &mut self,
+        &self,
         confirmed: &TransactionPlan,
         progress: &mut dyn FnMut(DownloadProgress),
         cancel: &std::sync::atomic::AtomicBool,
@@ -18,7 +18,7 @@ impl Hub {
 
     #[cfg(test)]
     pub(super) fn apply_joint_with(
-        &mut self,
+        &self,
         confirmed: &TransactionPlan,
         stage: impl FnOnce(&Self) -> Result<(), HubError>,
     ) -> Result<(), HubError> {
@@ -26,7 +26,7 @@ impl Hub {
     }
 
     fn apply_joint_control(
-        &mut self,
+        &self,
         confirmed: &TransactionPlan,
         stage: impl FnOnce(&Self) -> Result<(), HubError>,
         cancel: Option<&std::sync::atomic::AtomicBool>,
@@ -38,7 +38,7 @@ impl Hub {
             return Err(HubError::GameRunning);
         }
         let (package, version) = confirmed.request.as_ref().ok_or_else(changed)?;
-        self.recheck_joint_plan(package, version, confirmed)?;
+        let verified_active = self.recheck_joint_plan(package, version, confirmed, None)?;
         if confirmed
             .changes
             .iter()
@@ -52,10 +52,14 @@ impl Hub {
         }
         stage(self)?;
         check_cancel(cancel)?;
-        self.recheck_joint_plan(package, version, confirmed)?;
-        self.publish_v2(Some(&confirmed.before), &confirmed.after, || {
-            check_cancel(cancel)
-        })
+        let verified_active =
+            self.recheck_joint_plan(package, version, confirmed, verified_active.as_ref())?;
+        self.publish_v2_verified(
+            Some(&confirmed.before),
+            verified_active.as_ref(),
+            &confirmed.after,
+            |_| check_cancel(cancel),
+        )
     }
 
     fn recheck_joint_plan(
@@ -63,11 +67,12 @@ impl Hub {
         package: &str,
         version: &str,
         confirmed: &TransactionPlan,
-    ) -> Result<(), HubError> {
+        already_verified: Option<&(String, Profile)>,
+    ) -> Result<Option<(String, Profile)>, HubError> {
         use crate::transactions::solver::SolveError;
 
-        match self.preview_thunderstore_transaction(package, version) {
-            Ok(plan) if plan == *confirmed => Ok(()),
+        match self.preview_thunderstore_transaction_verified(package, version, already_verified) {
+            Ok((plan, verified)) if plan == *confirmed => Ok(verified),
             Ok(_) | Err(HubError::DependencyResolution(SolveError::Conflict(_))) => Err(changed()),
             Err(error) => Err(error),
         }
@@ -79,10 +84,7 @@ impl Hub {
         progress: &mut dyn FnMut(DownloadProgress),
         cancel: Option<&std::sync::atomic::AtomicBool>,
     ) -> Result<(), HubError> {
-        let catalogue = self
-            .thunderstore_catalogue()
-            .cached()
-            .map_err(HubError::Io)?;
+        let catalogue = self.cached_thunderstore_packages().map_err(HubError::Io)?;
         for change in &confirmed.changes {
             check_cancel(cancel)?;
             match change.action {

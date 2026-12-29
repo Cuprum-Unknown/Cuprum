@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 mod copy;
 use crate::paths::is_link;
 pub(crate) use copy::{
-    copy_file, copy_tree, materialize_file, materialize_tree, remove_dir_all, remove_file,
+    copy_file, copy_file_synced, copy_tree, materialize_file, materialize_tree, remove_dir_all,
+    remove_file,
 };
 #[cfg(windows)]
 pub(crate) use copy::{is_writable_text, set_readonly};

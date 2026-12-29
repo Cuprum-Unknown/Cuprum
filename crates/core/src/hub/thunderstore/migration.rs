@@ -2,6 +2,74 @@ use super::*;
 use crate::{mods, paths, profiles::ProfileEntry};
 
 impl Hub {
+    /// Resolves all unique Thunderstore migration candidates in a single pass for browse UI badges.
+    pub fn thunderstore_migration_candidates(
+        &self,
+        packages: &[Package],
+        items: &[mods::InstalledMod],
+    ) -> std::collections::BTreeMap<String, mods::InstalledMod> {
+        let mut result = std::collections::BTreeMap::new();
+        let Some((_, profile)) = self.active_profile() else {
+            return result;
+        };
+        let Ok(plugins) = self.plugins_dir() else {
+            return result;
+        };
+        let verified = std::cell::LazyCell::new(|| {
+            self.active_runtime_lightweight()
+                .is_ok_and(|active| active.is_some_and(|(_, current)| current == profile))
+        });
+        let enabled_targets: Vec<(&ProfileEntry, PathBuf)> = profile
+            .entries
+            .iter()
+            .filter(|entry| entry.enabled && entry.source.is_some())
+            .filter_map(|entry| {
+                let target = profiles::entry_target(entry, &self.store, &plugins)?;
+                Some((entry, target))
+            })
+            .collect();
+        if enabled_targets.is_empty() {
+            return result;
+        }
+        for package in packages {
+            let Some(identity) = self.catalogs.identities.get(&package.full_name) else {
+                continue;
+            };
+            let mut candidates = enabled_targets
+                .iter()
+                .filter(|(entry, _)| {
+                    entry
+                        .source
+                        .as_deref()
+                        .is_some_and(|source| identity.replaces(source))
+                })
+                .filter_map(|(_, target)| {
+                    if !*verified {
+                        return None;
+                    }
+                    let item = items
+                        .iter()
+                        .find(|item| paths::same_target(&item.source_path, target))?;
+                    let guid_matches = item
+                        .guid
+                        .as_deref()
+                        .is_some_and(|guid| guid.eq_ignore_ascii_case(&identity.guid))
+                        || item.dll_paths.iter().any(|dll| {
+                            mods::read_identity(dll)
+                                .and_then(|(_, guid)| guid)
+                                .is_some_and(|guid| guid.eq_ignore_ascii_case(&identity.guid))
+                        });
+                    guid_matches.then(|| item.clone())
+                });
+            if let Some(candidate) = candidates.next()
+                && candidates.next().is_none()
+            {
+                result.insert(package.full_name.to_ascii_lowercase(), candidate);
+            }
+        }
+        result
+    }
+
     pub fn thunderstore_migration_candidate(
         &self,
         package: &str,

@@ -13,35 +13,42 @@
 - **A7 (P0)** 全局缩放：1x/2x/3x（默认 2x）整数倍，作用到整个窗口（继承），启动时应用、改设置即时应用；不提供任意字号。
 - **A8 (P1)** 启动流程：读设置 → 应用界面缩放（1x/2x/3x）→ 装载缓存公告并渲染 → 公告过期则后台刷新 → 启动下载监视器 → 游戏路径为空则自动检测（≤20s，失败弹检测对话框可跳设置）；首次启动由设置向导承接（A10），向导打开时跳过本次自动检测；向导跳过或完成后仍为空则不再自动检测，可在设置页手动检测。
 - **A9 (P1)** 单实例行为：当前实现无单实例锁（不实现也可），但下载监视器必须只跑一份。
-- **A10 (P1)** 设置向导：首次启动时（`setupCompleted` 为 false）先显示居中的应用图标、简介和设置入口。进入后底部显示可点击的六步点线进度条，当前步骤高亮。向前跳转沿用当前页的保存与校验，向后跳转保留草稿，跳过的步骤不自动执行。仅在创建并启用档案时暂时锁定导航。欢迎页和向导均保留窗口拖动、最小化、最大化和关闭按钮。向导共六步，依次设置游戏目录、检查 BepInEx、设置下载和 Store 目录、初始化模组档案及外观，最后显示汇总。已有活动档案时显示名称；否则预览游戏路径和新档案名，确认后创建并启用空档案。默认名为 `Default`，重名时依次尝试 `Default 2`、`Default 3`。原档案、插件和配置留在原处。缺少游戏目录或兼容的 BepInEx 时提示前置步骤。退出向导和完成都会保存完成标记，设置页可随时重开，模组档案页也提供直接入口。
+- **A10 (P1)** 设置向导：首次启动时（`setupCompleted` 为 false）先显示居中 64×64 清晰应用图标、简介和设置入口。进入后底部显示可点击的六步点线进度条，当前步骤高亮。向前跳转沿用当前页的保存与校验，向后跳转保留草稿，跳过的步骤不自动执行。仅在安装 BepInEx 或创建并启用档案时暂时锁定导航。欢迎页和向导均保留窗口拖动、最小化、最大化和关闭按钮。向导共六步，依次设置外观（语言与缩放）、游戏目录（首次进入为空时自动尝试检测，浏览后即时保存并提示未检测到可执行文件）、检查并可直接安装/修复 BepInEx、初始化模组档案、设置内容库目录（可选），最后显示汇总。已有活动档案时显示名称；否则预览游戏路径和新档案名，确认后创建并启用空档案。默认名为 `Default`，重名时依次尝试 `Default 2`、`Default 3`。原档案、插件和配置留在原处。缺少游戏目录或兼容的 BepInEx 时提示前置步骤，可直接返回 BepInEx 步骤或跳至设置页。退出向导和完成都会保存完成标记，设置页可随时重开，模组档案页也提供直接入口。
 - **A11 (P1)** 关于页展示产品名与版本，以及项目源码、反馈问题和许可证全文的 HTTPS 外链。外链经 Hub 交给系统浏览器打开。页面注明项目为非官方，与 Nexus Mods、游戏开发者无隶属关系。点击「回声洞」后，按界面语言从奥桑小故事、中文梗、英文梗和 Cuprum 自己的梗中加权抽取一条。英文界面提高英文梗权重、降低中文梗权重。有多条可抽时避开上一条。回声区域按界面语言单独注明社区梗来源、开发者立场及侵权反馈入口。 [关于页](../app/pages/about/overview.md)
 - **A12 (P0)** 任务中心：标题栏任务按钮显示非零待处理数，点击打开独立滚动的侧抽屉，可用鼠标或键盘调宽。按需处理、进行中、本次失败排列。EasyTier 下载、档案设置和 Thunderstore 安装的一次失败对应一张可从页面或提示打开的卡片，日志与卡片共用事件编号。复制按钮提供可公开摘要，技术详情可展开。事务预览将实际变更与已通过的依赖检查分开，后者默认折叠。Thunderstore 求解阻塞卡显示版本要求和冲突点，并按原因提供查找兼容版本、刷新目录或重新检查方案的入口。关闭游戏后解除游戏运行中造成的阻塞，应用仍需用户确认。
-- **A13 (P0)** 批量更新：本地页的选择按部署路径保存，见 [E8](mods.md#e-本地模组管理)。已安装页与任务中心共用批量更新资格，只统计已选且能走现有 Nexus 队列的项目，Thunderstore 仍走单项更新。任务中心的批量卡片给出 Update selected (N) / Update all (M)，计数现算。点按钮后先逐项预检依赖（使用 Nexus 更新准备流程），任一项 Missing / Outdated 就整批不开始，只弹一张聚合依赖卡列出全部阻塞；依赖解决后重新点击才开跑。干净的一批在 worker 里顺序执行：预检 → 应用前重查依赖 → 应用，卡片显示当前项 index/total；单项失败写日志并继续下一项，批量操作结束后保留一张失败摘要卡。单条更新行为不变。
+- **A13 (P0)** 批量操作：本地页的选择按部署路径保存，见 [E8](mods.md#e-本地模组管理)，支持批量启用、禁用与移除。个人 Nexus API 直连与批量直连队列因不满足 Nexus API 可接受使用政策已移除；Nexus 更新改为打开普通浏览器下载页（`?tab=files`），Thunderstore 走联合事务更新。
 - **A14 (P1)** QWERTY 键盘导航首版覆盖侧栏、本地模组和任务中心。方向键或 `j` / `k` 逐项移动，`g g` / `g e` 到首尾，`g h` / `g j` / `g l` 到侧栏、本地模组、任务中心。用 `F6` / `Shift+F6` 循环导航区。输入框继续交给原生输入法。菜单、抽屉和确认弹层关闭后恢复焦点，目标消失时回到相邻项或区入口。安装与删除沿用显式确认。
 
 ### O. 外观系统（像素风）
 
-视觉基准是游戏内 UI 的像素硬边、方角与面板层级。默认主题 Copper 用冷灰区分背景与面板，绿色标记操作和选中状态。窗口不显示游戏画面，也不做渐变、阴影或毛玻璃。
+视觉基准是《未知伤亡》（`UNI-HEALTH`）1-bit 高对比像素监控终端：纯黑底板、硬边框、方角与严格克制的语义信号色。窗口保留原生平滑滚动，切页与控件采用 0ms 瞬切硬反色，主页提供可关闭的 NSH 原生 WGSL `Code rain` 背景。
 
-- **O1 (P0)** 内置 Copper、Patina、Console、One Dark、Tokyo Night，并可读取应用数据目录下的 `Theme.toml`。浅色主题 Patina 用岩灰色标题栏与侧栏、铜绿选中底和赤铜色详情主按钮。设置分类保留细边框，主题、缩放和语言的未选项用浅灰底块分隔。见[主题说明](../app/palette/overview.md)。下表是默认 Copper 色板。
+- **O1 (P0)** 内置 `Console`（默认）与 `One Dark` 两套暗色主题，并可读取应用数据目录下的 `Theme.toml` 覆盖色值；历史 `"copper"` / `"patina"` / `"tokyonight"` / `"light"` 与未知主题 ID 静默回退到 `Console`。见[主题说明](../app/palette/overview.md)。下表是默认 `Console` 色板。
 
 | token | 值 | 用途 |
 |---|---|---|
-| `bg` | `#0C1011` | 窗口与页面底 |
-| `surface` | `#151B1C` | 面板底 |
-| `surface_raised` | `#242D2E` | 悬停行、标题栏、控件底 |
-| `border` | `#778784` | 控件与区域分界 |
-| `border_dim` | `#3D4C4A` | 行分隔线、次要描边 |
-| `text` | `#F0EFE3` | 正文 |
-| `text_muted` | `#C0CEC8` | 作者、统计、次要说明 |
-| `text_dim` | `#A5B6B0` | 占位符、辅助说明 |
-| `accent` | `#64E49F` | 已安装、可用、数值、启动按钮文字 |
-| `accent_surface` | `#19352C` | 选中导航、启动按钮底、控件悬停底 |
-| `accent_press` | `#254639` | 控件按下底 |
-| `warn` | `#FFCC70` | 有更新、警告、倒计时 |
-| `danger` | `#FF9893` | 错误、破坏性操作、禁用标记 |
-| `link` | `#95D5E5` | 外链、焦点框 |
-| `request` | `#E4ADDB` | 分享码请求 |
+| `bg` | `#000000` | 窗口与页面底 |
+| `surface` | `#000000` | 面板底 |
+| `surface_raised` | `#0F0F0F` | 抬高弹层与次级区底 |
+| `border` | `#FFFFFF` | 主硬框与主控件边框 |
+| `border_dim` | `#666666` | 次级交互边框（≥3:1） |
+| `divider` | `#242424` | 弱分割线 |
+| `text` | `#FFFFFF` | 主文字 |
+| `text_muted` | `#8C8C8C` | 辅助说明与未激活项文字（≥4.5:1） |
+| `text_dim` | `#525252` | 禁用态文字与图标 |
+| `accent` | `#FF690B` | 信号橙主按钮、当前档案竖条与聚焦强调 |
+| `accent_surface` | `#FF690B` | 信号橙实心底（配 `on_accent` 纯黑字） |
+| `accent_press` | `#E05A00` | 信号橙按下底 |
+| `on_accent` | `#000000` | 强调色实心底上的主文字 |
+| `inverse_bg` | `#FFFFFF` | 硬反色悬停与侧栏选中底 |
+| `inverse_fg` | `#000000` | 硬反色悬停与侧栏选中字 |
+| `success` | `#52D16B` | 临床绿正常状态、`STORE: OK`、0 冲突 |
+| `info` | `#38BDF8` | 冷青蓝云端同步、联机与来源徽章 |
+| `warn` | `#FFB020` | 警告、更新与待确认 |
+| `danger` | `#FF3030` | 危急红冲突、缺前置、删除与回滚 |
+| `on_danger` | `#000000` | 危急红反色悬停字 |
+| `link` | `#38BDF8` | 外链 |
+| `request` | `#38BDF8` | 房间码与联机标识 |
 
 - **O2 (P0)** 语义映射由主题定义。各页面共享同一组配色角色。
 - **O3 (P0)** 字体：内嵌「Fusion Pixel 12px」（OFL，含中英日字形），缺字形回落「Ark Pixel 12px」，再回落系统等宽；以 12px 为正文字号，次要信息与标题使用 10–14px，按界面倍率缩放。禁用字体平滑与亚像素定位，文本基线必须落在整数像素。
@@ -60,13 +67,13 @@
 
 设置页分组（每组一节，字段逐项复刻）：
 
-- **P1 (P0) Folders**：Game folder（文本框 + Browse… + Detect）、Content library folder（内容库目录）、Keep imported archives 开关（tooltip 说明“关=装完就移走”）。
+- **P1 (P0) Folders**：Game folder（路径显示 + Detect + Browse + Rescan，缺少可执行文件时提示）、Content library folder（内容库目录）。
 - **P2 (P1) Appearance**：界面缩放三档（1x / 2x / 3x，默认 2x，改后即时生效）；主题选中后当前视图立即换色，并在下次启动时恢复选择。界面语言支持跟随系统、简体中文、英语和日语。切换后，语言提示、凭据状态及目录缺省文案使用切换后的语言。下次启动时，首条提示也使用已选语言。
-- **P3 (P1) Nexus Mods**：key 输入 + Save / Clear + 说明“Premium 才能直连下载，可选”。
-- **GitHub 下载** 在「服务与凭据」中启用或关闭 GH-Proxy 备用线路。默认关闭，保存成功后新任务生效，无需令牌。仅对[带 SHA-256 的公开 Release 资产](../core/github/overview.md)在连接失败时匿名重试一次。
+- **P3 (P1) GitHub 账号与 Gist 云备份**：采用 GitHub OAuth Device Flow（仅 `gist` 权限），支持私密 Gist 备份、列出、恢复（走 `.cupkg` 预览确认）与删除档案。个人 Nexus API Key 已移除。
+- **GitHub 下载** 在「服务与凭据」中启用或关闭 GH-Proxy 备用线路。默认关闭，保存成功后新任务生效，无需令牌。仅对[带 SHA-256 的公开 Release 资产](../core/network/overview.md)在连接失败时匿名重试一次。
 - **P4 (P1) Extras**：Enable easter eggs（“下次启动生效”）。
 - **P5 (P1) Diagnostics**：说明文字、Copy report、Open logs folder。
-- **P6 (P0)** 设置模型字段：gamePath、backupPath("Backups")、storePath、disableAutoDeleteImportedParentFiles、uiScale(2)、language("system"，跟随设备或 BCP 47 语言标签)、theme("copper")、highContrastMode(false)、protectedFilesPath("ProtectedFiles")、easterEggsEnabled、easterEggsPreferenceInitialized、localModsShareColumnCollapsed/Visible、dashboardListView、dashboardShowAdultMods、githubProxyFallback(false)、ignoredDependencyNames[]、homeOrder[]、setupCompleted(false，向导完成或跳过时置 true)。旧字段（downloadPath、textSize、四个颜色、activeUiPreset、animatedRgbEnabled、customUiPresets、themeColoursInitialized、rebrandThemeInitialized、缓存兼容性字段）读取时忽略、保存时丢弃。
+- **P6 (P0)** 设置模型字段：gamePath、backupPath("Backups")、storePath、uiScale(2)、language("system"，跟随设备或 BCP 47 语言标签)、theme("copper")、dashboardListView、dashboardShowAdultMods、githubProxyFallback(false)、ignoredDependencyNames[]、homeOrder[]、setupCompleted(false，向导完成或跳过时置 true)、bridge、curSources[]。旧字段（downloadPath、protectedFilesPath、disableAutoDeleteImportedParentFiles、highContrastMode、easterEggs*、localModsShareColumn*、textSize、四个颜色、activeUiPreset、animatedRgbEnabled、customUiPresets、themeColoursInitialized、rebrandThemeInitialized、缓存兼容性字段）读取时忽略、保存时丢弃。
 - **P7 (P0)** 容错：JSON 解析失败不覆盖原文件，本次用默认值；数值越界夹紧（界面缩放 1–3、缩放档位非法则回落 2x）。
 - **P8 (P1)** 写入用缩进 JSON，便于用户手改。
 - **P9 (P1)** 设置页顶部固定「重新运行设置向导 / Run setup again / セットアップを再実行」按钮，始终可见；点击重开向导，不弹确认、不清已保存的设置，向导内每步仍即时保存。

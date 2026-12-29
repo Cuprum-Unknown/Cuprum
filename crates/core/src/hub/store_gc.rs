@@ -75,7 +75,12 @@ impl Hub {
             }
         }
         for (installation, record) in &state.installations {
-            roots.insert(record.game_root.canonicalize().map_err(HubError::Io)?);
+            let root = match record.game_root.canonicalize() {
+                Ok(path) => path,
+                Err(err) if err.kind() == io::ErrorKind::NotFound => record.game_root.clone(),
+                Err(err) => return Err(HubError::Io(err)),
+            };
+            roots.insert(root);
             for (_, runtime) in catalog.all_runtimes(installation)? {
                 add_profile(&mut used, runtime.profile());
             }
@@ -87,7 +92,9 @@ impl Hub {
         let catalog = self.profile_catalog();
         let mut plans = vec![];
         for (installation, record) in catalog.load()?.installations {
-            if crate::install::game_running(&record.game_root).map_err(HubError::Io)? {
+            if record.game_root.exists()
+                && crate::install::game_running(&record.game_root).map_err(HubError::Io)?
+            {
                 return Err(HubError::GameRunning);
             }
             let classified = catalog.classify_runtimes(&installation)?;
@@ -151,6 +158,7 @@ impl Hub {
             .load()?
             .installations
             .values()
+            .filter(|record| record.game_root.exists())
             .map(|record| toggle::doorstop_lock(&record.game_root))
             .collect::<Result<Vec<_>, _>>()?;
         if self.preview_store_gc()? != *confirmed {
@@ -305,6 +313,56 @@ mod tests {
         for id in ["old", "disabled", "late", "other-game", "modified"] {
             assert!(hub.store.resolve(id, "1").is_some());
         }
+        assert!(hub.store.resolve("unused", "1").is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn store_gc_succeeds_when_historical_game_folder_was_removed() {
+        let root = crate::test_support::temp_dir("store-gc-missing-root");
+        let game = root.join("game");
+        fs::create_dir_all(game.join("BepInEx/plugins")).unwrap();
+        let mut hub = Hub::open_at(root.join("app"));
+        hub.settings.game_path = game.to_string_lossy().into_owned();
+        let file = root.join("Sample.dll");
+        fs::write(&file, b"content").unwrap();
+        for id in ["active-mod", "other-game", "unused"] {
+            hub.store.import_file(&file, id, "1", "local").unwrap();
+        }
+        let mut first = Profile::new("First");
+        first.active = true;
+        first.entries.push(crate::profiles::ProfileEntry {
+            mod_id: "active-mod".into(),
+            version: "1".into(),
+            source: Some("local".into()),
+            ..Default::default()
+        });
+        crate::hub::profile_catalog::activate_profile_fixture(&hub, &first);
+
+        let mut second = Profile::new("Second");
+        second.entries.push(crate::profiles::ProfileEntry {
+            mod_id: "other-game".into(),
+            version: "1".into(),
+            source: Some("local".into()),
+            ..Default::default()
+        });
+        let first_game = hub.settings.game_path.clone();
+        let second_game = root.join("second-game");
+        fs::create_dir(&second_game).unwrap();
+        hub.settings.game_path = second_game.to_string_lossy().into_owned();
+        crate::hub::profile_catalog::activate_profile_fixture(&hub, &second);
+        hub.settings.game_path = first_game;
+
+        fs::remove_dir_all(&second_game).unwrap();
+        assert!(!second_game.exists());
+
+        let preview = hub.preview_store_gc().unwrap();
+        assert_eq!(preview.candidates.len(), 1);
+        assert_eq!(preview.candidates[0].item.mod_id, "unused");
+        assert_eq!(preview.game_roots.len(), 2);
+        assert_eq!(hub.apply_store_gc(&preview).unwrap(), 1);
+        assert!(hub.store.resolve("active-mod", "1").is_some());
+        assert!(hub.store.resolve("other-game", "1").is_some());
         assert!(hub.store.resolve("unused", "1").is_none());
         fs::remove_dir_all(root).unwrap();
     }

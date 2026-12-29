@@ -164,7 +164,7 @@ fn marker_failure_after_doorstop_commit_keeps_the_new_runtime_and_retries() {
 
 #[test]
 fn toggle_defers_unrelated_hash_but_still_checks_structure() {
-    let mut f = Fixture::new("toggle-scope");
+    let f = Fixture::new("toggle-scope");
     let plugins = f.plugins();
     let item = mods::build_mod(&plugins.join("one"), &[]).unwrap();
     let extra = plugins.join("two/extra.dll");
@@ -178,7 +178,7 @@ fn toggle_defers_unrelated_hash_but_still_checks_structure() {
 
 #[test]
 fn toggles_reuse_files_and_carry_data_through_update_uninstall_and_rollback() {
-    let mut f = Fixture::new("runtime-data");
+    let f = Fixture::new("runtime-data");
     let first = f.plugins();
     fs::create_dir_all(first.join("Together/empty")).unwrap();
     fs::write(first.join("Together/config.json"), b"top").unwrap();
@@ -489,7 +489,7 @@ fn compaction_resumes_and_protects_latest_inactive_profile() {
 
 #[test]
 fn rollback_ignores_legacy_toggle_snapshots_and_keeps_distinct_packages() {
-    let mut f = Fixture::new("rollback-filter");
+    let f = Fixture::new("rollback-filter");
     let old = profiles::generations::runtime_image::snapshot(&f.runtime(), false).unwrap();
     let before = f.profile();
     let mut toggled = before.clone();
@@ -530,7 +530,7 @@ fn rollback_ignores_legacy_toggle_snapshots_and_keeps_distinct_packages() {
 
 #[test]
 fn selected_mods_toggle_without_switching_and_reject_stale_targets() {
-    let mut f = Fixture::new("local-selection");
+    let f = Fixture::new("local-selection");
     let initial = f.runtime();
     let all: Vec<_> = f.hub.local_targets().into_values().collect();
     assert_eq!(all.len(), 2);
@@ -567,7 +567,7 @@ fn selected_mods_toggle_without_switching_and_reject_stale_targets() {
 
 #[test]
 fn selected_mods_removal_is_bound_to_all_changed_files() {
-    let mut f = Fixture::new("selected-drift");
+    let f = Fixture::new("selected-drift");
     let all: Vec<_> = f.hub.local_targets().into_values().collect();
     for id in ["one", "two"] {
         replace_file(&f.plugins().join(id).join(format!("{id}.dll")), b"changed");
@@ -599,7 +599,7 @@ fn selected_mods_removal_is_bound_to_all_changed_files() {
 
 #[test]
 fn selected_mods_remove_disabled_without_touching_other_entries() {
-    let mut f = Fixture::new("selected-disabled");
+    let f = Fixture::new("selected-disabled");
     let all: Vec<_> = f.hub.local_targets().into_values().collect();
     f.hub.set_selected_mods_enabled(&all[..1], false).unwrap();
     let selected: Vec<_> = f
@@ -746,7 +746,7 @@ fn runtime_hardlinks_immutable_mod_files_readonly_and_copies_text_and_resources(
 
 #[test]
 fn update_and_delete_auto_compact_superseded_runtime_and_preserve_rollback() {
-    let mut f = Fixture::new("runtime-auto-compact");
+    let f = Fixture::new("runtime-auto-compact");
     let (first_root, first_plugins) = (f.runtime(), f.plugins());
     fs::write(first_plugins.join("one/user.dat"), b"keep-me").unwrap();
     fs::write(f.root.join("one/one.dll"), b"update").unwrap();

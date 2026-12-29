@@ -20,19 +20,18 @@
   Tools/easytier/<version>/
   UniversalMetadataCache.json    # 社区目录 6h
   UniversalMetadataHttpState.json  # ETag / Last-Modified
-  HubConfigCache.{stable|prerelease}.json
-  HubConfigHttpState.{stable|prerelease}.json
   GithubSourcesCache.json        # 旧来源缓存，仅离线读取
   Sources/manifest.json          # 旧来源清单，仅离线读取
   Cache/Thunderstore/packages.json
+  Cache/GistRestore/<stem>.cupkg # Gist 恢复临时档案清单
   Backups/<备份目录>/
   Cache/Downloads/<stamp>-<pid>/<asset 文件名>
   Staging/<nanos>-<pid>/
   IconCache/<sha256 前 32>.img
   Logs/Log yyyy-MM-dd_HH-mm-ss.log
   Crash Reports/...
-  NexusApiKey.dat / NexusApiKey.key
-  GithubToken.dat / GithubToken.key
+  GithubOAuth.dat / GithubOAuth.key  # GitHub OAuth 令牌（AES-256-GCM）
+  GithubGistState.json               # GitHub 登录名与绑定 Secret Gist ID
 ```
 
 插件目录只由用户指定，Hub 不复制游戏文件到仓库；所有路径判断都基于“真实大小写解析后的绝对路径 + is_inside”。

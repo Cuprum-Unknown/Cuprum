@@ -16,7 +16,7 @@
 - **C10 (P0)** 状态徽标：Installed / Update available / Disabled，用文字色区分（accent / warn / danger）+ 卡片左缘 2px 同色竖条，不铺底色。
 - **C11 (P0)** 封面图：Thunderstore 和 Nexus 共用 `IconCache`（按 URL 的 SHA-256 截断命名）。启动时后台预读本地首页封面，不额外联网。进入页面先显示内存和磁盘命中，再按需补齐缺图。并发上限 4，每轮对同一 URL 最多尝试一次，重新进入可重试。仅请求允许的 HTTPS 封面，失败时保留占位。
 - **C12 (P1)** 描述渲染：去 BBCode（`[url=]…[/url]` 留文字、`[br]`/`<br>` 归一为换行、其余标签剥除、HTML 实体解码、3 行以上空行压成 1 行）；仅在作者留空行处出现段间距（单倍行距）。
-- **C13 (P1)** 动作语义：无 Premium key → “Open Download” 打开 Nexus Files 页（`?tab=files`）；有 key → “Download” 走直连；本地副本过期 → “Open Update”；本地已禁用 → “Re-enable in Local Mods”；模组被来源表指到 GitHub／自定义页时，按 U 的规则换成 “Open release” / “Open source page”（见 U1）。
+- **C13 (P1)** 动作语义：Nexus 浏览页与本地过期条目统一使用普通浏览器链接打开 Nexus Files 页（`?tab=files`）下载压缩包后本地导入；已禁用条目在本地模组页重新启用。不再使用个人 Nexus API Key 直连下载。
 - **C14 (P1)** 外链按钮（↗）：打开普通模组页；复制链接进剪贴板。
 - **C15 (P1)** 依赖行：来自依赖目录，“Requires: …”，无数据时 “No known dependencies”。
 - **C16 (P1)** 无游戏目录态：整页替换为空态卡片（No game folder set + 三个按钮）。
@@ -24,13 +24,13 @@
 - **C18 (P2)** 描述为空的兜底文案：“No description was supplied by the mod author.”。
 - **C19 (P1)** 刷新按钮：强制重取目录（忽略缓存），期间置 loading 态。
 
-Nexus 保留像素网格与紧凑列表，在「排序与视图」菜单切换。宽窗在结果旁打开详情，窄窗切换到详情。名称、版本、安装状态和下载操作在正文上方，宽窗封面随正文独立滚动，窄窗将封面作为标题卡右侧背景，文字下方保持主题实底，封面缺失、加载失败或标题卡过窄时使用纯色背景。描述支持有限的 BBCode/HTML 格式。独占一行的裸链接收进可展开、可复制的链接区，装饰徽标链接省略，正文资源保持只读。封面只请求 Nexus 静态 CDN 的 HTTPS 模组资源。现有官方 API 下载与浏览器下载页两条路径保留。
+Nexus 保留像素网格与紧凑列表，在「排序与视图」菜单切换。宽窗在结果旁打开详情，窄窗切换到详情。名称、版本、安装状态和打开下载页操作在正文上方，宽窗封面随正文独立滚动，窄窗将封面作为标题卡右侧背景，文字下方保持主题实底，封面缺失、加载失败或标题卡过窄时使用纯色背景。描述支持有限的 BBCode/HTML 格式。独占一行的裸链接收进可展开、可复制的链接区，装饰徽标链接省略，正文资源保持只读。封面只请求 Nexus 静态 CDN 的 HTTPS 模组资源。个人 API Key 直连下载已移除，统一通过普通浏览器下载页（`?tab=files`）与本地导入安装。
 
 > 上游还有一个 Nexus GraphQL “popular mods” 客户端（`NexusService`，POST `api.nexusmods.com/v2/graphql`，取前 50），当前 Nexus 页签走社区目录。重写建议：只在需要官方数据时保留，默认不实现。
 
 ### L. Hub Home（公告与发布信息）
 
-当前实现：顶部集中显示游戏状态、启动或设置入口及多人游戏入口。游戏目录、已安装、模组浏览和 BepInEx 为可拖拽的概览卡，窄窗切为单列。松手时按卡片中心选择最近槽位，受影响卡片吸附到新位置后保存 `homeOrder`。公告从现有缓存读取，有内容时呈现。L1–L10 记录完整目标。
+当前实现：顶部集中显示游戏状态、启动或设置入口及多人游戏入口。游戏目录、已安装、模组浏览和 BepInEx 为可拖拽的概览卡，窄窗切为单列。松手时按卡片中心选择最近槽位，受影响卡片吸附到新位置后保存 `homeOrder`。上游公告拉取尚未接入自有服务，L1–L10 记录后续目标。
 
 - **L1 (P1)** 顶部公告卡：发布者公告正文 + 发布时间；Check now（30s 冷却，按钮显示 `Check now (23s)` 倒计时）。
 - **L2 (P1)** Previous announcements：本机保存、可回看最近 3 条（即使订阅源已不再列出）。
@@ -43,14 +43,10 @@ Nexus 保留像素网格与紧凑列表，在「排序与视图」菜单切换�
 - **L9 (P2)** 版本行：“Installed version: x.y.z”。
 - **L10 (P2)** Credits：方形贡献者卡片（姓名、角色、描述、照片位；缺照片用同尺寸 “Pending Picture” 占位）。
 
-### M. Nexus 凭据与直连下载
+### M. Nexus 浏览器入口与 GitHub OAuth 凭据存储
 
-- **M1 (P1)** 保存/清除个人 API key：输入框密码态，Save / Clear；空值即清除。
-- **M2 (P1)** 落盘加密：信封 `CHK1` + 12B nonce + 16B tag + AES-256-GCM 密文；目录 0700、文件 0600；Windows 用 DPAPI(CurrentUser) 包裹密钥，其它平台裸存 0600；解密失败提示重新输入（不崩）。
-- **M3 (P1)** 兼容旧格式（裸 DPAPI blob），读取时重写为新格式。
-- **M4 (P1)** 直连下载：`GET /v1/games/scavprototype/mods/{id}/files.json` → 选 `category_id` 1（MAIN）或 2（UPDATE）里 `uploaded_timestamp` 最新者 → `…/files/{fileId}/download_link.json` → 取 `URI` 下载到下载目录；文件名做非法字符净化；超时 5 分钟。
-- **M5 (P1)** 错误文案：无 key / 403 / 非 Premium 分别给可操作提示，并且**永不**伪装成能下载。
-- **M6 (P2)** 进度反馈：下载中状态、完成后提示“已放入下载目录，收件箱会询问是否安装”。
+- 个人 Nexus API Key 直连下载（旧 M1–M6）已因 Nexus API 可接受使用政策合规要求移除，仅保留只读社区目录与普通浏览器打开 Nexus 下载页（`?tab=files`）。未来如获批正式 Nexus OAuth 客户端身份再单独评审接入。
+- 本机加密凭据存储（`CHK1` + 12B nonce + 16B tag + AES-256-GCM，Unix 目录 0700、文件 0600，原子写盘）由 `crates/core/src/secret_store.rs` 提供，供 GitHub OAuth Device Flow 令牌使用，界面明示本机保护边界。
 
 ### N. Steam 启动
 

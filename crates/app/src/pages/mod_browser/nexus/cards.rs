@@ -46,7 +46,7 @@ pub(super) fn catalogue_card(
         .flex_col()
         .min_w(px(0.0))
         .bg(theme_color_with(move || {
-            if selected() { ACCENT_SURFACE } else { SURFACE }
+            if selected() { SURFACE_RAISED } else { SURFACE }
         }))
         .border(scaled(&z, 1.0))
         .border_color(theme_color_with(move || {
@@ -61,9 +61,6 @@ fn card_menu(
     row: ReadSignal<NexusModRow>,
 ) -> nsh_base::ContextMenuElement {
     let z = ui.zoom;
-    let key = ui.nexus_key_saved;
-    let downloading = ui.remote_busy;
-    let download = ui.clone();
     let files = ui.clone();
     let public = ui.clone();
     let notice = ui.notice;
@@ -76,22 +73,6 @@ fn card_menu(
         .child(context_action(&z, "common.details", move || {
             browse.detail.open(row.with(|item| item.id.clone()))
         }))
-        .child(
-            menu_item()
-                .disabled(move || {
-                    !key.get() || downloading.get().is_some() || row.get().download_id.is_none()
-                })
-                .on_select(move || {
-                    if row.get().download_id.is_some() {
-                        download.prepare_catalogue_nexus(row.get().id);
-                    }
-                })
-                .px(scaled(&z, 8.0))
-                .py(scaled(&z, 5.0))
-                .hover(|s| s.bg(theme_color(BORDER_DIM)))
-                .focus(|s| s.bg(theme_color(BORDER_DIM)))
-                .child(pix(move || t!("remote.prepare_nexus"), 11.0, TEXT, &z)),
-        )
         .child(when(
             move || row.get().page_url.is_some(),
             move || {

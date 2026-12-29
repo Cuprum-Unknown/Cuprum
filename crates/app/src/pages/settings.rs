@@ -13,9 +13,7 @@ use nsh_core::EllipsizeMode;
 use nsh_core::prelude::*;
 
 use crate::app_state::Ui;
-use crate::components::{
-    ChoiceStyle, button, pix, rise_in, scaled, styled_choice, text_input, wrap_row,
-};
+use crate::components::{ChoiceStyle, button, pix, scaled, styled_choice, text_input, wrap_row};
 use crate::palette::*;
 
 type Category = (&'static str, fn(&Ui) -> View);
@@ -61,7 +59,6 @@ pub fn settings(ui: &Ui) -> impl IntoElement {
         .flex_col()
         .flex_1()
         .gap(scaled(&z, 18.0))
-        .bind_motion(&rise_in())
         .child(
             actions(&z)
                 .justify_between()

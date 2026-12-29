@@ -1,14 +1,17 @@
-//! Hub home: game entry point, reorderable details and cached announcements.
+//! Hub home: WGSL Code rain Hero launch deck and reorderable overview cards.
 
 use super::settings::game_folder_path;
 use crate::app_state::Ui;
-use crate::components::{button, fade_in, pix, pix_c, pixel_icon, rise_in, scaled, wrap_row};
+use crate::components::shaders::code_rain_shader;
+use crate::components::{
+    border_w, button, pix, pix_c, pixel_icon, pixel_icon_16, primary_button, scaled, wrap_row,
+};
 use crate::palette::*;
-use crate::shell::nav;
+use crate::shell::{icon_masks, nav};
 use cuprum_core::install::Status as BepInExStatus;
 use nsh_base::tooltip;
 use nsh_core::EllipsizeMode;
-use nsh_core::element::{AnimatedValue, Animation};
+use nsh_core::element::{AnimatedValue, Animation, ImageSrc, shaders_available};
 use nsh_core::prelude::*;
 
 const TILE_IDS: [&str; 4] = ["game", "mods", "catalogue", "ready"];
@@ -49,15 +52,13 @@ pub fn hub_home(ui: &Ui) -> impl IntoElement {
         slots: signal([None; TILE_IDS.len()]),
         offsets: std::array::from_fn(|_| [animated_value(0.0), animated_value(0.0)]),
     };
-    let announcement = ui.announcement;
     let tiles = ui.clone();
     view()
         .flex_col()
         .flex_1()
         .min_w(px(0.0))
-        .bind_motion(&rise_in())
         .gap(scaled(&z, 12.0))
-        .child(pix(move || nav::title(nav::HOME), 18.0, TEXT, &z))
+        .child(pix(move || nav::title(nav::HOME), 16.0, TEXT, &z))
         .child(game_panel(ui))
         .child(
             view()
@@ -77,99 +78,171 @@ pub fn hub_home(ui: &Ui) -> impl IntoElement {
                     },
                 )),
         )
-        .child(when(
-            move || {
-                announcement
-                    .get()
-                    .is_some_and(|text| !text.trim().is_empty())
-            },
-            move || announcement_panel(z, announcement),
-        ))
 }
 
 fn game_panel(ui: &Ui) -> View {
     let z = ui.zoom;
     let settings = ui.settings;
     let bridge = ui.bridge;
+    let focused = ui.window_focused;
+    let page = ui.page;
     let launch = ui.clone();
     let configure = ui.clone();
     let multiplayer = ui.clone();
     let configured = move || !settings.get().game_path.trim().is_empty();
     let running = move || bridge.get().game_running;
-    game_panel_view(
+    let inner = game_panel_view(
         z,
+        ui.game_icon,
         configured,
         running,
         move || launch.launch_game(),
         move || configure.page.set(nav::SETTINGS),
         move || multiplayer.page.set(nav::MULTIPLAYER),
-    )
+    );
+    let rain_enabled = move || settings.get().home_code_rain && shaders_available();
+    let shader_failed = signal(false);
+    let paused = move || !focused.get() || page.get() != nav::HOME;
+
+    view()
+        .relative()
+        .overflow_hidden()
+        .bg(theme_color(BG))
+        .border(border_w(&z))
+        .border_color(theme_color(BORDER))
+        .border_t(scaled(&z, 3.0))
+        .border_t_color(theme_color(ACCENT))
+        .child(when(
+            move || rain_enabled() && !shader_failed.get(),
+            move || {
+                let Some(initial) = code_rain_shader(current_palette().is_console()) else {
+                    return view().into_element();
+                };
+                shader()
+                    .source(move || {
+                        code_rain_shader(current_palette().is_console())
+                            .unwrap_or_else(|| initial.clone())
+                    })
+                    .paused(paused)
+                    .frame_rate(20.0)
+                    .on_error(move |_: &nsh_core::element::ShaderErrorEvent| {
+                        shader_failed.set(true)
+                    })
+                    .absolute()
+                    .inset_0()
+                    .pointer_events(PointerEvents::None)
+                    .into_element()
+            },
+        ))
+        .child(inner)
 }
 
 fn game_panel_view(
     z: Signal<u8>,
+    game_icon: Signal<Option<String>>,
     configured: impl Fn() -> bool + Copy + 'static,
     running: impl Fn() -> bool + Copy + 'static,
     on_launch: impl Fn() + Clone + 'static,
     on_configure: impl Fn() + Clone + 'static,
     on_multiplayer: impl Fn() + 'static,
 ) -> View {
+    let icon_failed = signal(None::<String>);
     wrap_row(&z, 12.0)
         .justify_between()
-        .p(scaled(&z, 16.0))
-        .bg(theme_color(SURFACE_RAISED))
-        .border(scaled(&z, 1.0))
-        .border_color(theme_color(BORDER_DIM))
-        .border_t(scaled(&z, 2.0))
-        .border_t_color(theme_color(ACCENT))
+        .p(scaled(&z, 14.0))
         .child(
             view()
-                .flex_col()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
                 .min_w(px(0.0))
                 .max_w(percentage(1.0))
-                .gap(scaled(&z, 6.0))
-                .child(pix(move || t!("app.game"), 20.0, TEXT, &z))
-                .child(pix_c(
-                    move || {
-                        if running() {
-                            t!("home.game_running")
-                        } else if configured() {
-                            t!("home.game_configured")
-                        } else {
-                            t!("notice.no_game_folder")
-                        }
-                    },
-                    11.0,
-                    theme_color_with(move || {
-                        if running() {
-                            ACCENT
-                        } else if configured() {
-                            TEXT_MUTED
-                        } else {
-                            WARN
-                        }
-                    }),
-                    &z,
-                )),
+                .gap(scaled(&z, 10.0))
+                .px(scaled(&z, 10.0))
+                .py(scaled(&z, 8.0))
+                .bg(theme_color(SURFACE))
+                .border(border_w(&z))
+                .border_color(theme_color(BORDER_DIM))
+                .child(
+                    view()
+                        .w(scaled(&z, 34.0))
+                        .h(scaled(&z, 34.0))
+                        .flex_shrink(0.0)
+                        .items_center()
+                        .justify_center()
+                        .overflow_hidden()
+                        .bg(theme_color(BG))
+                        .border(border_w(&z))
+                        .border_color(theme_color(BORDER_DIM))
+                        .child(
+                            when(
+                                move || {
+                                    game_icon.with(|path| {
+                                        path.is_some() && icon_failed.with(|failed| failed != path)
+                                    })
+                                },
+                                move || {
+                                    image(move || {
+                                        ImageSrc::from(game_icon.get().unwrap_or_default())
+                                    })
+                                    .size_full()
+                                    .object_fit(ResizeMode::Contain)
+                                    .on_error(move |_: &str| icon_failed.set(game_icon.get()))
+                                },
+                            )
+                            .otherwise(move || {
+                                pixel_icon_16(icon_masks::GAME_FALLBACK_16, theme_color(ACCENT), &z)
+                            }),
+                        ),
+                )
+                .child(
+                    view()
+                        .flex_col()
+                        .flex_shrink(1.0)
+                        .min_w(px(0.0))
+                        .max_w(percentage(1.0))
+                        .gap(scaled(&z, 5.0))
+                        .child(pix(move || t!("app.game"), 18.0, TEXT, &z))
+                        .child(pix_c(
+                            move || {
+                                if running() {
+                                    t!("home.game_running")
+                                } else if configured() {
+                                    t!("home.game_configured")
+                                } else {
+                                    t!("notice.no_game_folder")
+                                }
+                            },
+                            11.0,
+                            theme_color_with(move || {
+                                if running() {
+                                    SUCCESS
+                                } else if configured() {
+                                    TEXT_MUTED
+                                } else {
+                                    WARN
+                                }
+                            }),
+                            &z,
+                        )),
+                ),
         )
         .child(
             wrap_row(&z, 8.0)
+                .p(scaled(&z, 6.0))
+                .bg(theme_color(SURFACE))
                 .child(when(
                     move || configured() && !running(),
                     move || {
                         let on_launch = on_launch.clone();
-                        button(&z, move || t!("topbar.launch"), true, on_launch)
-                            .bg(theme_color(ACCENT_SURFACE))
-                            .border_color(theme_color(ACCENT))
+                        primary_button(&z, move || t!("topbar.launch"), true, on_launch)
                     },
                 ))
                 .child(when(
                     move || !configured() && !running(),
                     move || {
                         let on_configure = on_configure.clone();
-                        button(&z, move || t!("home.configure_game"), true, on_configure)
-                            .bg(theme_color(ACCENT_SURFACE))
-                            .border_color(theme_color(ACCENT))
+                        primary_button(&z, move || t!("home.configure_game"), true, on_configure)
                     },
                 ))
                 .child(button(
@@ -215,7 +288,7 @@ fn tile(
                         .min_w(px(0.0)),
                 )
                 .child(
-                    pixel_icon(GRIP, theme_color(TEXT_DIM), &z)
+                    pixel_icon(GRIP, theme_color(TEXT_MUTED), &z)
                         .cursor(Cursor::Grab)
                         .tooltip(tooltip().child(pix(
                             move || t!("home.order_hint"),
@@ -240,14 +313,8 @@ fn tile(
         .min_w(px(0.0))
         .min_h(scaled(&z, 64.0))
         .p(scaled(&z, 12.0))
-        .bg(theme_color_with(move || {
-            if dragging.get() == Some(index.get()) {
-                SURFACE_RAISED
-            } else {
-                SURFACE
-            }
-        }))
-        .border(scaled(&z, 1.0))
+        .bg(theme_color(SURFACE))
+        .border(border_w(&z))
         .border_color(theme_color_with(move || {
             if dragging.get() == Some(index.get()) {
                 ACCENT
@@ -255,10 +322,7 @@ fn tile(
                 BORDER_DIM
             }
         }))
-        .hover(|s| {
-            s.bg(theme_color(SURFACE_RAISED))
-                .border_color(theme_color(ACCENT))
-        })
+        .hover(|s| s.border_color(theme_color(BORDER)))
         .z_index(move || {
             if dragging.get() == Some(index.get()) {
                 10
@@ -279,7 +343,6 @@ fn tile(
         .on_pan_end(move |event: &PanEvent| {
             finish_drag(&save_ui, drag, index.get_untracked(), event);
         })
-        .bind_motion(&fade_in())
         .child(body)
 }
 
@@ -397,28 +460,6 @@ fn moved(order: &[String], from: usize, to: usize) -> Vec<String> {
     next
 }
 
-fn announcement_panel(z: Signal<u8>, announcement: Signal<Option<String>>) -> View {
-    view()
-        .flex_col()
-        .gap(scaled(&z, 6.0))
-        .p(scaled(&z, 12.0))
-        .border_t(scaled(&z, 1.0))
-        .border_t_color(theme_color(BORDER_DIM))
-        .bind_motion(&fade_in())
-        .child(pix(
-            move || t!("home.announcement.tag"),
-            11.0,
-            TEXT_MUTED,
-            &z,
-        ))
-        .child(pix(
-            move || announcement.get().unwrap_or_default(),
-            12.0,
-            TEXT,
-            &z,
-        ))
-}
-
 fn page_button(ui: &Ui, target: &'static str, label: &'static str) -> Text {
     let page = ui.page;
     button(&ui.zoom, move || t!(label), true, move || page.set(target))
@@ -500,9 +541,9 @@ fn ready_text(status: Option<BepInExStatus>) -> String {
 
 fn ready_color(status: Option<BepInExStatus>) -> ColorRole {
     match status {
-        Some(status) if status.complete => ACCENT,
+        Some(status) if status.complete => SUCCESS,
         Some(_) => WARN,
-        None => TEXT_DIM,
+        None => TEXT_MUTED,
     }
 }
 
@@ -520,14 +561,55 @@ mod tests {
     #[component]
     fn NarrowGamePanelProbe() -> impl IntoElement {
         let z = signal(2u8);
+        let icon = signal(None::<String>);
         view().flex_col().size_full().child(game_panel_view(
             z,
+            icon,
             || true,
             || false,
             || {},
             || {},
             || {},
         ))
+    }
+
+    #[component]
+    fn ShaderProbe() -> impl IntoElement {
+        let program = code_rain_shader(true).expect("code rain shader compiles");
+        let focused = signal(true);
+        let paused = move || !focused.get();
+        view().size_full().child(
+            shader()
+                .source(program)
+                .paused(paused)
+                .frame_rate(20.0)
+                .w(px(600.0))
+                .h(px(120.0)),
+        )
+    }
+
+    #[test]
+    fn code_rain_mount_item_is_animated_unpaused_and_uniform_free() {
+        use nsh_core::MountItem;
+
+        let mut core = nsh_core::Core::new(nsh_core::ApproxTextEngine, size(px(800.0), px(600.0)));
+        core.set_environment(Default::default());
+        core.mount_root(&nsh_core::element::Root::of::<ShaderProbe>());
+        let batch = core.commit().expect("shader probe batch");
+        let layer = batch
+            .items
+            .into_iter()
+            .find_map(|item| match item {
+                MountItem::Shader { layer, .. } => layer,
+                _ => None,
+            })
+            .expect("MountItem::Shader was emitted");
+        assert!(layer.shader.animated(), "shader must read nsh.time");
+        assert!(!layer.paused, "shader must not start paused");
+        assert!(
+            layer.uniforms.is_empty(),
+            "code rain layer must not bind @binding(1) Uniforms"
+        );
     }
 
     #[test]

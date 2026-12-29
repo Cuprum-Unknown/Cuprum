@@ -329,9 +329,15 @@ fn stage_7z(path: &Path, staging_root: &Path) -> Result<BTreeMap<String, u64>, A
     let mut reader = sevenz_rust::SevenZReader::open(path, sevenz_rust::Password::empty())?;
     let mut expected = BTreeMap::new();
     let mut total = 0;
+    let mut entries = 0usize;
     let mut failure = None;
     reader.for_each_entries(|entry, data| {
         if failure.is_some() {
+            return Ok(false);
+        }
+        entries += 1;
+        if entries > MAX_ENTRIES {
+            failure = Some(ArchiveError::TooManyEntries);
             return Ok(false);
         }
         if entry.is_directory() {
@@ -710,6 +716,35 @@ mod tests {
         let error = stage_archive(&archive, &staging).unwrap_err();
         assert!(matches!(error, ArchiveError::UnsafeEntry(_)));
         assert!(!staging.exists());
+    }
+
+    #[test]
+    fn rejects_a_7z_archive_exceeding_max_entries() {
+        use crate::test_support::temp_dir;
+
+        let dir = temp_dir("archive-7z-max-entries");
+        let archive = dir.join("many.7z");
+        let mut writer = sevenz_rust::SevenZWriter::create(&archive).unwrap();
+        let mut file_entry = sevenz_rust::SevenZArchiveEntry::new();
+        file_entry.name = "Mod.dll".to_owned();
+        writer
+            .push_archive_entry(file_entry, Some(b"payload".as_slice()))
+            .unwrap();
+        for index in 0..MAX_ENTRIES {
+            let mut entry = sevenz_rust::SevenZArchiveEntry::new();
+            entry.name = format!("dir_{index}");
+            entry.is_directory = true;
+            writer
+                .push_archive_entry(entry, Option::<io::Empty>::None)
+                .unwrap();
+        }
+        writer.finish().unwrap();
+
+        let staging = dir.join("staging");
+        let error = stage_archive(&archive, &staging).unwrap_err();
+        assert!(matches!(error, ArchiveError::TooManyEntries));
+        assert!(!staging.exists());
+        let _ = fs::remove_dir_all(dir);
     }
 }
 

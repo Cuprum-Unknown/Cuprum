@@ -28,7 +28,7 @@ fn scans_directories_files_and_disabled_dlls() {
     let pack = mods.iter().find(|item| item.name == "Pack Mod").unwrap();
     assert!(!pack.disabled);
     assert_eq!(pack.expected_version.as_deref(), Some("2.0"));
-    assert_eq!(pack.author_label(), "Pack Author");
+    assert_eq!(pack.author.as_deref(), Some("Pack Author"));
     assert_eq!(pack.dll_paths.len(), 2);
     let off = mods.iter().find(|item| item.name == "Off").unwrap();
     assert!(off.disabled);

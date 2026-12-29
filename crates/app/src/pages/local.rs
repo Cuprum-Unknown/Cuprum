@@ -2,7 +2,7 @@
 
 use super::bepinex::{bepinex_missing, bepinex_progress, start_bepinex};
 use crate::app_state::{LocalModRow, Ui};
-use crate::components::{button, focus_ring, pix, rise_in, scaled, wrap_row};
+use crate::components::{button, focus_ring, pix, scaled, wrap_row};
 use crate::i18n;
 use crate::palette::*;
 use crate::shell::keyboard::{Area, FocusItem, Keyboard};
@@ -62,7 +62,6 @@ pub fn local_mods(ui: &Ui) -> impl IntoElement + use<> {
         .min_h(px(0.))
         .min_w(px(0.))
         .p(scaled(&z, 7.))
-        .bind_motion(&rise_in())
         .element_ref(&area)
         .on_layout(move |b: &Bounds<Points>| {
             if width.get_untracked() != b.size.width.0 {
@@ -344,7 +343,7 @@ fn mod_row(
         .flex_col()
         .bg(theme_color_with(move || {
             if checked.get() {
-                ACCENT_SURFACE
+                SURFACE_RAISED
             } else {
                 SURFACE
             }

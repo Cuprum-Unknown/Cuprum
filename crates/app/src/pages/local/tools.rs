@@ -189,7 +189,9 @@ pub(super) fn monitor(ui: &Ui, rows: Memo<Vec<LocalModRow>>) -> View {
         .p(scaled(&z, 7.))
         .border(scaled(&z, 1.))
         .border_color(theme_color(BORDER))
-        .bg(theme_color(ACCENT_SURFACE))
+        .border_l(scaled(&z, 3.))
+        .border_l_color(theme_color(ACCENT))
+        .bg(theme_color(SURFACE_RAISED))
         .child(pix(
             move || {
                 profiles.with(|rows| {
@@ -208,7 +210,7 @@ pub(super) fn monitor(ui: &Ui, rows: Memo<Vec<LocalModRow>>) -> View {
                 (
                     rows.len(),
                     rows.iter().filter(|r| !r.item.disabled).count(),
-                    rows.iter().filter(|r| r.can_batch_update()).count(),
+                    rows.iter().filter(|r| r.can_update()).count(),
                 )
             });
             let mut info = view().flex_col().gap(scaled(&z, 4.));
@@ -287,7 +289,7 @@ mod tests {
         let mut protected = enabled;
         protected.managed = true;
         assert!(!protected.selectable());
-        assert!(!protected.can_batch_update());
+        assert!(!protected.can_update());
     }
 
     #[test]
@@ -304,7 +306,7 @@ mod tests {
                 .len(),
             3
         );
-        assert_eq!(rows.iter().filter(|r| r.can_batch_update()).count(), 0);
+        assert_eq!(rows.iter().filter(|r| r.can_update()).count(), 0);
         let runtime = nsh_core::element::reactive::Runtime::default();
         let _entered = runtime.enter();
         let (_owner, filters) = nsh_core::element::reactive::create_root(Filters::new);

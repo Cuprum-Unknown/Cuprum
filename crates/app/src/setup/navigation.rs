@@ -1,16 +1,18 @@
 //! Welcome screen and the fixed, keyboard-accessible step selector.
-use super::{LAST_STEP, Ui, go_to, skip};
+use super::{LAST_STEP, Ui, go_to, is_busy, skip};
 use crate::components::{button, focus_ring, pix, primary_button, scaled};
 use crate::palette::*;
 use nsh_base::{button as semantic_button, tooltip};
 use nsh_core::prelude::*;
 
+const HERO_ICON: ImageAsset = asset!("branding/cuprum-package.png");
+
 const LABELS: [&str; LAST_STEP] = [
+    "wizard.appearance.title",
     "wizard.game.title",
     "wizard.bepinex.title",
-    "settings.store_folder",
     "wizard.profile.title",
-    "wizard.appearance.title",
+    "settings.store_folder",
     "wizard.done.title",
 ];
 
@@ -25,9 +27,9 @@ pub(super) fn welcome(ui: &Ui) -> View {
         .w_full()
         .max_w(scaled(&z, 360.0))
         .child(
-            image(crate::shell::APP_ICON)
-                .w(scaled(&z, 68.0))
-                .h(scaled(&z, 68.0))
+            image(HERO_ICON)
+                .w(scaled(&z, 64.0))
+                .h(scaled(&z, 64.0))
                 .object_fit(ResizeMode::Contain),
         )
         .child(pix(move || t!("wizard.welcome.title"), 21.0, TEXT, &z).text_center())
@@ -78,20 +80,20 @@ pub(super) fn progress(ui: &Ui) -> View {
             );
         }
         let target = ui.clone();
+        let busy_ui = ui.clone();
         let diameter =
             move || px((if current.get() == step { 12.0 } else { 8.0 }) * f32::from(z.get()));
-        row = row.child(
-            semantic_button()
+        row = row.child(dynamic(move || {
+            let busy = is_busy(&busy_ui);
+            let target = target.clone();
+            let mut dot = semantic_button()
                 .accessibility_label(move || Some(t!(key).into()))
                 .w(scaled(&z, 24.0))
                 .h(scaled(&z, 24.0))
                 .items_center()
                 .justify_center()
-                .cursor(Cursor::Pointer)
                 .focus_visible(focus_ring(&z))
-                .hover(|s| s.bg(theme_color(ACCENT_SURFACE)))
                 .tooltip(tooltip().child(pix(move || t!(key), 11.0, TEXT, &z)))
-                .on_press(move || go_to(&target, step))
                 .child(
                     view()
                         .rounded_full()
@@ -99,17 +101,30 @@ pub(super) fn progress(ui: &Ui) -> View {
                         .h(diameter)
                         .border(scaled(&z, 2.0))
                         .border_color(theme_color_with(move || {
-                            if current.get() >= step {
+                            if busy {
+                                BORDER
+                            } else if current.get() >= step {
                                 ACCENT
                             } else {
                                 TEXT_DIM
                             }
                         }))
                         .bg(theme_color_with(move || {
-                            if current.get() == step { ACCENT } else { BG }
+                            if current.get() == step {
+                                if busy { TEXT_DIM } else { ACCENT }
+                            } else {
+                                BG
+                            }
                         })),
-                ),
-        );
+                );
+            if !busy {
+                dot = dot
+                    .cursor(Cursor::Pointer)
+                    .hover(|s| s.bg(theme_color(SURFACE_RAISED)))
+                    .on_press(move || go_to(&target, step));
+            }
+            dot
+        }));
     }
     row
 }

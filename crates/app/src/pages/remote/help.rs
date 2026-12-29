@@ -1,7 +1,7 @@
 use nsh_core::prelude::*;
 
 use crate::app_state::Ui;
-use crate::components::{button, pix, rise_in, scaled, wrap_row};
+use crate::components::{button, pix, scaled, wrap_row};
 use crate::i18n::FOLLOW_SYSTEM;
 use crate::palette::{BORDER_DIM, SURFACE_RAISED, TEXT, TEXT_MUTED, theme_color};
 
@@ -21,7 +21,6 @@ pub(super) fn section(ui: &Ui, help_open: Signal<bool>) -> View {
         .bg(theme_color(SURFACE_RAISED))
         .border(scaled(&z, 1.0))
         .border_color(theme_color(BORDER_DIM))
-        .bind_motion(&rise_in())
         .child(
             wrap_row(&z, 8.0)
                 .justify_between()

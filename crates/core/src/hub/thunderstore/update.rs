@@ -141,14 +141,12 @@ impl Hub {
 }
 
 impl Hub {
-    pub(in crate::hub) fn annotate_thunderstore_versions(
+    pub(in crate::hub) fn annotate_thunderstore_versions_with(
         &self,
         plugins: &Path,
+        profile: &Profile,
         items: &mut [crate::mods::InstalledMod],
     ) {
-        let Some((_, profile)) = self.active_profile() else {
-            return;
-        };
         if !profile.entries.iter().any(|e| {
             e.source
                 .as_deref()
@@ -156,13 +154,13 @@ impl Hub {
         }) {
             return;
         }
-        // Each runtime verification hashes the entire deployment. Share it only
-        // within this scan, never across mutations or subsequent scans.
+        // Lightweight structural + size check shared once per scan; mutations run full verification.
         let verified = std::cell::LazyCell::new(|| {
-            self.active_runtime(true)
-                .is_ok_and(|active| active.is_some_and(|(_, current)| current == profile))
+            self.active_runtime_lightweight()
+                .is_ok_and(|active| active.is_some_and(|(_, current)| current == *profile))
         });
-        let catalogue = self.thunderstore_catalogue().cached().unwrap_or_default();
+        let catalogue = self.cached_thunderstore_packages().ok();
+        let packages = catalogue.as_deref().map(Vec::as_slice).unwrap_or(&[]);
         for entry in &profile.entries {
             let Some(id) = entry
                 .source
@@ -182,7 +180,7 @@ impl Hub {
             };
             item.thunderstore_package = Some(id.to_owned());
             item.installed_version = Some(entry.version.clone());
-            let package = catalogue
+            let package = packages
                 .iter()
                 .find(|p| p.full_name.eq_ignore_ascii_case(id));
             item.thunderstore_deprecated = package.is_some_and(|p| p.is_deprecated);

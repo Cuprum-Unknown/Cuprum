@@ -8,9 +8,10 @@ use crate::profiles::{
 };
 
 impl Hub {
-    pub(in crate::hub) fn try_reuse_profile_runtime(
+    pub(in crate::hub) fn try_reuse_profile_runtime_verified(
         &self,
         expected: Option<&Profile>,
+        verified_active: Option<&(String, Profile)>,
         profile: &Profile,
     ) -> Result<bool, HubError> {
         self.check_pending_install()?;
@@ -23,7 +24,15 @@ impl Hub {
             return Ok(false);
         };
         let selected = catalog.selected_launch(&installation)?;
-        let active = catalog.active_snapshot(&installation, true)?;
+        let active = if let Some(verified) = verified_active {
+            let current = catalog.active_snapshot(&installation, false)?;
+            if current.as_ref() != Some(verified) {
+                return Err(ProfileError::PlanChanged.into());
+            }
+            current
+        } else {
+            catalog.active_snapshot(&installation, true)?
+        };
         if active.as_ref().map(|(_, profile)| profile) != expected {
             return Err(ProfileError::PlanChanged.into());
         }
@@ -47,7 +56,7 @@ impl Hub {
         let root = catalog.runtime_root(&installation, &runtime_id);
         self.validate_generation_dependencies(profile)?;
         catalog.verify_runtime(&installation, &runtime_id)?;
-        snapshot.verify_store(&self.store)?;
+        snapshot.verify_store_for_runtime(&self.store, &root)?;
         let plugins = root.join("game/BepInEx/plugins");
         snapshot.check_unmanaged(&plugins)?;
         if !crate::profiles::generations::runtime_image::loader_core_matches(&game, &root)? {
@@ -81,12 +90,23 @@ impl Hub {
         profile: &Profile,
         cancel: impl FnOnce() -> Result<(), HubError>,
     ) -> Result<(), HubError> {
-        self.publish_v2_checked(expected, profile, |_| cancel())
+        self.publish_v2_verified(expected, None, profile, |_| cancel())
     }
 
+    #[cfg(test)]
     pub(in crate::hub) fn publish_v2_checked(
         &self,
         expected: Option<&Profile>,
+        profile: &Profile,
+        validate: impl FnOnce(&std::path::Path) -> Result<(), HubError>,
+    ) -> Result<(), HubError> {
+        self.publish_v2_verified(expected, None, profile, validate)
+    }
+
+    pub(in crate::hub) fn publish_v2_verified(
+        &self,
+        expected: Option<&Profile>,
+        verified_active: Option<&(String, Profile)>,
         profile: &Profile,
         validate: impl FnOnce(&std::path::Path) -> Result<(), HubError>,
     ) -> Result<(), HubError> {
@@ -98,7 +118,15 @@ impl Hub {
         let catalog = self.profile_catalog();
         let installation = catalog.register_installation(&game)?;
         let selected = catalog.selected_launch(&installation)?;
-        let active = catalog.active_snapshot(&installation, true)?;
+        let active = if let Some(verified) = verified_active {
+            let current = catalog.active_snapshot(&installation, false)?;
+            if current.as_ref() != Some(verified) {
+                return Err(ProfileError::PlanChanged.into());
+            }
+            current
+        } else {
+            catalog.active_snapshot(&installation, true)?
+        };
         if active.as_ref().map(|(_, profile)| profile) != expected {
             return Err(ProfileError::PlanChanged.into());
         }
@@ -170,10 +198,7 @@ impl Hub {
                 return Ok(());
             }
             let snapshot = crate::profiles::generations::runtime_image::snapshot(&root, false)?;
-            if let Some(plan) = history::HistoryCleanup::preview(root, snapshot, &self.store)? {
-                plan.apply(&self.store)?;
-            }
-            Ok(())
+            history::compact_superseded(&root, &snapshot, &self.store)
         })();
         if let Err(error) = result {
             self.logs().error(

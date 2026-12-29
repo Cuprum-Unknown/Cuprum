@@ -1,6 +1,7 @@
 //! Removal confirmation for a single mod or an explicit selection.
 
-use super::state::Ui;
+use super::state::{Ui, compute_mod_refresh};
+use crate::i18n;
 use cuprum_core::hub::{DeleteDrift, HubError};
 use cuprum_core::mods::InstalledMod;
 use nsh_core::prelude::*;
@@ -142,22 +143,28 @@ impl Ui {
         };
         self.delete_busy.set(true);
         self.notice.set(t!("notice.deleting", label = label));
-        let hub = self.hub.clone();
+        let ctx = self.hub_snapshot();
+        let ts_packages = self.thunderstore_packages.get();
+        let loaded = self.loaded_guids();
+        let language = i18n::current_locale();
         let ui = self.clone();
         self.spawn_worker(async move {
             let target = prompt.target.clone();
             let drift = prompt.drift.clone();
             let result = blocking(move || {
-                let mut hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                match &target {
+                let deleted = match &target {
                     DeleteTarget::Mod(item) => match drift.as_deref() {
-                        Some(drift) => hub.delete_mod_with_drift(item, drift),
-                        None => hub.delete_mod(item),
+                        Some(drift) => ctx.delete_mod_with_drift(item, drift),
+                        None => ctx.delete_mod(item),
                     },
                     DeleteTarget::Selected(items) => {
-                        hub.delete_selected_mods(items, drift.as_deref())
+                        ctx.delete_selected_mods(items, drift.as_deref())
                     }
-                }
+                }?;
+                Ok::<_, HubError>((
+                    deleted,
+                    compute_mod_refresh(&ctx, &ts_packages, &loaded, language.as_str()),
+                ))
             })
             .await;
             if let Ok(Err(HubError::DeleteDrift(drift))) = result {
@@ -172,10 +179,13 @@ impl Ui {
             ui.delete_prompt.set(None);
             ui.delete_busy.set(false);
             match result {
-                Ok(Ok(_)) => {
-                    ui.refresh_mods();
-                    ui.refresh_bridge_install();
+                Ok(Ok((_, Ok(snapshot)))) => {
+                    ui.apply_mod_refresh(snapshot);
                     ui.notice.set(t!("notice.profile_removed", label = label));
+                }
+                Ok(Ok((_, Err(error)))) => {
+                    ui.refresh_mods_quiet();
+                    ui.notice.set(t!("notice.scan_failed", error = error));
                 }
                 Ok(Err(error)) => {
                     ui.notice

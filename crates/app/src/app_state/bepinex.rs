@@ -5,18 +5,13 @@ use super::tasks::DownloadTracker;
 use cuprum_core::hub::HubError;
 use cuprum_core::install::{Flavor, Mode};
 use nsh_core::prelude::*;
-use std::sync::Arc;
 
 impl Ui {
     pub fn refresh_bepinex(&self) {
-        let hub = Arc::clone(&self.hub);
+        let ctx = self.hub_snapshot();
         let ui = self.clone();
         self.spawn_worker(async move {
-            let result = blocking(move || {
-                let hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                hub.bepinex_status()
-            })
-            .await;
+            let result = blocking(move || ctx.bepinex_status()).await;
             match result {
                 Ok(Ok(status)) => {
                     ui.bepinex_status_text.set(String::new());
@@ -51,13 +46,12 @@ impl Ui {
         self.bepinex_status_text.set(t!("notice.bepinex_preparing"));
         let flavor = self.bepinex_flavor.get();
         let label = t!("task.bepinex_title");
-        let hub = Arc::clone(&self.hub);
+        let ctx = self.hub_snapshot();
         let ui = self.clone();
         self.spawn_worker(async move {
             let result = blocking(move || {
                 let mut tracker = DownloadTracker::start(label);
-                let hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                hub.prepare_bepinex_with_progress(flavor, mode, &mut |progress| {
+                ctx.prepare_bepinex_with_progress(flavor, mode, &mut |progress| {
                     tracker.report(progress)
                 })
             })
@@ -102,32 +96,28 @@ impl Ui {
         }
         self.bepinex_busy.set(true);
         self.bepinex_status_text.set(t!("notice.bepinex_applying"));
-        let hub = Arc::clone(&self.hub);
+        let ctx = self.hub_snapshot();
         let ui = self.clone();
         self.spawn_worker(async move {
             let plan = install.plan.clone();
-            let apply_hub = Arc::clone(&hub);
+            let staging = install.staging.clone();
+            let apply_ctx = ctx.clone();
             let applied = blocking(move || {
-                let hub = apply_hub
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                hub.apply_install(&plan)
+                let result = apply_ctx.apply_install(&plan);
+                if result.is_ok() {
+                    apply_ctx.discard_staging(&staging);
+                }
+                result
             })
             .await;
             match applied {
                 Ok(Ok(_)) => {
-                    let finish_hub = Arc::clone(&hub);
-                    let finished = blocking(move || {
-                        let hub = finish_hub
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner());
-                        hub.finish_bepinex(&install)
-                    })
-                    .await;
+                    ui.bepinex_pending.set(None);
+                    let finish_ctx = ctx.clone();
+                    let finished = blocking(move || finish_ctx.finish_bepinex(&install)).await;
                     match finished {
                         Ok(Ok(_)) => {
                             ui.clear_task_failure("task.bepinex_title");
-                            ui.bepinex_pending.set(None);
                             ui.bepinex_status_text.set(String::new());
                             ui.notice.set(t!("notice.bepinex_installed"));
                             ui.refresh_bepinex();

@@ -56,13 +56,14 @@ impl Hub {
         progress: &mut dyn FnMut(DownloadProgress),
         cancel: &AtomicBool,
     ) -> Result<(), HubError> {
-        let ts_catalogue = self.thunderstore_catalogue().cached().unwrap_or_default();
+        let ts_catalogue = self.cached_thunderstore_packages().ok();
+        let ts_slice = ts_catalogue.as_deref().map(Vec::as_slice).unwrap_or(&[]);
         let mut import = |item: LocalImport<'_>| match item {
             LocalImport::Recipe(recipe) => {
                 self.fetch_and_import_recipe(recipe, manual_files, progress, cancel)
             }
             LocalImport::Thunderstore(entry) => {
-                self.stage_thunderstore_entry(entry, &ts_catalogue, progress, Some(cancel))
+                self.stage_thunderstore_entry(entry, ts_slice, progress, Some(cancel))
             }
         };
         self.apply_cur_local_recipe_with(
@@ -81,6 +82,16 @@ impl Hub {
         selected_optdepends: &[String],
         load_remote: impl FnOnce(&Recipe, &Profile) -> Result<Vec<Recipe>, HubError>,
     ) -> Result<TransactionPlan, HubError> {
+        self.preview_cur_local_recipe_with_verified(recipe_path, selected_optdepends, load_remote)
+            .map(|(plan, _)| plan)
+    }
+
+    fn preview_cur_local_recipe_with_verified(
+        &self,
+        recipe_path: &Path,
+        selected_optdepends: &[String],
+        load_remote: impl FnOnce(&Recipe, &Profile) -> Result<Vec<Recipe>, HubError>,
+    ) -> Result<(TransactionPlan, (String, Profile)), HubError> {
         let mut recipe = Recipe::parse_local_file(recipe_path).map_err(HubError::Plan)?;
         let mut normalized_opt = Vec::new();
         for opt in selected_optdepends {
@@ -102,12 +113,13 @@ impl Hub {
             }
         }
         self.require_generation_deployment()?;
-        let (_, before) = self
+        let verified_active = self
             .active_runtime(true)?
             .ok_or(ProfileError::PlanChanged)?;
+        let before = &verified_active.1;
         let id = recipe.package.id.clone();
         let version = recipe.version_key();
-        let mut current = TransactionPlan::between(&before, &before).map_err(HubError::Plan)?;
+        let mut current = TransactionPlan::between(before, before).map_err(HubError::Plan)?;
         if let Some(old) = before.entries.iter().find(|entry| {
             entry.enabled
                 && entry.source.as_deref() == Some(id.as_str())
@@ -124,10 +136,12 @@ impl Hub {
         self.validate_generation_plan(&current)?;
         let context = (self.plugins_dir()?, self.store.root().to_owned());
         let mut all_recipes = vec![recipe.clone()];
-        all_recipes.extend(load_remote(&recipe, &before)?);
+        all_recipes.extend(load_remote(&recipe, before)?);
         let all_recipes = dedup_recipes(all_recipes);
         let mut ts_catalogue = if needs_thunderstore_catalogue(&all_recipes) {
-            self.thunderstore_catalogue().cached().unwrap_or_default()
+            self.cached_thunderstore_packages()
+                .map(|pkgs| pkgs.as_ref().clone())
+                .unwrap_or_default()
         } else {
             Vec::new()
         };
@@ -183,7 +197,7 @@ impl Hub {
         plan.deployment_context = Some(context);
         plan.cur_local_recipe_path = Some(recipe_path.to_path_buf());
         plan.cur_selected_optdepends = normalized_opt;
-        Ok(plan)
+        Ok((plan, verified_active))
     }
 
     fn apply_cur_local_recipe_with(
@@ -200,7 +214,7 @@ impl Hub {
             .cur_local_recipe_path
             .as_deref()
             .ok_or(ProfileError::PlanChanged)?;
-        let current = match self.preview_cur_local_recipe_with(
+        let (current, verified_active) = match self.preview_cur_local_recipe_with_verified(
             recipe_path,
             &confirmed.cur_selected_optdepends,
             load_remote,
@@ -247,9 +261,12 @@ impl Hub {
             .filter(|recipe| recipe.package.kind == PackageKind::Localization)
             .cloned()
             .collect();
-        self.publish_v2(Some(&current.before), &current.after, || {
-            check_cancel(cancel)
-        })?;
+        self.publish_v2_verified(
+            Some(&current.before),
+            Some(&verified_active),
+            &current.after,
+            |_| check_cancel(cancel),
+        )?;
         drop(_lock);
         for recipe in &lang_recipes {
             check_cancel(cancel)?;

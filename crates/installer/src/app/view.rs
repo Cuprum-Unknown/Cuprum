@@ -306,7 +306,7 @@ impl State {
         paint::text(
             hdc,
             self.copy.note,
-            Rect::new(inner.x, l.panel.y + m(214), inner.w, m(38)),
+            Rect::new(inner.x, l.panel.y + m(214), inner.w, m(36)),
             text::MUTED,
             body,
             DT_WORDBREAK.0 | DT_TOP.0,

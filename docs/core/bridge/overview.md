@@ -38,7 +38,7 @@ app 已接线（W2/W3）：`Ui::watch_bridge` 每 2 秒通过 `Hub::poll_bridge`
 ## 边界
 
 - 不做 UI：状态只进快照与事件；app 轮询快照写 signal，渲染路径不取 Hub 锁。
-- 不碰凭据：`nexus_auth` 的内容不进桥。
+- 不碰凭据：`secret_store` 的内容不进桥。
 - 不做文件读写通道：命令 handler 在游戏侧，宿主不替它读写磁盘。
 - 不做 prefix 推导：没有 ProgramData 参数，也不遍历文件系统；端口固定，找不到宿主就是连不上。
 - 只做协议、白名单与权限判定；命令语义全在游戏侧。

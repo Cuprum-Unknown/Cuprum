@@ -17,7 +17,9 @@ const TEMPORARY_DIR: &str = "payload.tmp";
 const ENTRY_FILE: &str = "entry.json";
 const MAX_ENTRIES: usize = 4096;
 const MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;
-const CHUNK_BYTES: usize = 64 * 1024;
+const CHUNK_BYTES: usize = 128 * 1024;
+const PARALLEL_HASH_MIN_FILES: usize = 4;
+const PARALLEL_HASH_MIN_BYTES: u64 = 256 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredMod {
@@ -111,6 +113,7 @@ impl std::error::Error for StoreError {
     }
 }
 
+#[derive(Clone)]
 pub struct Store {
     root: PathBuf,
 }
@@ -160,6 +163,75 @@ impl Store {
         layout_version: Option<u32>,
     ) -> Result<StoredMod, StoreError> {
         let (files, directories) = scan_tree(src)?;
+        self.import_files(
+            files,
+            Some(directories),
+            plugin_directory,
+            layout_version,
+            src,
+            mod_id,
+            version,
+            source,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn import_planned_files(
+        &self,
+        planned: &[(String, PathBuf)],
+        plugin_directory: Option<String>,
+        layout_version: Option<u32>,
+        src: &Path,
+        mod_id: &str,
+        version: &str,
+        source: &str,
+    ) -> Result<StoredMod, StoreError> {
+        let mut files = Vec::with_capacity(planned.len());
+        let mut dir_set = std::collections::BTreeSet::new();
+        for (relative, absolute) in planned {
+            let metadata =
+                fs::symlink_metadata(absolute).map_err(|error| io_error(absolute, error))?;
+            if crate::paths::is_link(&metadata) {
+                return Err(StoreError::SourceSymlink(absolute.clone()));
+            }
+            if !metadata.is_file() {
+                return Err(StoreError::Io {
+                    path: absolute.clone(),
+                    source: io::Error::new(io::ErrorKind::Unsupported, "not a regular file"),
+                });
+            }
+            let len = metadata.len();
+            if len > MAX_FILE_BYTES {
+                return Err(StoreError::FileTooLarge {
+                    path: absolute.clone(),
+                    len,
+                });
+            }
+            if files.len() == MAX_ENTRIES {
+                return Err(StoreError::TooManyFiles {
+                    path: absolute.clone(),
+                });
+            }
+            let mut prefix = String::new();
+            let parts: Vec<&str> = relative.split('/').collect();
+            for part in parts.iter().take(parts.len().saturating_sub(1)) {
+                if !prefix.is_empty() {
+                    prefix.push('/');
+                }
+                prefix.push_str(part);
+                if dir_set.insert(prefix.clone()) && dir_set.len() > MAX_ENTRIES {
+                    return Err(StoreError::TooManyFiles {
+                        path: absolute.clone(),
+                    });
+                }
+            }
+            files.push(SourceFile {
+                relative: relative.clone(),
+                absolute: absolute.clone(),
+            });
+        }
+        files.sort_by(|left, right| left.relative.cmp(&right.relative));
+        let directories: Vec<String> = dir_set.into_iter().collect();
         self.import_files(
             files,
             Some(directories),
@@ -424,12 +496,6 @@ impl Store {
         Ok(entry)
     }
 
-    pub fn total_bytes(&self) -> u64 {
-        self.list()
-            .map(|mods| mods.iter().map(|stored| stored.size_bytes).sum())
-            .unwrap_or_default()
-    }
-
     fn mods_root(&self) -> PathBuf {
         self.root.join(MODS_DIR)
     }
@@ -588,9 +654,6 @@ fn copy_and_hash(source: &Path, destination: &Path) -> Result<(String, u64), Sto
             .write_all(&chunk[..read])
             .map_err(|error| io_error(destination, error))?;
     }
-    output
-        .sync_all()
-        .map_err(|error| io_error(destination, error))?;
     Ok((hex_digest(hasher.finalize().as_ref()), copied))
 }
 
@@ -615,32 +678,90 @@ pub(crate) fn verify_payload(root: &Path, entry: &StoreEntry) -> Result<(), Path
         .into_iter()
         .map(|file| file.relative)
         .collect::<std::collections::BTreeSet<_>>();
+    let mut to_hash = Vec::with_capacity(entry.files.len());
+    let mut total_bytes = 0u64;
     for file in &entry.files {
         if !actual.remove(&file.path) {
             return Err(root.to_path_buf());
         }
         let path = root.join(&file.path);
-        if fs::metadata(&path).ok().map(|metadata| metadata.len()) != Some(file.len)
-            || hash_file(&path).as_ref().ok() != Some(&file.sha256)
-        {
+        if fs::metadata(&path).ok().map(|metadata| metadata.len()) != Some(file.len) {
             return Err(path);
         }
+        total_bytes = total_bytes.saturating_add(file.len);
+        to_hash.push((path, file.sha256.as_str()));
     }
     if let Some(extra) = actual.first() {
         return Err(root.join(extra));
+    }
+    verify_file_hashes(&to_hash, total_bytes)
+}
+
+fn verify_file_hashes(items: &[(PathBuf, &str)], total_bytes: u64) -> Result<(), PathBuf> {
+    let workers =
+        if items.len() >= PARALLEL_HASH_MIN_FILES && total_bytes >= PARALLEL_HASH_MIN_BYTES {
+            std::thread::available_parallelism()
+                .map(|count| count.get())
+                .unwrap_or(1)
+                .clamp(1, 8)
+                .min(items.len())
+        } else {
+            1
+        };
+    if workers <= 1 {
+        for (path, expected) in items {
+            if hash_file(path).as_deref().ok() != Some(*expected) {
+                return Err(path.clone());
+            }
+        }
+        return Ok(());
+    }
+    let chunk_size = items.len().div_ceil(workers);
+    let results: Vec<Option<PathBuf>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = items
+            .chunks(chunk_size)
+            .map(|chunk| {
+                scope.spawn(move || {
+                    for (path, expected) in chunk {
+                        if hash_file(path).as_deref().ok() != Some(*expected) {
+                            return Some(path.clone());
+                        }
+                    }
+                    None
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap_or(None))
+            .collect()
+    });
+    if let Some(failed) = results.into_iter().flatten().next() {
+        return Err(failed);
     }
     Ok(())
 }
 
 pub(crate) fn hash_file(path: &Path) -> io::Result<String> {
-    let input = fs::File::open(path)?;
+    let mut input = fs::File::open(path)?;
     let mut hasher = Sha256::new();
-    let count = io::copy(&mut input.take(MAX_FILE_BYTES + 1), &mut hasher)?;
-    if count > MAX_FILE_BYTES {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "file exceeds the Store size limit",
-        ));
+    let mut buffer = vec![0u8; CHUNK_BYTES];
+    let mut count = 0u64;
+    loop {
+        let read = match input.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => read,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+        count += read as u64;
+        if count > MAX_FILE_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "file exceeds the Store size limit",
+            ));
+        }
+        hasher.update(&buffer[..read]);
     }
     Ok(hex_digest(hasher.finalize().as_ref()))
 }
@@ -790,7 +911,6 @@ mod tests {
             .map(|stored| (stored.mod_id.as_str(), stored.version.as_str()))
             .collect();
         assert_eq!(keys, vec![("alpha", "1.0"), ("beta", "2.0")]);
-        assert_eq!(store.total_bytes(), 30);
         let payload = store.resolve("alpha", "1.0").unwrap();
         assert!(payload.join("plugin.dll").is_file());
         assert!(store.resolve("alpha", "9.9").is_none());
@@ -799,7 +919,6 @@ mod tests {
         assert!(!directory.join("mods/alpha").exists());
         store.remove("alpha", "1.0").unwrap();
         assert_eq!(store.list().unwrap().len(), 1);
-        assert_eq!(store.total_bytes(), 15);
         let _ = fs::remove_dir_all(directory);
     }
 
@@ -808,7 +927,6 @@ mod tests {
         let directory = temp_dir("store-none");
         let store = Store::new(directory.clone());
         assert!(store.list().unwrap().is_empty());
-        assert_eq!(store.total_bytes(), 0);
         assert!(store.resolve("mod", "1.0").is_none());
         assert!(store.read_entry("mod", "1.0").is_none());
         store.remove("mod", "1.0").unwrap();

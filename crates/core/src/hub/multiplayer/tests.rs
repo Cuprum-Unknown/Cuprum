@@ -77,16 +77,16 @@ printf '%s\n' '[{"hostname":"guest","ipv4":"10.144.144.2","cost":"Local","nat_ty
         );
 
         fs::write(directory.join("fail"), "").unwrap();
-        assert_eq!(hub.tunnel_state(), TunnelState::WaitingPeer);
-        assert_eq!(hub.tunnel_state(), TunnelState::WaitingPeer);
+        assert_eq!(hub.poll_tunnel().0, TunnelState::WaitingPeer);
+        assert_eq!(hub.poll_tunnel().0, TunnelState::WaitingPeer);
         let (state, peers) = hub.poll_tunnel();
         assert!(matches!(&state, TunnelState::Failed(reason) if reason.contains("exit status: 4")));
         assert!(peers.is_empty());
         assert!(hub.tunnel.is_none());
         assert!(hub.room_code().is_none());
-        assert_eq!(hub.tunnel_state(), state);
+        assert_eq!(hub.poll_tunnel().0, state);
         hub.leave_multiplayer();
-        assert_eq!(hub.tunnel_state(), TunnelState::Idle);
+        assert_eq!(hub.poll_tunnel().0, TunnelState::Idle);
         drop(hub);
         fs::remove_dir_all(directory).unwrap();
     }
@@ -126,7 +126,7 @@ printf '[{"hostname":"%s","ipv4":"10.144.144.1","cost":"Local","nat_type":"Unkno
         ));
         assert_eq!(hub.room_code(), Some(code));
         assert_eq!(hub.host_tunnel_port(), Some(old));
-        assert_eq!(hub.tunnel_state(), TunnelState::WaitingPeer);
+        assert_eq!(hub.poll_tunnel().0, TunnelState::WaitingPeer);
         let expected = crate::room::host_hostname(old);
         let deadline = Instant::now() + std::time::Duration::from_secs(3);
         loop {

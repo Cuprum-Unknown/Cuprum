@@ -54,7 +54,7 @@ pub(in crate::pages) fn failure(
     .px(scaled(&z, 4.0))
     .py(scaled(&z, 3.0))
     .cursor(Cursor::Pointer)
-    .hover(|s| s.bg(theme_color(ACCENT_SURFACE)))
+    .hover(|s| s.bg(theme_color(SURFACE_RAISED)))
     .focus_visible(focus_ring(&z))
     .accessibility_state(move || AccessibilityState {
         expanded: Some(expanded.get()),

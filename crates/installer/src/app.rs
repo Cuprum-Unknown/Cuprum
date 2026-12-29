@@ -70,6 +70,12 @@ enum Hit {
     None,
 }
 
+struct BrowseRequest {
+    hwnd: HWND,
+    current: String,
+    title: &'static str,
+}
+
 struct Layout {
     w: i32,
     h: i32,
@@ -154,7 +160,7 @@ impl State {
             edit,
             browse,
             desktop: Rect::new(inner.x, panel.y + m(164), inner.w, m(24)),
-            agree: Rect::new(inner.x, panel.y + m(252), inner.w, m(24)),
+            agree: Rect::new(inner.x, panel.y + m(258), inner.w, m(24)),
             license: license_button,
             license_box,
             primary,
@@ -279,14 +285,13 @@ impl State {
         }
     }
 
-    fn on_click(&mut self, x: i32, y: i32) {
-        let hit = self.hit(x, y);
+    fn activate_hit(&mut self, hit: Hit) -> Option<BrowseRequest> {
         if self.page == Page::Installing {
-            return;
+            return None;
         }
         match hit {
             Hit::Close => self.close(),
-            Hit::Browse => self.browse(),
+            Hit::Browse => return Some(self.prepare_browse()),
             Hit::Desktop => {
                 self.desktop = !self.desktop;
                 self.focus = Focus::Desktop;
@@ -313,12 +318,20 @@ impl State {
                 self.set_focus(Focus::Primary, true);
             }
         }
+        None
     }
 
-    fn browse(&mut self) {
+    fn prepare_browse(&self) -> BrowseRequest {
         let current = self.read_dir();
-        let current = current.trim().trim_matches('"');
-        if let Some(dir) = platform::pick_folder(self.hwnd, current, self.copy.browse_title) {
+        BrowseRequest {
+            hwnd: self.hwnd,
+            current: current.trim().trim_matches('"').to_owned(),
+            title: self.copy.browse_title,
+        }
+    }
+
+    fn finish_browse(&mut self, picked: Option<String>) {
+        if let Some(dir) = picked {
             self.set_dir(&dir);
             self.hint = None;
         }
@@ -375,7 +388,7 @@ impl State {
         }
     }
 
-    fn activate_focused(&mut self) {
+    fn activate_focused(&mut self) -> Option<BrowseRequest> {
         match self.focus {
             Focus::Primary => self.activate_primary(),
             Focus::Secondary => self.activate_secondary(),
@@ -388,10 +401,11 @@ impl State {
                 self.hint = None;
                 self.invalidate();
             }
-            Focus::Browse => self.browse(),
+            Focus::Browse => return Some(self.prepare_browse()),
             Focus::License => self.open_license(),
             Focus::Directory => self.activate_primary(),
         }
+        None
     }
 
     fn close(&mut self) {
@@ -443,11 +457,11 @@ impl State {
         self.set_focus(order[next], true);
     }
 
-    fn on_key(&mut self, key: u32, shift: bool) {
+    fn on_key(&mut self, key: u32, shift: bool) -> Option<BrowseRequest> {
         if key == VK_TAB.0 as u32 {
             self.cycle_focus(shift);
         } else if key == VK_RETURN.0 as u32 {
-            self.activate_focused();
+            return self.activate_focused();
         } else if key == VK_ESCAPE.0 as u32 {
             self.escape();
         } else if key == VK_SPACE.0 as u32 {
@@ -464,10 +478,11 @@ impl State {
                 Focus::Primary => self.activate_primary(),
                 Focus::Secondary => self.activate_secondary(),
                 Focus::License => self.open_license(),
-                Focus::Browse => self.browse(),
+                Focus::Browse => return Some(self.prepare_browse()),
                 Focus::Directory => {}
             }
         }
+        None
     }
 
     fn start_install(&mut self) {
@@ -477,7 +492,7 @@ impl State {
             self.invalidate();
             return;
         }
-        let mut dir = self.read_dir().trim().trim_matches('"').to_owned();
+        let mut dir = self.read_dir().trim().trim_matches('"').replace('/', "\\");
         if dir.is_empty() {
             self.hint = Some(self.copy.dir_empty.to_owned());
             self.invalidate();
@@ -491,7 +506,7 @@ impl State {
         while dir.len() > 3 && dir.ends_with('\\') {
             dir.pop();
         }
-        if !std::path::Path::new(&dir).is_absolute() {
+        if dir.len() <= 3 || !std::path::Path::new(&dir).is_absolute() {
             self.hint = Some(self.copy.dir_invalid.to_owned());
             self.invalidate();
             return;
@@ -616,19 +631,20 @@ impl State {
         }
         self.dpi = dpi;
         let scale = self.scale();
-        self.fonts = Fonts::new(scale);
-        // SAFETY: edit_hwnd and license_hwnd are valid; the new font handle is owned by self.fonts.
+        let new_fonts = Fonts::new(scale);
+        // SAFETY: edit_hwnd and license_hwnd are valid; switch both controls to the new font
+        // before assigning self.fonts so the previous HFONT handles are not deleted while in use.
         unsafe {
             SendMessageW(
                 self.edit_hwnd,
                 WM_SETFONT,
-                Some(WPARAM(self.fonts.body.0 as usize)),
+                Some(WPARAM(new_fonts.body.0 as usize)),
                 Some(LPARAM(0)),
             );
             SendMessageW(
                 self.license_hwnd,
                 WM_SETFONT,
-                Some(WPARAM(self.fonts.body.0 as usize)),
+                Some(WPARAM(new_fonts.body.0 as usize)),
                 Some(LPARAM(0)),
             );
             let margin = self.px(8);
@@ -639,6 +655,7 @@ impl State {
                 Some(LPARAM((margin | (margin << 16)) as isize)),
             );
         }
+        self.fonts = new_fonts;
         self.place_edit();
         self.invalidate();
     }

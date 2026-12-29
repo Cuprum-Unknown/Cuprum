@@ -11,8 +11,16 @@ use std::{fs, path::PathBuf};
 mod localization;
 mod runtime;
 
+pub(super) struct DeploymentLock(fs::File);
+
+impl Drop for DeploymentLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 impl Hub {
-    pub(super) fn deployment_lock(&self) -> Result<fs::File, HubError> {
+    pub(super) fn deployment_lock(&self) -> Result<DeploymentLock, HubError> {
         // Keep the original filename so all processes contend for the same lock.
         let file = fs::File::options()
             .read(true)
@@ -24,7 +32,7 @@ impl Hub {
         file.try_lock()
             .map_err(std::io::Error::from)
             .map_err(HubError::Io)?;
-        Ok(file)
+        Ok(DeploymentLock(file))
     }
 
     pub fn joint_recovery_pending(&self) -> bool {

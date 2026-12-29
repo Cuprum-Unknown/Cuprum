@@ -1,7 +1,6 @@
 //! Plans staged package payloads and verifies their import into the Store.
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
@@ -145,31 +144,23 @@ impl std::fmt::Display for PackageError {
 impl std::error::Error for PackageError {}
 
 pub(crate) fn import_package(plan: &PackagePlan, store: &Store) -> Result<StoredMod, PackageError> {
-    let temporary = plan.staging.join("package-payload");
-    if temporary.symlink_metadata().is_ok() {
-        fs::remove_dir_all(&temporary).map_err(|source| PackageError::Io {
-            path: temporary.clone(),
-            source,
-        })?;
+    let mut planned = Vec::with_capacity(plan.files.len());
+    for file in &plan.files {
+        if !is_plain_relative(&file.relative) {
+            return Err(PackageError::InvalidRelative(file.relative.clone()));
+        }
+        let relative = file.relative.to_string_lossy().replace('\\', "/");
+        planned.push((relative, file.staged.clone()));
     }
-    fs::create_dir_all(&temporary).map_err(|source| PackageError::Io {
-        path: temporary.clone(),
-        source,
-    })?;
-    let copied = copy_payload(plan, &temporary);
-    if let Err(error) = copied {
-        let _ = fs::remove_dir_all(&temporary);
-        return Err(error);
-    }
-    let imported = store.import_dir_with_layout(
-        &temporary,
+    let imported = store.import_planned_files(
+        &planned,
+        plan.plugin_directory.clone(),
+        plan.layout_version,
+        &plan.staging,
         &plan.mod_id,
         &plan.version,
         &plan.source,
-        plan.plugin_directory.clone(),
-        plan.layout_version,
     );
-    let _ = fs::remove_dir_all(&temporary);
     match imported {
         Ok(stored) => Ok(stored),
         Err(StoreError::AlreadyExists(_)) => {
@@ -229,26 +220,6 @@ fn payload_difference(
         }
     }
     Ok(expected.into_keys().next())
-}
-
-fn copy_payload(plan: &PackagePlan, root: &Path) -> Result<(), PackageError> {
-    for file in &plan.files {
-        if !is_plain_relative(&file.relative) {
-            return Err(PackageError::InvalidRelative(file.relative.clone()));
-        }
-        let target = root.join(&file.relative);
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).map_err(|source| PackageError::Io {
-                path: parent.to_path_buf(),
-                source,
-            })?;
-        }
-        fs::copy(&file.staged, &target).map_err(|source| PackageError::Io {
-            path: target.clone(),
-            source,
-        })?;
-    }
-    Ok(())
 }
 
 fn is_plain_relative(path: &Path) -> bool {

@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 use nsh_core::{JsonValue, LiveRegion, i18n::Translations, prelude::*};
 
 use crate::app_state::Ui;
-use crate::components::{button, fade_in, markdown, pix, scaled, wrap_row};
+use crate::components::{button, markdown, pix, scaled, wrap_row};
 use crate::palette::*;
 
 use super::ISSUES;
@@ -117,7 +117,6 @@ pub(super) fn section(ui: &Ui) -> View {
                             .border_color(theme_color(BORDER_DIM))
                             .border_l(scaled(&z, 2.0))
                             .border_l_color(theme_color(WARN))
-                            .bind_motion(&fade_in())
                             .child(
                                 pix(
                                     move || {

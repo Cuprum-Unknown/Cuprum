@@ -63,14 +63,15 @@ pub fn message_box(text: &str) {
 }
 
 pub fn load_font(bytes: &[u8]) -> bool {
-    let count = 0u32;
-    // SAFETY: bytes stays alive; GDI copies the font into a private resource.
+    let mut count = 0u32;
+    // SAFETY: bytes stays alive; GDI copies the font into a private resource and
+    // writes the loaded font count through the non-null stack pointer `count`.
     unsafe {
         let handle = windows::Win32::Graphics::Gdi::AddFontMemResourceEx(
             bytes.as_ptr().cast::<c_void>(),
             bytes.len() as u32,
             None,
-            &count,
+            std::ptr::addr_of_mut!(count).cast_const(),
         );
         !handle.0.is_null()
     }
@@ -122,7 +123,7 @@ pub fn default_install_dir() -> String {
                 .map(PathBuf::from)
                 .map(|home| home.join("AppData").join("Local"))
         })
-        .unwrap_or_else(|| PathBuf::from("C:/Users/Public"));
+        .unwrap_or_else(|| PathBuf::from(r"C:\Users\Public"));
     base.join("Programs")
         .join("Cuprum")
         .to_string_lossy()

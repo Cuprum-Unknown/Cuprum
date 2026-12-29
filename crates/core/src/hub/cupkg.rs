@@ -158,6 +158,70 @@ impl Hub {
         metapack::versions(index).map_err(HubError::Io)
     }
 
+    /// Exports a profile into a pure JSON `.cupkg` manifest in memory (no embedded binaries,
+    /// no local paths) for Secret Gist backup.
+    pub(super) fn export_cupkg_manifest_bytes(
+        &self,
+        profile_name: &str,
+    ) -> Result<CupkgManifestExport> {
+        self.require_generation_deployment()?;
+        let status = self.bepinex_status()?;
+        let major = status
+            .major
+            .filter(|_| status.complete && !status.il2cpp)
+            .ok_or_else(|| {
+                HubError::Plan("A complete Mono BepInEx installation is required".into())
+            })?;
+        let profile = self.desktop_profile(profile_name)?;
+        let profile_id = profile.id.clone().unwrap_or_else(|| profile.name.clone());
+        let mods = profile.entries.iter().filter(|entry| !is_resource(entry));
+        let mod_count = mods.clone().count();
+        let mut manifest = Manifest::new(profile.name.clone(), major);
+        let mut blockers = Vec::new();
+        for entry in mods {
+            let result = (|| {
+                let (_, stored) = verified(&self.store, &entry.mod_id, &entry.version)?;
+                Locked::from_entry(entry, &stored, false)
+            })();
+            match result {
+                Ok(locked) => manifest.entries.push(locked),
+                Err(why) => blockers.push(format!("{} @ {}: {why}", entry.mod_id, entry.version)),
+            }
+        }
+        if mod_count == 0 {
+            blockers.push("This profile has no plugin mods to back up".into());
+        }
+        if blockers.is_empty() {
+            self.complete_cupkg_thunderstore(&mut manifest.entries)?;
+        }
+        if blockers.is_empty()
+            && let Err(error) = manifest.validate()
+        {
+            blockers.push(error);
+        }
+        let manifest_bytes = serde_json::to_vec_pretty(&manifest)?;
+        if manifest_bytes.len() as u64 > archive::MAX_MANIFEST {
+            blockers.push("Profile manifest exceeds size limit".into());
+        }
+        Ok(CupkgManifestExport {
+            profile_id,
+            profile_name: profile.name,
+            mod_count,
+            manifest_bytes,
+            blockers,
+        })
+    }
+}
+
+pub(super) struct CupkgManifestExport {
+    pub profile_id: String,
+    pub profile_name: String,
+    pub mod_count: usize,
+    pub manifest_bytes: Vec<u8>,
+    pub blockers: Vec<String>,
+}
+
+impl Hub {
     pub fn plan_cupkg_meta(&self, index: &Path, key: &str, name: &str) -> Result<CupkgPlan> {
         self.cupkg_plan(
             index,

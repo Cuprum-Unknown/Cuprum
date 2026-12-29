@@ -14,7 +14,6 @@ const THEME_FILE: &str = "Theme.toml";
 const THEME_MAX_BYTES: u64 = 32 * 1024;
 const DEFAULT_BACKUP_DIR: &str = "Backups";
 const DEFAULT_STORE_DIR: &str = "Store";
-const DEFAULT_PROTECTED_DIR: &str = "ProtectedFiles";
 
 pub const DEFAULT_UI_SCALE: u8 = 2;
 const MIN_UI_SCALE: u8 = 1;
@@ -26,16 +25,10 @@ pub struct Settings {
     pub game_path: String,
     pub backup_path: String,
     pub store_path: String,
-    pub protected_files_path: String,
-    pub disable_auto_delete_imported_parent_files: bool,
     pub ui_scale: u8,
     pub language: String,
     pub theme: String,
-    pub high_contrast_mode: bool,
-    pub easter_eggs_enabled: bool,
-    pub easter_eggs_preference_initialized: bool,
-    pub local_mods_share_column_collapsed: bool,
-    pub local_mods_share_column_visible: bool,
+    pub home_code_rain: bool,
     pub dashboard_list_view: bool,
     pub dashboard_show_adult_mods: bool,
     pub github_proxy_fallback: bool,
@@ -53,16 +46,10 @@ impl Default for Settings {
             game_path: String::new(),
             backup_path: DEFAULT_BACKUP_DIR.to_owned(),
             store_path: String::new(),
-            protected_files_path: DEFAULT_PROTECTED_DIR.to_owned(),
-            disable_auto_delete_imported_parent_files: false,
             ui_scale: DEFAULT_UI_SCALE,
             language: "system".to_owned(),
-            theme: "copper".to_owned(),
-            high_contrast_mode: false,
-            easter_eggs_enabled: false,
-            easter_eggs_preference_initialized: false,
-            local_mods_share_column_collapsed: false,
-            local_mods_share_column_visible: true,
+            theme: "console".to_owned(),
+            home_code_rain: true,
             dashboard_list_view: false,
             dashboard_show_adult_mods: false,
             github_proxy_fallback: false,
@@ -235,7 +222,8 @@ mod tests {
             game_path: "/games/Casualties Unknown".to_owned(),
             ui_scale: 3,
             language: "zh-CN".to_owned(),
-            theme: "tokyonight".to_owned(),
+            theme: "one-dark".to_owned(),
+            home_code_rain: false,
             github_proxy_fallback: true,
             ignored_dependency_names: vec!["SomeDep".to_owned()],
             home_order: vec!["mods".to_owned(), "game".to_owned()],
@@ -250,7 +238,8 @@ mod tests {
         assert!(raw.contains("homeOrder"));
         assert!(!raw.contains("home_order"));
         assert!(raw.contains("\"language\": \"zh-CN\""));
-        assert!(raw.contains("\"theme\": \"tokyonight\""));
+        assert!(raw.contains("\"theme\": \"one-dark\""));
+        assert!(raw.contains("\"homeCodeRain\": false"));
         assert!(raw.contains("\"setupCompleted\": true"));
         assert!(!raw.contains("game_path"));
         assert!(raw.ends_with('\n'));

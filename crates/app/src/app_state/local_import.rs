@@ -43,12 +43,8 @@ impl Ui {
 
     async fn prepare_local_mod(&self, path: PathBuf) {
         self.notice.set(t!("local.import_preparing"));
-        let hub = self.hub.clone();
-        let result = blocking(move || {
-            let hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            local_pending(&hub, path)
-        })
-        .await;
+        let ctx = self.hub_snapshot();
+        let result = blocking(move || local_pending(&ctx, path)).await;
         match result {
             Ok(Ok(RemoteAttempt::Ready(pending))) => {
                 if accept_pending(self, *pending) {

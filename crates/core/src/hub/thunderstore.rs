@@ -57,10 +57,7 @@ impl Hub {
         progress: &mut dyn FnMut(DownloadProgress),
     ) -> Result<PackagePlan, HubError> {
         self.require_generation_deployment()?;
-        let catalogue = self
-            .thunderstore_catalogue()
-            .cached()
-            .map_err(HubError::Io)?;
+        let catalogue = self.cached_thunderstore_packages().map_err(HubError::Io)?;
         let package = catalogue
             .iter()
             .find(|package| package.full_name == package_id)

@@ -410,7 +410,7 @@ fn tab_bar(
         (DetailTab::Relations, "cur.tab_relations"),
         (DetailTab::Sources, "cur.tab_sources"),
     ];
-    for (index, (target, key)) in items.into_iter().enumerate() {
+    for (target, key) in items {
         let tab = choice_button(
             &z,
             move || {
@@ -424,19 +424,7 @@ fn tab_bar(
             move || active_tab.get() == target,
             move || active_tab.set(target),
         );
-        tabs = tabs.child(view().flex_row().flex_shrink_0().child(tab).child(when(
-            move || index > 0 && is_patina(),
-            move || {
-                view()
-                    .absolute()
-                    .pointer_events(PointerEvents::None)
-                    .left(scaled(&z, -2.0))
-                    .top(scaled(&z, 6.0))
-                    .w(scaled(&z, 1.0))
-                    .h(scaled(&z, 14.0))
-                    .bg(theme_color(BORDER_DIM))
-            },
-        )));
+        tabs = tabs.child(view().flex_row().flex_shrink_0().child(tab));
     }
     view()
         .flex_col()

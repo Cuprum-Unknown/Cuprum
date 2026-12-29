@@ -1,4 +1,4 @@
-//! Nexus metadata refresh, downloads and API key handling.
+//! Nexus metadata refresh, download links and description helpers.
 
 use super::state::Ui;
 use cuprum_core::hub::{HubError, MetadataRefresh};
@@ -12,26 +12,29 @@ impl Ui {
         self.nexus_refreshing.set(true);
         self.nexus_error.set(String::new());
         let hub = self.hub.clone();
+        let ctx = self.hub_snapshot();
         let ui = self.clone();
         self.spawn_worker(async move {
             let result = blocking(move || {
-                let mut hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                let refresh = hub.refresh_metadata(force)?;
-                let metadata = hub.metadata().to_vec();
-                let mods = hub.scan_mods().ok();
-                let synced = hub.metadata_last_synced_label();
-                Ok::<_, HubError>((refresh, metadata, mods, synced))
+                let fetched = ctx.fetch_metadata(force)?;
+                let (refresh, metadata, scan_ctx) = {
+                    let mut hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                    let refresh = hub.commit_metadata(fetched);
+                    let metadata = hub.metadata().to_vec();
+                    let scan_ctx = hub.snapshot();
+                    (refresh, metadata, scan_ctx)
+                };
+                let mods = scan_ctx.scan_mods().ok();
+                Ok::<_, HubError>((refresh, metadata, mods))
             })
             .await;
             match result {
-                Ok(Ok((refresh, metadata, mods, synced))) => {
+                Ok(Ok((refresh, metadata, mods))) => {
                     if let Some(mods) = mods {
                         ui.mods.set(mods);
                     }
                     ui.rebuild_nexus(&metadata);
                     ui.rebuild_local_rows();
-                    ui.metadata_synced
-                        .set(synced.unwrap_or_else(|| t!("common.never")));
                     ui.nexus_refreshing.set(false);
                     match refresh {
                         MetadataRefresh::Updated(count) => ui
@@ -68,92 +71,6 @@ impl Ui {
             Err(error) => self
                 .notice
                 .set(t!("notice.open_nexus_failed", error = error)),
-        }
-    }
-
-    pub fn save_nexus_key(&self) {
-        let key = self.nexus_key_draft.get();
-        if key.trim().is_empty() {
-            self.nexus_key_check.set(t!("notice.paste_nexus_key"));
-            self.notice.set(t!("notice.paste_nexus_key"));
-            return;
-        }
-        let result = {
-            let mut hub = self.hub();
-            hub.save_nexus_key(&key)
-        };
-        match result {
-            Ok(()) => {
-                self.nexus_key_saved.set(true);
-                self.nexus_key_draft.set(String::new());
-                self.nexus_key_check.set(t!("notice.nexus_key_saved"));
-                self.notice.set(t!("notice.nexus_key_saved"));
-            }
-            Err(error) => {
-                let message = t!("notice.save_nexus_key_failed", error = error);
-                self.nexus_key_check.set(message.clone());
-                self.notice.set(message);
-            }
-        }
-    }
-
-    pub fn validate_nexus_key(&self) {
-        if !self.nexus_key_saved.get() {
-            self.nexus_key_check.set(t!("notice.no_key_saved"));
-            self.notice.set(t!("notice.save_nexus_key_first"));
-            return;
-        }
-        self.nexus_key_check.set(t!("notice.checking_nexus"));
-        let hub = self.hub.clone();
-        let saved = self.nexus_key_saved;
-        let check = self.nexus_key_check;
-        let notice = self.notice;
-        self.spawn_worker(async move {
-            let result = blocking(move || {
-                let hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                hub.validate_nexus_key()
-            })
-            .await;
-            match result {
-                Ok(Ok(account)) => {
-                    saved.set(true);
-                    if account.is_premium {
-                        check.set(t!("notice.nexus_premium"));
-                        notice.set(t!("notice.nexus_accepted_premium"));
-                    } else {
-                        check.set(t!("notice.nexus_standard"));
-                        notice.set(t!("notice.nexus_accepted_standard"));
-                    }
-                }
-                Ok(Err(error)) => {
-                    check.set(t!("notice.nexus_check_failed", error = error));
-                    notice.set(t!("notice.check_nexus_key_failed", error = error));
-                }
-                Err(error) => {
-                    check.set(t!("notice.nexus_check_unfinished"));
-                    notice.set(t!("notice.check_nexus_key_failed", error = error));
-                }
-            }
-        });
-    }
-
-    pub fn clear_nexus_key(&self) {
-        let result = {
-            let mut hub = self.hub();
-            hub.clear_nexus_key()
-        };
-        match result {
-            Ok(()) => {
-                self.nexus_key_saved.set(false);
-                self.nexus_key_draft.set(String::new());
-                self.nexus_key_check.set(t!("notice.nexus_key_cleared"));
-                self.notice.set(t!("notice.nexus_key_cleared"));
-            }
-            Err(error) => {
-                let message = t!("notice.clear_nexus_key_failed", error = error);
-                self.nexus_key_check.set(message.clone());
-                self.notice.set(message);
-            }
         }
     }
 }

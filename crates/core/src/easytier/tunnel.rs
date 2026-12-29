@@ -283,13 +283,6 @@ impl Tunnel {
         Ok(())
     }
 
-    pub fn poll(&mut self) -> Result<Option<HostCandidate>, TunnelError> {
-        if self.role == Role::Host {
-            return Ok(None);
-        }
-        self.poll_snapshot().map(|(host, _)| host)
-    }
-
     pub(crate) fn poll_snapshot(
         &mut self,
     ) -> Result<(Option<HostCandidate>, Vec<EasyTierMember>), TunnelError> {

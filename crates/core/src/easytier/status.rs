@@ -37,12 +37,22 @@ impl NatType {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum PeerRoute {
+    Local,
+    P2p,
+    Relay,
+    Unknown,
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct EasyTierMember {
     pub hostname: String,
     pub address: Option<Ipv4Addr>,
     pub is_local: bool,
     pub nat: NatType,
+    pub route: PeerRoute,
+    pub latency_ms: Option<u32>,
 }
 
 pub fn parse_peers(json: &str) -> Option<Vec<EasyTierMember>> {
@@ -60,6 +70,49 @@ pub fn parse_peers(json: &str) -> Option<Vec<EasyTierMember>> {
     Some(members)
 }
 
+fn parse_ms(raw: &str) -> Option<u32> {
+    let trimmed = raw
+        .trim()
+        .trim_end_matches("ms")
+        .trim_end_matches("MS")
+        .trim();
+    let value: f64 = trimmed.parse().ok()?;
+    if !value.is_finite() || value < 0.0 {
+        return None;
+    }
+    Some(value.round() as u32)
+}
+
+fn parse_latency(member: &Value, cost: &str) -> Option<u32> {
+    if let Some(lat) = member.get("lat_ms") {
+        if let Some(num) = lat.as_f64()
+            && num.is_finite()
+            && num >= 0.0
+        {
+            return Some(num.round() as u32);
+        }
+        if let Some(text) = lat.as_str()
+            && let Some(ms) = parse_ms(text)
+        {
+            return Some(ms);
+        }
+    }
+    parse_ms(cost)
+}
+
+fn parse_route(cost: &str) -> PeerRoute {
+    let lower = cost.trim().to_ascii_lowercase();
+    if lower == "local" {
+        PeerRoute::Local
+    } else if lower.contains("p2p") || lower == "direct" {
+        PeerRoute::P2p
+    } else if lower.contains("relay") {
+        PeerRoute::Relay
+    } else {
+        PeerRoute::Unknown
+    }
+}
+
 fn parse_member(member: &Value) -> Option<EasyTierMember> {
     let hostname = member.get("hostname")?.as_str()?.to_owned();
     let address = member.get("ipv4")?.as_str()?.parse().ok();
@@ -68,12 +121,21 @@ fn parse_member(member: &Value) -> Option<EasyTierMember> {
         .as_str()
         .and_then(NatType::from_name)
         .unwrap_or(NatType::Unknown);
-    let is_local = member.get("cost")?.as_str()? == "Local";
+    let cost = member.get("cost")?.as_str()?;
+    let route = parse_route(cost);
+    let is_local = route == PeerRoute::Local;
+    let latency_ms = if is_local {
+        None
+    } else {
+        parse_latency(member, cost)
+    };
     Some(EasyTierMember {
         hostname,
         address,
         is_local,
         nat,
+        route,
+        latency_ms,
     })
 }
 
@@ -82,17 +144,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_flat_easytier_264_peers() {
+    fn parses_flat_easytier_264_peers_with_route_and_latency() {
         let json = r#"[
-            {"hostname":"guest","ipv4":"","cost":"Local","nat_type":"Unknown"},
-            {"hostname":"cuprum-host-24444","ipv4":"10.42.0.7","cost":"p2p","nat_type":"NewNat"}
+            {"hostname":"guest","ipv4":"","cost":"Local","nat_type":"Unknown","lat_ms":"-"},
+            {"hostname":"cuprum-host-24444","ipv4":"10.42.0.7","cost":"p2p","nat_type":"NewNat","lat_ms":"18.6"},
+            {"hostname":"relay-peer","ipv4":"10.42.0.8","cost":"relay(1)","nat_type":"Symmetric","lat_ms":64.2}
         ]"#;
         let members = parse_peers(json).unwrap();
         assert!(members[0].is_local);
+        assert_eq!(members[0].route, PeerRoute::Local);
+        assert_eq!(members[0].latency_ms, None);
         assert_eq!(members[0].address, None);
+
         assert!(!members[1].is_local);
         assert_eq!(members[1].address, Some(Ipv4Addr::new(10, 42, 0, 7)));
-        assert_eq!(members[1].nat, NatType::Unknown);
+        assert_eq!(members[1].route, PeerRoute::P2p);
+        assert_eq!(members[1].latency_ms, Some(19));
+
+        assert_eq!(members[2].route, PeerRoute::Relay);
+        assert_eq!(members[2].latency_ms, Some(64));
     }
 
     #[test]
@@ -103,6 +173,7 @@ mod tests {
         assert_eq!(members[0].hostname, "laptop");
         assert_eq!(members[0].address, Some(Ipv4Addr::new(10, 126, 126, 1)));
         assert!(members[0].is_local);
+        assert_eq!(members[0].route, PeerRoute::Local);
         assert_eq!(members[0].nat, NatType::Unknown);
     }
 
@@ -112,6 +183,8 @@ mod tests {
         let members = parse_peers(json).unwrap();
         assert_eq!(members[0].hostname, "peer");
         assert!(!members[0].is_local);
+        assert_eq!(members[0].route, PeerRoute::Unknown);
+        assert_eq!(members[0].latency_ms, Some(12));
         assert_eq!(members[0].nat, NatType::FullCone);
 
         assert!(parse_peers("not json").is_none());

@@ -2,72 +2,131 @@ use nsh_core::prelude::*;
 
 use super::{actions, section, settings_input};
 use crate::app_state::Ui;
-use crate::components::{button, danger_button, panel, pix, pix_c, scaled};
+use crate::components::{
+    button, danger_button, panel, pix, pix_c, primary_button, scaled, spinner,
+};
 use crate::palette::*;
+use crate::shell::nav;
 
 pub(super) fn services(ui: &Ui) -> View {
     view()
         .flex_col()
         .gap(scaled(&ui.zoom, 16.0))
-        .child(nexus(ui))
+        .child(github_account(ui))
         .child(github_proxy(ui))
         .child(cur_sources(ui))
-        .child(github(ui))
 }
 
-fn nexus(ui: &Ui) -> View {
+fn github_account(ui: &Ui) -> View {
     let z = ui.zoom;
-    let save = ui.clone();
-    let test = ui.clone();
-    let clear = ui.clone();
-    let check = ui.nexus_key_check;
-    let saved = ui.nexus_key_saved;
+    let body_ui = ui.clone();
     panel(
         &z,
-        move || t!("settings.nexus_key"),
+        move || t!("github.title"),
         section(&z)
-            .child(saved_status(&z, saved))
-            .child(
-                settings_input(&z, ui.nexus_key_draft, true)
-                    .label(move || t!("settings.nexus_key"))
-                    .placeholder(move || t!("settings.nexus_key_placeholder")),
-            )
-            .child(
-                actions(&z)
-                    .child(button(
-                        &z,
-                        move || t!("settings.save_key"),
-                        true,
-                        move || {
-                            save.save_nexus_key();
-                        },
-                    ))
-                    .child(button(
-                        &z,
-                        move || t!("settings.test_key"),
-                        true,
-                        move || test.validate_nexus_key(),
-                    ))
-                    .child(danger_button(
-                        &z,
-                        move || t!("settings.clear_key"),
-                        true,
-                        move || clear.clear_nexus_key(),
-                    )),
-            )
-            .child(pix(move || check.get(), 11.0, TEXT, &z))
+            .child(pix(move || t!("github.note"), 11.0, TEXT_MUTED, &z))
+            .child(dynamic(move || github_account_body(&body_ui)))
             .child(pix(
-                move || {
-                    t!(
-                        "settings.nexus_key_note",
-                        note = t!("settings.credential_protection")
-                    )
-                },
-                11.0,
-                TEXT_MUTED,
+                move || t!("settings.credential_protection"),
+                10.0,
+                TEXT_DIM,
                 &z,
             )),
     )
+}
+
+fn github_account_body(ui: &Ui) -> View {
+    let z = ui.zoom;
+    let error = ui.github.auth_error;
+    let mut body = view().flex_col().gap(scaled(&z, 8.0));
+
+    if ui.github.signed_in.get() {
+        let login = ui.github.login.get().unwrap_or_else(|| "GitHub".to_owned());
+        let gist_url = ui.github.gist_url.get();
+        let profiles_ui = ui.clone();
+        let open_gist_ui = ui.clone();
+        let logout_ui = ui.clone();
+        let mut row = actions(&z).child(button(
+            &z,
+            move || t!("github.open_profiles"),
+            true,
+            move || profiles_ui.page.set(nav::PROFILES),
+        ));
+        if let Some(url) = gist_url {
+            row = row.child(button(
+                &z,
+                move || t!("github.open_gist"),
+                true,
+                move || open_gist_ui.open_link(&url),
+            ));
+        }
+        row = row.child(danger_button(
+            &z,
+            move || t!("github.sign_out"),
+            true,
+            move || logout_ui.github_logout(),
+        ));
+        body = body
+            .child(pix_c(
+                move || t!("github.signed_in_as", login = login.clone()),
+                12.0,
+                theme_color(ACCENT),
+                &z,
+            ))
+            .child(row);
+    } else if let Some(flow) = ui.github.device_flow.get() {
+        let code = flow.user_code.clone();
+        let copy_ui = ui.clone();
+        let cancel_ui = ui.clone();
+        body = body
+            .child(pix(
+                move || t!("github.device_instructions"),
+                11.0,
+                TEXT,
+                &z,
+            ))
+            .child(pix_c(move || code.clone(), 16.0, theme_color(ACCENT), &z))
+            .child(
+                actions(&z)
+                    .child(primary_button(
+                        &z,
+                        move || t!("github.copy_and_open"),
+                        true,
+                        move || copy_ui.github_copy_and_open_device(),
+                    ))
+                    .child(button(
+                        &z,
+                        move || t!("common.cancel"),
+                        true,
+                        move || cancel_ui.github_cancel_login(),
+                    ))
+                    .child(spinner(&z)),
+            );
+    } else {
+        let busy = ui.github.auth_busy.get();
+        let configured = ui.github.client_id_configured.get();
+        let login_ui = ui.clone();
+        body = body
+            .child(
+                actions(&z)
+                    .child(primary_button(
+                        &z,
+                        move || t!("github.sign_in"),
+                        !busy && configured,
+                        move || login_ui.github_start_login(),
+                    ))
+                    .child(when(move || busy, move || spinner(&z))),
+            )
+            .child(when(
+                move || !configured,
+                move || pix(move || t!("github.client_id_missing"), 11.0, WARN, &z),
+            ));
+    }
+
+    body.child(when(
+        move || !error.get().is_empty(),
+        move || pix(move || error.get(), 11.0, DANGER, &z),
+    ))
 }
 
 fn github_proxy(ui: &Ui) -> View {
@@ -184,75 +243,5 @@ fn cur_sources(ui: &Ui) -> View {
                 }
                 rows
             })),
-    )
-}
-
-fn github(ui: &Ui) -> View {
-    let z = ui.zoom;
-    let save = ui.clone();
-    let test = ui.clone();
-    let clear = ui.clone();
-    let check = ui.github_token_check;
-    let saved = ui.github_token_saved;
-    panel(
-        &z,
-        move || t!("settings.github_key"),
-        section(&z)
-            .child(saved_status(&z, saved))
-            .child(
-                settings_input(&z, ui.github_token_draft, true)
-                    .label(move || t!("settings.github_key"))
-                    .placeholder(move || t!("settings.github_placeholder")),
-            )
-            .child(
-                actions(&z)
-                    .child(button(
-                        &z,
-                        move || t!("settings.save_token"),
-                        true,
-                        move || {
-                            save.save_github_token();
-                        },
-                    ))
-                    .child(button(
-                        &z,
-                        move || t!("settings.test_token"),
-                        true,
-                        move || test.validate_github_token(),
-                    ))
-                    .child(danger_button(
-                        &z,
-                        move || t!("settings.clear_token"),
-                        true,
-                        move || clear.clear_github_token(),
-                    )),
-            )
-            .child(pix(move || check.get(), 11.0, TEXT, &z))
-            .child(pix(
-                move || {
-                    t!(
-                        "settings.github_key_note",
-                        note = t!("settings.credential_protection")
-                    )
-                },
-                11.0,
-                TEXT_MUTED,
-                &z,
-            )),
-    )
-}
-
-fn saved_status(z: &Signal<u8>, saved: Signal<bool>) -> Text {
-    pix_c(
-        move || {
-            if saved.get() {
-                t!("settings.credential_saved")
-            } else {
-                t!("common.not_set")
-            }
-        },
-        11.0,
-        theme_color_with(move || if saved.get() { ACCENT } else { TEXT_MUTED }),
-        z,
     )
 }

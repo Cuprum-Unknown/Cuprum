@@ -1,9 +1,11 @@
-//! Title bar task entry and task drawer.
+//! Title bar task entry (red error alert, 16x16 icon) and task drawer.
 
 use super::keyboard::{Area, Keyboard};
 use super::{icon_masks, task_cards::card_list};
 use crate::app_state::{Ui, attention_count};
-use crate::components::{PRESS_SHIFT, STATE_MS, button, focus_ring, pix, pixel_icon, scaled};
+use crate::components::{
+    PRESS_SHIFT, border_w, button, focus_ring, pix, pix_c, pixel_icon_16, scaled,
+};
 use crate::palette::*;
 use nsh_base::{
     HandleEdge, ResizeHandleState, SheetEvent, button as semantic_button, resize_handle, sheet,
@@ -26,6 +28,10 @@ pub(super) fn task_center(ui: &Ui) -> impl IntoElement {
         let ui = ui.clone();
         move || attention_count(&ui)
     });
+    let has_error = computed({
+        let ui = ui.clone();
+        move || ui.has_task_errors()
+    });
     semantic_button()
         .element_ref(&trigger)
         .accessibility_label(move || {
@@ -41,32 +47,52 @@ pub(super) fn task_center(ui: &Ui) -> impl IntoElement {
         .flex_row()
         .items_center()
         .gap(scaled(&z, 5.0))
-        .bg(theme_color_with(chrome))
-        .hover(|style| style.bg(theme_color_with(chrome_hover)))
+        .bg(theme_color(SURFACE))
+        .border(border_w(&z))
+        .border_color(theme_color_with(move || {
+            if has_error.get() { DANGER } else { BORDER_DIM }
+        }))
+        .hover(move |style| {
+            style
+                .bg(theme_color(if has_error.get() {
+                    DANGER
+                } else {
+                    INVERSE_BG
+                }))
+                .border_color(theme_color(if has_error.get() { DANGER } else { ACCENT }))
+        })
         .focus_visible(focus_ring(&z))
         .active(|style| {
             style
                 .bg(theme_color(ACCENT_PRESS))
+                .translate_x(px(PRESS_SHIFT))
                 .translate_y(px(PRESS_SHIFT))
         })
-        .transition()
-        .duration(STATE_MS)
         .cursor(Cursor::Pointer)
         .on_press(move || {
             keyboard.open_tasks(keyboard.active(Area::TaskEntry).then_some(Area::TaskEntry))
         })
-        .child(pixel_icon(icon_masks::TASKS, theme_color(TEXT_MUTED), &z))
-        .child(pix(move || t!("task.button"), 12.0, TEXT, &z))
+        .child(pixel_icon_16(
+            icon_masks::TASKS_16,
+            theme_color_with(move || if has_error.get() { DANGER } else { TEXT_MUTED }),
+            &z,
+        ))
+        .child(pix_c(
+            move || t!("task.button"),
+            12.0,
+            theme_color_with(move || if has_error.get() { DANGER } else { TEXT }),
+            &z,
+        ))
         .child(when(
             move || count.get() > 0,
             move || {
-                pix(
+                pix_c(
                     move || match count.get() {
                         100.. => "99+".to_owned(),
                         n => n.to_string(),
                     },
                     11.0,
-                    WARN,
+                    theme_color_with(move || if has_error.get() { DANGER } else { ACCENT }),
                     &z,
                 )
             },
@@ -115,7 +141,7 @@ pub fn task_drawer(ui: &Ui, window_width: Signal<f32>) -> impl IntoElement {
                 change_ui.task_open.set(*next);
             }
         })
-        .backdrop_style(|style| style.bg(rgba(0x00000066)))
+        .backdrop_style(|style| style.bg(rgba(0x00000099)))
         .child(
             view()
                 .element_ref(&area)
@@ -123,7 +149,7 @@ pub fn task_drawer(ui: &Ui, window_width: Signal<f32>) -> impl IntoElement {
                 .w_full()
                 .h_full()
                 .bg(theme_color(SURFACE))
-                .border_l(scaled(&z_body, 1.0))
+                .border_l(border_w(&z_body))
                 .border_l_color(theme_color(BORDER))
                 .child(drawer_header(&z_body, &header_ui))
                 .child(
@@ -272,7 +298,7 @@ fn drawer_header(z: &Signal<u8>, ui: &Ui) -> View {
         .gap(scaled(&z, 8.0))
         .px(scaled(&z, 12.0))
         .py(scaled(&z, 10.0))
-        .bg(theme_color(SURFACE_RAISED))
+        .bg(theme_color(SURFACE))
         .border_b(scaled(&z, 1.0))
         .border_b_color(theme_color(BORDER))
         .child(

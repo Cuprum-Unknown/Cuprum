@@ -1,70 +1,12 @@
-//! Nexus credentials, downloads and browser hand-off.
+//! Nexus browser hand-off.
 
-use std::{fs, thread};
+use std::thread;
 
-use super::{Hub, HubError, unique_download_dir};
+use super::{Hub, HubError};
 use crate::metadata;
-use crate::network::DownloadProgress;
-use crate::nexus::{Nexus, NexusAccount, NexusDownload};
 use crate::platform;
 
 impl Hub {
-    pub fn nexus_has_key(&self) -> bool {
-        self.nexus.as_ref().is_some_and(|nexus| nexus.has_key())
-    }
-
-    pub fn nexus(&self) -> Result<&Nexus, HubError> {
-        self.nexus.as_ref().ok_or(HubError::NetworkUnavailable)
-    }
-
-    pub fn save_nexus_key(&mut self, key: &str) -> Result<(), HubError> {
-        let nexus = self.nexus.as_ref().ok_or(HubError::NetworkUnavailable)?;
-        nexus.save_key(key)?;
-        self.logs.activity("Nexus", "Personal Nexus API key saved.");
-        Ok(())
-    }
-
-    pub fn clear_nexus_key(&mut self) -> Result<(), HubError> {
-        let nexus = self.nexus.as_ref().ok_or(HubError::NetworkUnavailable)?;
-        nexus.clear_key()?;
-        self.logs
-            .activity("Nexus", "Personal Nexus API key cleared.");
-        Ok(())
-    }
-
-    pub fn validate_nexus_key(&self) -> Result<NexusAccount, HubError> {
-        Ok(self.nexus()?.validate_key()?)
-    }
-
-    pub fn download_nexus_latest_cached(&self, mod_id: &str) -> Result<NexusDownload, HubError> {
-        self.download_nexus_latest_cached_with_progress(mod_id, &mut |_| {})
-    }
-
-    pub fn download_nexus_latest_cached_with_progress(
-        &self,
-        mod_id: &str,
-        progress: &mut dyn FnMut(DownloadProgress),
-    ) -> Result<NexusDownload, HubError> {
-        let nexus = self.nexus()?;
-        let destination = unique_download_dir(&self.download_cache())?;
-        let download = match nexus.download_latest_with_progress(mod_id, &destination, progress) {
-            Ok(download) => download,
-            Err(error) => {
-                let _ = fs::remove_dir_all(&destination);
-                return Err(HubError::Nexus(error));
-            }
-        };
-        self.logs.activity(
-            "Nexus",
-            &format!(
-                "Downloaded {} for mod {mod_id} to {}.",
-                download.file_name,
-                download.path.display()
-            ),
-        );
-        Ok(download)
-    }
-
     pub fn open_nexus_download_page(&self, mod_id: &str) -> Result<(), HubError> {
         let link = self
             .metadata
@@ -89,6 +31,8 @@ impl Hub {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, reason = "disposable download cache fixture")]
 mod tests {
+    use std::fs;
+
     use super::*;
     use crate::test_support::temp_dir;
 

@@ -20,26 +20,29 @@ pub(in crate::app_state) fn append_thunderstore(
     hub: &cuprum_core::hub::Hub,
     mods: &[cuprum_core::mods::InstalledMod],
 ) {
+    let candidates = hub.thunderstore_migration_candidates(packages, mods);
     rows.extend(
         packages
             .iter()
             .filter(|package| browse_package(&package.full_name))
-            .map(|package| RemoteRow {
-                key: format!("thunderstore:{}", package.full_name.to_ascii_lowercase()),
-                nexus: None,
-                installed: if installed
-                    .iter()
-                    .any(|(name, _)| name.eq_ignore_ascii_case(&package.full_name))
-                {
-                    None
-                } else {
-                    hub.thunderstore_migration_candidate(&package.full_name, mods)
-                },
-                thunderstore: Some(package.clone()),
-                thunderstore_version: installed.iter().find_map(|(name, version)| {
+            .map(|package| {
+                let lower = package.full_name.to_ascii_lowercase();
+                let thunderstore_version = installed.iter().find_map(|(name, version)| {
                     name.eq_ignore_ascii_case(&package.full_name)
                         .then(|| version.clone())
-                }),
+                });
+                let installed_migration = if thunderstore_version.is_some() {
+                    None
+                } else {
+                    candidates.get(&lower).cloned()
+                };
+                RemoteRow {
+                    key: format!("thunderstore:{lower}"),
+                    nexus: None,
+                    installed: installed_migration,
+                    thunderstore: Some(package.clone()),
+                    thunderstore_version,
+                }
             }),
     );
 }
@@ -58,18 +61,12 @@ impl Ui {
         if self.mod_files_busy() || self.profiles.is_busy() {
             return;
         }
-        let hub = self.hub.clone();
+        let ctx = self.hub_snapshot();
         let ui = self.clone();
         self.remote_busy
             .set(Some(crate::app_state::state::RemoteWork::StorePreview));
         self.spawn_worker(async move {
-            let result = blocking(move || {
-                hub.lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .preview_store_gc()
-                    .map_err(|e| e.to_string())
-            })
-            .await;
+            let result = blocking(move || ctx.preview_store_gc().map_err(|e| e.to_string())).await;
             ui.remote_busy.set(None);
             ui.store_gc
                 .set(Some(result.unwrap_or_else(|e| Err(e.to_string()))));
@@ -85,18 +82,13 @@ impl Ui {
         let Some(Ok(plan)) = self.store_gc.get() else {
             return;
         };
-        let hub = self.hub.clone();
+        let ctx = self.hub_snapshot();
         let ui = self.clone();
         let history = plan.history.len();
         self.remote_busy
             .set(Some(crate::app_state::state::RemoteWork::StoreCleanup));
         self.spawn_worker(async move {
-            let result = blocking(move || {
-                hub.lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .apply_store_gc(&plan)
-            })
-            .await;
+            let result = blocking(move || ctx.apply_store_gc(&plan)).await;
             ui.remote_busy.set(None);
             ui.store_gc.set(None);
             match result {
@@ -139,7 +131,7 @@ impl Ui {
             }
         });
         self.clear_report(Operation::Thunderstore);
-        let hub = self.hub.clone();
+        let ctx = self.hub_snapshot();
         let ui = self.clone();
         self.joint_cancel
             .store(false, std::sync::atomic::Ordering::Relaxed);
@@ -149,21 +141,33 @@ impl Ui {
         self.spawn_worker(async move {
             let mut tracker = DownloadTracker::start("Thunderstore");
             let result = blocking(move || {
-                hub.lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .apply_thunderstore_transaction_control(
+                cuprum_core::logs::with_task_log_scope("joint-apply", || {
+                    ctx.apply_thunderstore_transaction_control(
                         &plan,
                         &mut |p| tracker.report(p),
                         &cancel,
                     )
+                })
             })
             .await;
             ui.remote_busy.set(None);
             match result {
                 Ok(Ok(())) => {
                     ui.joint_preview.set(None);
-                    ui.refresh_mods();
+                    ui.pacman_modal_open.set(false);
+                    ui.refresh_mods_quiet();
                     ui.profiles_refresh();
+                    let label = request
+                        .as_ref()
+                        .map(|r| format!("{} {}", r.name, r.version))
+                        .unwrap_or_else(|| t!("remote.joint_preview"));
+                    ui.record_task_history(
+                        "joint-apply",
+                        label,
+                        true,
+                        t!("remote.joint_applied"),
+                        true,
+                    );
                     ui.notice.set(t!("remote.joint_applied"));
                 }
                 Ok(Err(error)) => {
@@ -220,8 +224,7 @@ impl Ui {
                 Ok(Ok(packages)) => {
                     ui.thunderstore_packages.set(packages);
                     ui.thunderstore_error.set(None);
-                    ui.refresh_mods();
-                    ui.rebuild_remote();
+                    ui.refresh_mods_quiet();
                     if let Some(request) = retry {
                         ui.install_thunderstore(request.id, request.name, request.version);
                     }
@@ -264,15 +267,14 @@ impl Ui {
         let Some(request) = self.reported_install_request() else {
             return;
         };
-        let hub = self.hub.clone();
+        let ctx = self.hub_snapshot();
         let ui = self.clone();
         let attempted = request.clone();
         self.remote_busy
             .set(Some(crate::app_state::state::RemoteWork::Alternatives));
         self.spawn_worker(async move {
             let result = blocking(move || {
-                let hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                hub.preview_compatible_thunderstore(&attempted.id, &attempted.version)
+                ctx.preview_compatible_thunderstore(&attempted.id, &attempted.version)
             })
             .await;
             ui.remote_busy.set(None);
@@ -338,20 +340,19 @@ impl Ui {
             name: name.clone(),
             version: version.clone(),
         };
-        let hub = self.hub.clone();
+        let ctx = self.hub_snapshot();
         let ui = self.clone();
         self.spawn_worker(async move {
             let mut tracker = DownloadTracker::start(name.clone());
             let result = blocking(move || {
-                let hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                 if !migrate {
                     return Ok(Prepared::Joint(
-                        hub.preview_thunderstore_transaction(&id, &version)?,
+                        ctx.preview_thunderstore_transaction(&id, &version)?,
                     ));
                 }
-                let game_running = hub.game_running()?;
+                let game_running = ctx.game_running()?;
                 let package =
-                    hub.prepare_thunderstore_migration(&id, &version, &mut |progress| {
+                    ctx.prepare_thunderstore_migration(&id, &version, &mut |progress| {
                         tracker.report(progress)
                     })?;
                 Ok::<_, HubError>(Prepared::Single(Box::new(PendingInstall {
@@ -364,10 +365,14 @@ impl Ui {
             ui.remote_busy.set(None);
             match result {
                 Ok(Ok(Prepared::Joint(plan))) => {
+                    let auto_apply = crate::app_state::is_auto_applicable(&plan);
                     ui.joint_rollback.set(None);
                     ui.joint_preview.set(Some(Ok(plan)));
-                    ui.task_focus.set(Some("joint-preview"));
-                    ui.task_open.set(true);
+                    if auto_apply {
+                        ui.apply_joint_upgrade();
+                    } else {
+                        ui.pacman_modal_open.set(true);
+                    }
                 }
                 Ok(Ok(Prepared::Single(pending))) => {
                     ui.clear_task_failure(THUNDERSTORE_INSTALL_TASK);

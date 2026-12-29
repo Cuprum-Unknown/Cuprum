@@ -120,11 +120,6 @@ pub fn resolve_public_dns(host: &str) -> Result<Vec<SocketAddr>, String> {
     Ok(verified)
 }
 
-/// Resolves DNS for `host:443` and rejects loopback, private, link-local, or unspecified IPs.
-pub fn verify_public_dns(host: &str) -> Result<(), String> {
-    resolve_public_dns(host).map(|_| ())
-}
-
 pub fn is_public_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => is_public_v4(v4),

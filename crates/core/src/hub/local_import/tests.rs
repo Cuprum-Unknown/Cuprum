@@ -71,7 +71,7 @@ impl Drop for Fixture {
 
 #[test]
 fn previews_local_zip_and_deploys_after_confirmation() {
-    let mut fixture = Fixture::new();
+    let fixture = Fixture::new();
     let plugin = plugin_dll();
     let archive = fixture.root.join("PlayerMod.zip");
     let mut zip = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
@@ -148,7 +148,7 @@ fn cancel_local_dll_keeps_the_original_and_plugins_untouched() {
 fn stages_and_deploys_local_sevenz_and_rar_archives() {
     let plugin = plugin_dll();
     for extension in ["7z", "rar"] {
-        let mut fixture = Fixture::new();
+        let fixture = Fixture::new();
         let archive = fixture.root.join(format!("PlayerMod.{extension}"));
         if extension == "7z" {
             let dll = fixture.root.join("PlayerMod.dll");
@@ -208,7 +208,7 @@ fn a_disabled_profile_entry_blocks_a_local_import_without_a_live_target() {
 
 #[test]
 fn a_case_insensitive_target_collision_after_preview_stops_apply_before_importing() {
-    let mut fixture = Fixture::new();
+    let fixture = Fixture::new();
     let dll = fixture.root.join("PlayerMod.dll");
     fs::write(&dll, DLL).unwrap();
     let plan = fixture.hub.prepare_local_import(&dll).unwrap();

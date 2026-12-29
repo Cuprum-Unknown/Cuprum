@@ -32,7 +32,7 @@
 - **E3 (P0)** 版本证据展示：“Assembly x | BepInEx y | Modified t”，没有证据时 “No version evidence found”。
 - **E4 (P0)** 更新判定（与元数据比对）：0.0.0.0 视为占位符不算过期；只要任一新于元数据即 “up to date”；文件修改时间 ≥ 元数据 `LatestFileModifiedUtc` 也算 up to date；全部新于全部期望值才算 out of date。被禁用的模组不报更新。
 - **E5 (P0)** 状态文案（逐字复刻）：Disabled — re-enable… / placeholder 提示 / Up to date: X 1.2 matches Y 1.2 / installed newer than live metadata / modified date matches / No comparable update data was found. / Out of date: 1.0 is below 1.3。
-- **E6 (P0)** 禁用/启用：散装条目只读。活动档案条目更新目标的 `enabled` 及相关依赖状态。v2 在当前运行目录内只移动状态变化的单元，停用区位于 Plugins 外。没有停用副本时从 Store 校验补建。启停事务只对变动单元做完整内容校验，保留整体结构、GUID、依赖和进程检查。提交后在后台重扫一次，Thunderstore 版本标注在本次扫描内共享一次部署校验。档案条目详情标注「档案内」。
+- **E6 (P0)** 禁用/启用：散装条目只读。活动档案条目更新目标的 `enabled` 及相关依赖状态。v2 在当前运行目录内只移动状态变化的单元，停用区位于 Plugins 外。没有停用副本时从 Store 校验补建。启停事务只对变动单元做完整内容校验，保留整体结构、GUID、依赖和进程检查。提交后在后台重扫一次，Thunderstore 版本标注在本次扫描内共享一次轻量部署校验（核对清单、结构与文件大小）。档案条目详情标注「档案内」。
 - **E7 (P0)** 禁用态视觉：显示「已禁用」，降低名称强调，动作按钮显示 Enable。
 - **E8 (P0)** 已安装页可搜索并按状态、来源筛选。可批量操作的档案条目可勾选，Shift 连选、全选当前结果、反选和清空选择。筛选变化时移除不可见的勾选。按实际可操作数展示启用、禁用、更新、移除。启停只提交一次，未变化的条目不部署。更新沿用原批量队列。移除前列明所选档案条目与路径，发现部署文件变更须再次确认，保留 Store 副本。受保护条目和 Bridge 不参加所选操作。全部操作单独列出。
 - **E9 (P0)** 仅移除活动档案中已确认的条目，保留 Store 副本。仅有单项和多选移除，没有删除全部入口。

@@ -39,9 +39,6 @@ pub(super) fn select_checked(
     }
     let lock = game.join(".cuprum-doorstop.lock");
     let _guard = at(&lock, lock_file(&lock))?;
-    if at(game, crate::install::game_running(game))? {
-        return Err(invalid(game, "close the game before selecting a profile"));
-    }
 
     let file = paths::resolve_child(game, FILE);
     let bytes = read_file(&file)?

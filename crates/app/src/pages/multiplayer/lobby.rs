@@ -1,11 +1,12 @@
-//! Room forms and port fields.
+//! Idle host/join cards and collapsible network settings drawer.
 
 use cuprum_core::multiplayer::DEFAULT_GAME_PORT;
 use nsh_core::prelude::*;
 
-use crate::app_state::{Ui, host_port, join_port, port_mismatch, port_source_key};
-use crate::components::{button, pix, scaled, text_input};
+use crate::app_state::{Ui, host_port, port_mismatch, port_source_key};
+use crate::components::{border_w, button, pix, primary_button, scaled, text_input, wrap_row};
 use crate::palette::*;
+use crate::shell::nav;
 
 pub(super) fn forms(ui: &Ui) -> View {
     let z = ui.zoom;
@@ -30,20 +31,19 @@ pub(super) fn lobby_card(z: Signal<u8>, title: &'static str, accent: ColorRole) 
         .flex_col()
         .flex_1()
         .min_w(px(0.0))
-        .gap(scaled(&z, 9.0))
+        .gap(scaled(&z, 10.0))
         .p(scaled(&z, 14.0))
         .bg(theme_color(SURFACE))
-        .border(scaled(&z, 1.0))
-        .border_color(theme_color(BORDER_DIM))
-        .border_t(scaled(&z, 2.0))
+        .border(border_w(&z))
+        .border_color(theme_color(BORDER))
+        .border_t(scaled(&z, 3.0))
         .border_t_color(theme_color(accent))
-        .child(pix(move || t!(title), 16.0, TEXT, &z))
+        .child(pix(move || t!(title), 14.0, TEXT, &z))
 }
 
 fn host_card(ui: &Ui) -> View {
     let z = ui.zoom;
     let mp = ui.mp;
-    let bridge = ui.bridge;
     let action = ui.clone();
     lobby_card(z, "multiplayer.host_panel", ACCENT)
         .child(pix(
@@ -52,6 +52,105 @@ fn host_card(ui: &Ui) -> View {
             TEXT_MUTED,
             &z,
         ))
+        .child(
+            view().flex_row().child(
+                when(
+                    move || !mp.is_busy() && mp.elevated.get(),
+                    move || {
+                        let action = action.clone();
+                        primary_button(
+                            &z,
+                            move || t!("multiplayer.host"),
+                            true,
+                            move || action.mp_host(),
+                        )
+                    },
+                )
+                .otherwise(move || {
+                    primary_button(&z, move || t!("multiplayer.host"), false, || {})
+                }),
+            ),
+        )
+}
+
+fn join_card(ui: &Ui) -> View {
+    let z = ui.zoom;
+    let mp = ui.mp;
+    let action = ui.clone();
+    lobby_card(z, "multiplayer.join_panel", INFO)
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(scaled(&z, 6.0))
+                .child(pix(">", 12.0, ACCENT, &z))
+                .child(code_input(&z, mp.code)),
+        )
+        .child(when(
+            move || mp.error.get() == "multiplayer.error_code",
+            move || pix(move || t!("multiplayer.error_code"), 11.0, DANGER, &z),
+        ))
+        .child(
+            view().flex_row().child(
+                when(
+                    move || !mp.is_busy() && mp.elevated.get(),
+                    move || {
+                        let action = action.clone();
+                        button(
+                            &z,
+                            move || t!("multiplayer.join"),
+                            true,
+                            move || action.mp_join(),
+                        )
+                        .border_color(theme_color(INFO))
+                        .text_color(theme_color(INFO))
+                    },
+                )
+                .otherwise(move || button(&z, move || t!("multiplayer.join"), false, || {})),
+            ),
+        )
+}
+
+pub(super) fn network_settings_drawer(ui: &Ui, open: Signal<bool>) -> View {
+    let z = ui.zoom;
+    let mp = ui.mp;
+    let bridge = ui.bridge;
+    let settings_ui = ui.clone();
+    view()
+        .flex_col()
+        .gap(scaled(&z, 10.0))
+        .p(scaled(&z, 12.0))
+        .bg(theme_color(SURFACE))
+        .border(scaled(&z, 1.0))
+        .border_color(theme_color(BORDER_DIM))
+        .child(
+            wrap_row(&z, 8.0)
+                .justify_between()
+                .child(pix(
+                    move || t!("multiplayer.network_settings"),
+                    12.0,
+                    TEXT,
+                    &z,
+                ))
+                .child(
+                    wrap_row(&z, 6.0)
+                        .child(button(
+                            &z,
+                            move || t!("multiplayer.open_settings"),
+                            true,
+                            move || {
+                                settings_ui.open_multiplayer_settings.set(true);
+                                settings_ui.page.set(nav::SETTINGS);
+                            },
+                        ))
+                        .child(button(
+                            &z,
+                            move || t!("common.close"),
+                            true,
+                            move || open.set(false),
+                        )),
+                ),
+        )
         .child(pix(
             move || {
                 let choice = host_port(&bridge.get(), &mp.port.get());
@@ -62,94 +161,27 @@ fn host_card(ui: &Ui) -> View {
                 )
             },
             11.0,
-            ACCENT,
+            INFO,
             &z,
         ))
-        .child(room_action(ui, "multiplayer.host", move || {
-            action.mp_host()
-        }))
-        .child(port_options(ui, true))
-}
-
-fn join_card(ui: &Ui) -> View {
-    let z = ui.zoom;
-    let mp = ui.mp;
-    let action = ui.clone();
-    lobby_card(z, "multiplayer.join_panel", REQUEST)
-        .child(field(
-            &z,
-            move || t!("multiplayer.code"),
-            code_input(&z, mp.code),
-        ))
-        .child(when(
-            move || mp.error.get() == "multiplayer.error_code",
-            move || pix(move || t!("multiplayer.error_code"), 11.0, DANGER, &z),
-        ))
-        .child(room_action(ui, "multiplayer.join", move || {
-            action.mp_join()
-        }))
-        .child(port_options(ui, false))
-}
-
-fn room_action(ui: &Ui, key: &'static str, action: impl Fn() + Clone + 'static) -> View {
-    let z = ui.zoom;
-    let mp = ui.mp;
-    view().flex_row().child(
-        when(
-            move || !mp.is_busy() && mp.elevated.get(),
-            move || {
-                button(&z, move || t!(key), true, action.clone()).border_color(theme_color(ACCENT))
-            },
+        .child(
+            wrap_row(&z, 16.0).child(port_field(ui)).child(
+                view()
+                    .flex_col()
+                    .gap(scaled(&z, 6.0))
+                    .child(field(
+                        &z,
+                        move || t!("multiplayer.guest_port"),
+                        port_input(&z, mp.guest_port),
+                    ))
+                    .child(pix(
+                        move || t!("multiplayer.guest_port_hint"),
+                        10.0,
+                        TEXT_MUTED,
+                        &z,
+                    )),
+            ),
         )
-        .otherwise(move || button(&z, move || t!(key), false, || {})),
-    )
-}
-
-fn port_options(ui: &Ui, host: bool) -> View {
-    let z = ui.zoom;
-    let open = signal(false);
-    let ui = ui.clone();
-    let port = ui.mp.guest_port;
-    view()
-        .flex_col()
-        .gap(scaled(&z, 6.0))
-        .child(view().flex_row().child(button(
-            &z,
-            move || {
-                if open.get() {
-                    t!("multiplayer.port_options_hide")
-                } else if !host && let Some(port) = join_port(&port.get()) {
-                    t!("multiplayer.guest_port_options", port = port)
-                } else {
-                    t!("multiplayer.port_options")
-                }
-            },
-            true,
-            move || open.set(!open.get()),
-        )))
-        .child(when(
-            move || open.get(),
-            move || {
-                if host {
-                    port_field(&ui)
-                } else {
-                    view()
-                        .flex_col()
-                        .gap(scaled(&z, 6.0))
-                        .child(field(
-                            &z,
-                            move || t!("multiplayer.guest_port"),
-                            port_input(&z, port),
-                        ))
-                        .child(pix(
-                            move || t!("multiplayer.guest_port_hint"),
-                            10.0,
-                            TEXT_MUTED,
-                            &z,
-                        ))
-                }
-            },
-        ))
 }
 
 fn field(
@@ -160,7 +192,7 @@ fn field(
     view()
         .flex_col()
         .gap(scaled(z, 4.0))
-        .child(pix(label, 10.0, TEXT_DIM, z))
+        .child(pix(label, 10.0, TEXT_MUTED, z))
         .child(control)
 }
 
@@ -189,16 +221,23 @@ fn port_field(ui: &Ui) -> View {
             port_input(&z, mp.port),
         ))
         .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(scaled(&z, 8.0))
-                .child(button(
-                    &z,
-                    move || t!("multiplayer.port_redetect"),
-                    !mp.is_busy(),
-                    move || redetect_ui.mp_redetect_port(),
-                )),
+            view().flex_row().items_center().gap(scaled(&z, 8.0)).child(
+                when(
+                    move || !mp.is_busy(),
+                    move || {
+                        let redetect = redetect_ui.clone();
+                        button(
+                            &z,
+                            move || t!("multiplayer.port_redetect"),
+                            true,
+                            move || redetect.mp_redetect_port(),
+                        )
+                    },
+                )
+                .otherwise(move || {
+                    button(&z, move || t!("multiplayer.port_redetect"), false, || {})
+                }),
+            ),
         )
         .child(when(
             move || port_mismatch(&bridge.get(), &mp.port.get()).is_some(),
@@ -221,12 +260,23 @@ fn port_field(ui: &Ui) -> View {
                         WARN,
                         &z,
                     ))
-                    .child(button(
-                        &z,
-                        move || t!("multiplayer.port_adopt"),
-                        !adopt.mp.is_busy(),
-                        move || adopt.mp_adopt_detected_port(),
-                    ))
+                    .child(
+                        when(
+                            move || !mp.is_busy(),
+                            move || {
+                                let adopt = adopt.clone();
+                                button(
+                                    &z,
+                                    move || t!("multiplayer.port_adopt"),
+                                    true,
+                                    move || adopt.mp_adopt_detected_port(),
+                                )
+                            },
+                        )
+                        .otherwise(move || {
+                            button(&z, move || t!("multiplayer.port_adopt"), false, || {})
+                        }),
+                    )
             },
         ))
         .child(when(
@@ -236,7 +286,7 @@ fn port_field(ui: &Ui) -> View {
         .child(pix(
             move || t!("multiplayer.port_hint", port = DEFAULT_GAME_PORT),
             10.0,
-            TEXT_DIM,
+            TEXT_MUTED,
             &z,
         ))
 }
@@ -244,7 +294,7 @@ fn port_field(ui: &Ui) -> View {
 fn code_input(z: &Signal<u8>, draft: Signal<String>) -> impl IntoElement {
     text_input(z)
         .value(draft)
-        .placeholder(t!("multiplayer.code_placeholder"))
+        .placeholder(move || t!("multiplayer.code_placeholder"))
         .flex_1()
         .on_change(move |text: &str| draft.set(text.to_owned()))
 }

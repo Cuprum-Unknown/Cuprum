@@ -9,8 +9,8 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_ESCAPE, VK_RETURN, VK_SHIFT,
-    VK_TAB,
+    GetKeyState, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+    VK_ESCAPE, VK_RETURN, VK_SHIFT, VK_TAB,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EC_LEFTMARGIN,
@@ -18,11 +18,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowLongPtrW, HICON, HMENU, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT,
     HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, ICON_BIG, ICON_SMALL, IDC_ARROW, LoadCursorW,
     MINMAXINFO, MSG, PostQuitMessage, RegisterClassExW, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER,
-    SendMessageW, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, WM_CLOSE,
-    WM_COMMAND, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
-    WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_NCCALCSIZE, WM_NCDESTROY,
-    WM_NCHITTEST, WM_PAINT, WM_SETFONT, WM_SETICON, WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_CHILD,
-    WS_CLIPCHILDREN, WS_EX_APPWINDOW, WS_POPUP, WS_THICKFRAME, WS_VISIBLE,
+    SendMessageW, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, WM_CAPTURECHANGED,
+    WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED,
+    WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_SETFONT, WM_SETICON, WM_SIZE, WM_TIMER,
+    WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_APPWINDOW, WS_POPUP, WS_THICKFRAME, WS_VISIBLE,
 };
 use windows::core::PCWSTR;
 
@@ -31,9 +31,29 @@ use crate::platform;
 use crate::text;
 
 use super::{
-    Blocked, EDIT_ID, ES_AUTOVSCROLL, ES_MULTILINE, ES_READONLY, Focus, Hit, LICENSE_ID, Page,
-    State, TIMER_ID, WS_VSCROLL,
+    Blocked, BrowseRequest, EDIT_ID, ES_AUTOVSCROLL, ES_MULTILINE, ES_READONLY, Focus, Hit,
+    LICENSE_ID, Page, State, TIMER_ID, WS_VSCROLL,
 };
+
+enum PostAction {
+    None,
+    Capture,
+    FocusEdit(HWND),
+    ReleaseOnly,
+    ReleaseAndClick(Hit),
+    Browse(BrowseRequest),
+}
+
+fn run_browse(request: BrowseRequest) {
+    let picked = platform::pick_folder(request.hwnd, &request.current, request.title);
+    // SAFETY: re-read GWLP_USERDATA after the modal loop in case the window was destroyed.
+    unsafe {
+        let ptr = GetWindowLongPtrW(request.hwnd, GWLP_USERDATA) as *mut State;
+        if !ptr.is_null() {
+            (*ptr).finish_browse(picked);
+        }
+    }
+}
 
 pub fn run(core: &'static [u8], icon: &[u8], font: &[u8], license: &str) -> Result<(), String> {
     let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
@@ -299,8 +319,9 @@ pub fn run(core: &'static [u8], icon: &[u8], font: &[u8], license: &str) -> Resu
 }
 
 fn self_handle_edit_key(msg: &MSG) -> bool {
-    // SAFETY: the message belongs to a live window; the state pointer is checked for null.
-    unsafe {
+    // SAFETY: the message belongs to a live window; the state pointer is checked for null
+    // and the &mut State borrow ends before any modal dialog runs.
+    let (handled, browse) = unsafe {
         let Ok(parent) = GetParent(msg.hwnd) else {
             return false;
         };
@@ -316,34 +337,37 @@ fn self_handle_edit_key(msg: &MSG) -> bool {
         if msg.hwnd == state.license_hwnd {
             if key == VK_ESCAPE.0 as u32 {
                 state.escape();
-                return true;
-            }
-            if key == VK_TAB.0 as u32 {
+                (true, None)
+            } else if key == VK_TAB.0 as u32 {
                 let shift = GetKeyState(i32::from(VK_SHIFT.0)) < 0;
                 state.cycle_focus(shift);
-                return true;
+                (true, None)
+            } else {
+                (false, None)
             }
-            return false;
-        }
-        if key == VK_TAB.0 as u32 {
+        } else if key == VK_TAB.0 as u32 {
             let shift = GetKeyState(i32::from(VK_SHIFT.0)) < 0;
             state.cycle_focus(shift);
-            return true;
-        }
-        if key == VK_RETURN.0 as u32 {
-            state.activate_focused();
-            return true;
-        }
-        if key == VK_ESCAPE.0 as u32 {
+            (true, None)
+        } else if key == VK_RETURN.0 as u32 {
+            (true, state.activate_focused())
+        } else if key == VK_ESCAPE.0 as u32 {
             state.escape();
-            return true;
+            (true, None)
+        } else {
+            (false, None)
         }
-        false
+    };
+    if let Some(request) = browse {
+        run_browse(request);
     }
+    handled
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     // SAFETY: the process has a valid window; userdata is either null or a live Box<State>.
+    // Any action that can re-enter wndproc (capture release, focus change, or modal folder
+    // picker) runs only after the &mut State borrow has ended.
     unsafe {
         let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut State;
         if msg == WM_NCDESTROY {
@@ -356,157 +380,224 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         if ptr.is_null() {
             return DefWindowProcW(hwnd, msg, wparam, lparam);
         }
-        let state = &mut *ptr;
-        match msg {
-            WM_ERASEBKGND => LRESULT(1),
-            WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC => {
-                let hdc = HDC(wparam.0 as *mut c_void);
-                let _ = SetTextColor(hdc, COLORREF(text::TEXT));
-                let _ = SetBkColor(hdc, COLORREF(text::ELEVATED));
-                LRESULT(state.edit_brush.0 as isize)
-            }
-            WM_PAINT => {
-                state.paint();
-                LRESULT(0)
-            }
-            WM_SIZE => {
-                state.width = (lparam.0 & 0xffff) as u16 as i16 as i32;
-                state.height = ((lparam.0 >> 16) & 0xffff) as u16 as i16 as i32;
-                state.place_edit();
-                state.invalidate();
-                LRESULT(0)
-            }
-            WM_DPICHANGED => {
-                let dpi = ((wparam.0 >> 16) & 0xffff) as i32;
-                state.set_dpi(dpi);
-                let suggested = &*(lparam.0 as *const RECT);
-                let _ = SetWindowPos(
-                    hwnd,
-                    None,
-                    suggested.left,
-                    suggested.top,
-                    suggested.right - suggested.left,
-                    suggested.bottom - suggested.top,
-                    SWP_NOZORDER | SWP_NOACTIVATE,
-                );
-                LRESULT(0)
-            }
-            WM_NCCALCSIZE => {
-                if wparam.0 != 0 {
+        let mut action = PostAction::None;
+        let result = {
+            let state = &mut *ptr;
+            match msg {
+                WM_ERASEBKGND => LRESULT(1),
+                WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC => {
+                    let hdc = HDC(wparam.0 as *mut c_void);
+                    let _ = SetTextColor(hdc, COLORREF(text::TEXT));
+                    let _ = SetBkColor(hdc, COLORREF(text::ELEVATED));
+                    LRESULT(state.edit_brush.0 as isize)
+                }
+                WM_PAINT => {
+                    state.paint();
                     LRESULT(0)
-                } else {
-                    DefWindowProcW(hwnd, msg, wparam, lparam)
                 }
-            }
-            WM_GETMINMAXINFO => {
-                let info = &mut *(lparam.0 as *mut MINMAXINFO);
-                let m = |value: i32| (value as f32 * state.dpi as f32 / 96.0).round() as i32;
-                info.ptMinTrackSize.x = m(660);
-                info.ptMinTrackSize.y = m(450);
-                LRESULT(0)
-            }
-            WM_NCHITTEST => {
-                let result = DefWindowProcW(hwnd, msg, wparam, lparam);
-                if result.0 as u32 != HTCLIENT {
-                    return result;
-                }
-                let mut point = POINT {
-                    x: (lparam.0 & 0xffff) as u16 as i16 as i32,
-                    y: ((lparam.0 >> 16) & 0xffff) as u16 as i16 as i32,
-                };
-                let _ = windows::Win32::Graphics::Gdi::ScreenToClient(hwnd, &mut point);
-                let edge = state.px(6);
-                let left = point.x < edge;
-                let right = point.x >= state.width - edge;
-                let top = point.y < edge;
-                let bottom = point.y >= state.height - edge;
-                let border = match (left, right, top, bottom) {
-                    (true, _, true, _) => HTTOPLEFT,
-                    (_, true, true, _) => HTTOPRIGHT,
-                    (true, _, _, true) => HTBOTTOMLEFT,
-                    (_, true, _, true) => HTBOTTOMRIGHT,
-                    (true, _, _, _) => HTLEFT,
-                    (_, true, _, _) => HTRIGHT,
-                    (_, _, true, _) => HTTOP,
-                    (_, _, _, true) => HTBOTTOM,
-                    _ => 0,
-                };
-                if border != 0 {
-                    return LRESULT(border as isize);
-                }
-                let layout = state.layout();
-                if layout.title.contains(point.x, point.y)
-                    && !layout.close.contains(point.x, point.y)
-                {
-                    return LRESULT(HTCAPTION as isize);
-                }
-                result
-            }
-            WM_MOUSEMOVE => {
-                let x = (lparam.0 & 0xffff) as u16 as i16 as i32;
-                let y = ((lparam.0 >> 16) & 0xffff) as u16 as i16 as i32;
-                let hit = state.hit(x, y);
-                let hover = if hit == Hit::None { None } else { Some(hit) };
-                if state.hover != hover {
-                    state.hover = hover;
+                WM_SIZE => {
+                    state.width = (lparam.0 & 0xffff) as u16 as i16 as i32;
+                    state.height = ((lparam.0 >> 16) & 0xffff) as u16 as i16 as i32;
+                    state.place_edit();
                     state.invalidate();
+                    LRESULT(0)
                 }
-                let mut track = TRACKMOUSEEVENT {
-                    cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
-                    dwFlags: TME_LEAVE,
-                    hwndTrack: hwnd,
-                    dwHoverTime: 0,
-                };
-                let _ = TrackMouseEvent(&mut track);
-                LRESULT(0)
-            }
-            WM_MOUSELEAVE => {
-                if state.hover.is_some() {
-                    state.hover = None;
-                    state.invalidate();
+                WM_DPICHANGED => {
+                    let dpi = ((wparam.0 >> 16) & 0xffff) as i32;
+                    state.set_dpi(dpi);
+                    let suggested = &*(lparam.0 as *const RECT);
+                    let _ = SetWindowPos(
+                        hwnd,
+                        None,
+                        suggested.left,
+                        suggested.top,
+                        suggested.right - suggested.left,
+                        suggested.bottom - suggested.top,
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                    LRESULT(0)
                 }
-                LRESULT(0)
-            }
-            WM_LBUTTONDOWN => {
-                let x = (lparam.0 & 0xffff) as u16 as i16 as i32;
-                let y = ((lparam.0 >> 16) & 0xffff) as u16 as i16 as i32;
-                if state.page != Page::Installing {
-                    state.on_click(x, y);
+                WM_NCCALCSIZE => {
+                    if wparam.0 != 0 {
+                        LRESULT(0)
+                    } else {
+                        DefWindowProcW(hwnd, msg, wparam, lparam)
+                    }
                 }
-                LRESULT(0)
-            }
-            WM_KEYDOWN => {
-                let key = wparam.0 as u32;
-                let shift = GetKeyState(i32::from(VK_SHIFT.0)) < 0;
-                state.on_key(key, shift);
-                LRESULT(0)
-            }
-            WM_COMMAND => {
-                let notification = ((wparam.0 >> 16) & 0xffff) as u32;
-                if notification == EN_SETFOCUS && HWND(lparam.0 as *mut c_void) == state.edit_hwnd {
-                    state.focus = Focus::Directory;
-                    state.invalidate();
+                WM_GETMINMAXINFO => {
+                    let info = &mut *(lparam.0 as *mut MINMAXINFO);
+                    let m = |value: i32| (value as f32 * state.dpi as f32 / 96.0).round() as i32;
+                    info.ptMinTrackSize.x = m(660);
+                    info.ptMinTrackSize.y = m(450);
+                    LRESULT(0)
                 }
-                LRESULT(0)
-            }
-            WM_TIMER => {
-                if wparam.0 == TIMER_ID {
-                    state.on_timer();
+                WM_NCHITTEST => {
+                    let result = DefWindowProcW(hwnd, msg, wparam, lparam);
+                    if result.0 as u32 != HTCLIENT {
+                        return result;
+                    }
+                    let mut point = POINT {
+                        x: (lparam.0 & 0xffff) as u16 as i16 as i32,
+                        y: ((lparam.0 >> 16) & 0xffff) as u16 as i16 as i32,
+                    };
+                    let _ = windows::Win32::Graphics::Gdi::ScreenToClient(hwnd, &mut point);
+                    let edge = state.px(6);
+                    let left = point.x < edge;
+                    let right = point.x >= state.width - edge;
+                    let top = point.y < edge;
+                    let bottom = point.y >= state.height - edge;
+                    let border = match (left, right, top, bottom) {
+                        (true, _, true, _) => HTTOPLEFT,
+                        (_, true, true, _) => HTTOPRIGHT,
+                        (true, _, _, true) => HTBOTTOMLEFT,
+                        (_, true, _, true) => HTBOTTOMRIGHT,
+                        (true, _, _, _) => HTLEFT,
+                        (_, true, _, _) => HTRIGHT,
+                        (_, _, true, _) => HTTOP,
+                        (_, _, _, true) => HTBOTTOM,
+                        _ => 0,
+                    };
+                    if border != 0 {
+                        return LRESULT(border as isize);
+                    }
+                    let layout = state.layout();
+                    if layout.title.contains(point.x, point.y)
+                        && !layout.close.contains(point.x, point.y)
+                    {
+                        return LRESULT(HTCAPTION as isize);
+                    }
+                    result
                 }
-                LRESULT(0)
-            }
-            WM_SETICON => DefWindowProcW(hwnd, msg, wparam, lparam),
-            WM_CLOSE => {
-                if state.page != Page::Installing {
-                    let _ = DestroyWindow(hwnd);
+                WM_MOUSEMOVE => {
+                    let x = (lparam.0 & 0xffff) as u16 as i16 as i32;
+                    let y = ((lparam.0 >> 16) & 0xffff) as u16 as i16 as i32;
+                    let hit = state.hit(x, y);
+                    let hover = if hit == Hit::None { None } else { Some(hit) };
+                    if state.hover != hover {
+                        state.hover = hover;
+                        state.invalidate();
+                    }
+                    let mut track = TRACKMOUSEEVENT {
+                        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: hwnd,
+                        dwHoverTime: 0,
+                    };
+                    let _ = TrackMouseEvent(&mut track);
+                    LRESULT(0)
                 }
-                LRESULT(0)
+                WM_MOUSELEAVE => {
+                    if state.hover.take().is_some() {
+                        state.invalidate();
+                    }
+                    LRESULT(0)
+                }
+                WM_CAPTURECHANGED => {
+                    if state.pressed.take().is_some() {
+                        state.invalidate();
+                    }
+                    LRESULT(0)
+                }
+                WM_LBUTTONDOWN => {
+                    if state.page != Page::Installing {
+                        let x = (lparam.0 & 0xffff) as u16 as i16 as i32;
+                        let y = ((lparam.0 >> 16) & 0xffff) as u16 as i16 as i32;
+                        match state.hit(x, y) {
+                            Hit::Directory => {
+                                state.pressed = None;
+                                state.focus = Focus::Directory;
+                                state.invalidate();
+                                action = PostAction::FocusEdit(state.edit_hwnd);
+                            }
+                            Hit::None => {
+                                state.pressed = None;
+                                state.set_focus(Focus::Primary, true);
+                            }
+                            hit => {
+                                state.pressed = Some(hit);
+                                state.invalidate();
+                                action = PostAction::Capture;
+                            }
+                        }
+                    }
+                    LRESULT(0)
+                }
+                WM_LBUTTONUP => {
+                    if let Some(pressed) = state.pressed.take() {
+                        state.invalidate();
+                        let x = (lparam.0 & 0xffff) as u16 as i16 as i32;
+                        let y = ((lparam.0 >> 16) & 0xffff) as u16 as i16 as i32;
+                        if state.page != Page::Installing && state.hit(x, y) == pressed {
+                            action = PostAction::ReleaseAndClick(pressed);
+                        } else {
+                            action = PostAction::ReleaseOnly;
+                        }
+                    }
+                    LRESULT(0)
+                }
+                WM_KEYDOWN => {
+                    let key = wparam.0 as u32;
+                    let shift = GetKeyState(i32::from(VK_SHIFT.0)) < 0;
+                    if let Some(request) = state.on_key(key, shift) {
+                        action = PostAction::Browse(request);
+                    }
+                    LRESULT(0)
+                }
+                WM_COMMAND => {
+                    let notification = ((wparam.0 >> 16) & 0xffff) as u32;
+                    if notification == EN_SETFOCUS
+                        && HWND(lparam.0 as *mut c_void) == state.edit_hwnd
+                    {
+                        state.focus = Focus::Directory;
+                        state.invalidate();
+                    }
+                    LRESULT(0)
+                }
+                WM_TIMER => {
+                    if wparam.0 == TIMER_ID {
+                        state.on_timer();
+                    }
+                    LRESULT(0)
+                }
+                WM_SETICON => DefWindowProcW(hwnd, msg, wparam, lparam),
+                WM_CLOSE => {
+                    if state.page != Page::Installing {
+                        let _ = DestroyWindow(hwnd);
+                    }
+                    LRESULT(0)
+                }
+                WM_DESTROY => {
+                    PostQuitMessage(0);
+                    LRESULT(0)
+                }
+                _ => DefWindowProcW(hwnd, msg, wparam, lparam),
             }
-            WM_DESTROY => {
-                PostQuitMessage(0);
-                LRESULT(0)
+        };
+        match action {
+            PostAction::None => {}
+            PostAction::Capture => {
+                let _ = SetCapture(hwnd);
             }
-            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+            PostAction::FocusEdit(edit_hwnd) => {
+                let _ = SetFocus(Some(edit_hwnd));
+            }
+            PostAction::ReleaseOnly => {
+                let _ = ReleaseCapture();
+            }
+            PostAction::ReleaseAndClick(hit) => {
+                let _ = ReleaseCapture();
+                let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut State;
+                if !ptr.is_null() {
+                    let browse = (*ptr).activate_hit(hit);
+                    if let Some(request) = browse {
+                        run_browse(request);
+                    }
+                }
+            }
+            PostAction::Browse(request) => {
+                run_browse(request);
+            }
         }
+        result
     }
 }

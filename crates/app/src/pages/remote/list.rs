@@ -5,8 +5,8 @@ use std::sync::Arc;
 use cuprum_core::cur::{PREFIX, RepoCatalog, RepoSummary};
 use nsh_core::{EllipsizeMode, prelude::*};
 
-use crate::app_state::{CurInstalled, Ui};
-use crate::components::{button, focus_ring, pix, pix_c, scaled, spinner, wrap_row};
+use crate::app_state::{BatchQueueItem, BatchSource, CurInstalled, Ui};
+use crate::components::{button, check_cell, focus_ring, pix, pix_c, scaled, spinner, wrap_row};
 use crate::pages::mod_browser::{feedback, has_multiple_pages, layout, pager};
 use crate::palette::*;
 
@@ -195,7 +195,7 @@ fn error_banner(ui: &Ui, state: CurPageState) -> impl IntoElement {
 fn package_card(
     ui: &Ui,
     state: CurPageState,
-    _catalog: Arc<RepoCatalog>,
+    catalog: Arc<RepoCatalog>,
     summary: RepoSummary,
     compact_row: bool,
 ) -> View {
@@ -226,6 +226,42 @@ fn package_card(
             .with(|current| current.as_ref() == Some(&id_for_selected))
     });
 
+    let queue_ui = ui.clone();
+    let toggle_ui = ui.clone();
+    let queue_key = format!("cur:{id}");
+    let check_key = queue_key.clone();
+    let batch_id = id.clone();
+    let batch_name = summary.name.clone();
+    let batch_version = summary.latest_version.clone();
+    let batch_box = check_cell(
+        &z,
+        move || t!("batch.queue_toggle"),
+        move || {
+            if queue_ui.in_batch_queue(&check_key) {
+                nsh_core::Checked::True
+            } else {
+                nsh_core::Checked::False
+            }
+        },
+        move |_| {
+            let Some(version) = batch_version.clone() else {
+                return;
+            };
+            toggle_ui.toggle_batch_queue(BatchQueueItem {
+                key: queue_key.clone(),
+                name: batch_name.clone(),
+                version: version.clone(),
+                source_label: "CUR",
+                source: BatchSource::Cur {
+                    source: state.active_config.get(),
+                    catalog: catalog.clone(),
+                    id: batch_id.clone(),
+                    version,
+                },
+            });
+        },
+    );
+
     let card_content = view()
         .flex_col()
         .flex_1()
@@ -245,6 +281,7 @@ fn package_card(
                         .flex_1()
                         .min_w(px(0.0))
                         .gap(scaled(&z, 6.0))
+                        .child(batch_box)
                         .child(pix(move || name_text.clone(), 12.0, TEXT, &z).truncate())
                         .child(kind_pill(&z, kind)),
                 )
@@ -290,7 +327,7 @@ fn package_card(
         }))
         .bg(theme_color_with(move || {
             if selected.get() {
-                ACCENT_SURFACE
+                SURFACE_RAISED
             } else {
                 SURFACE
             }

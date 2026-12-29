@@ -136,10 +136,17 @@ impl Hub {
         &self,
         name: &str,
     ) -> Result<Vec<profiles::ApplyOp>, HubError> {
-        let old = self
-            .active_runtime(true)?
-            .map(|(_, profile)| profile)
-            .unwrap_or_default();
+        let verified = self.active_runtime(true)?;
+        self.plan_generation_profile_with(name, verified.as_ref().map(|(_, profile)| profile))
+            .map(|(ops, _)| ops)
+    }
+
+    fn plan_generation_profile_with(
+        &self,
+        name: &str,
+        active: Option<&Profile>,
+    ) -> Result<(Vec<profiles::ApplyOp>, Profile), HubError> {
+        let old = active.cloned().unwrap_or_default();
         let target = self.desktop_profile(name)?;
         self.validate_generation_dependencies(&target)?;
         let plugins = if old.active {
@@ -185,7 +192,7 @@ impl Hub {
                 });
             }
         }
-        Ok(ops)
+        Ok((ops, target))
     }
 
     pub(in crate::hub) fn apply_generation_profile(
@@ -197,13 +204,14 @@ impl Hub {
         if self.game_running()? {
             return Err(HubError::GameRunning);
         }
-        if self.plan_generation_profile(name)? != confirmed {
+        let verified_active = self.active_runtime(true)?;
+        let before = verified_active.as_ref().map(|(_, profile)| profile);
+        let (ops, after) = self.plan_generation_profile_with(name, before)?;
+        if ops != confirmed {
             return Err(changed());
         }
-        let before = self.active_runtime(true)?.map(|(_, profile)| profile);
-        let after = self.desktop_profile(name)?;
-        if !self.try_reuse_profile_runtime(before.as_ref(), &after)? {
-            self.publish_v2(before.as_ref(), &after, || Ok(()))?;
+        if !self.try_reuse_profile_runtime_verified(before, verified_active.as_ref(), &after)? {
+            self.publish_v2_verified(before, verified_active.as_ref(), &after, |_| Ok(()))?;
         }
         Ok(profiles::ApplyReport {
             applied: confirmed.to_vec(),
@@ -225,11 +233,7 @@ impl Hub {
             .iter()
             .flat_map(|item| {
                 let mut requirements = self.catalogs.dependencies.requirements_for(&[&item.name]);
-                requirements.extend(
-                    item.dll_paths
-                        .iter()
-                        .flat_map(|path| crate::mods::read_dependencies(path)),
-                );
+                requirements.extend(item.declared_dependencies.iter().cloned());
                 requirements
             })
             .collect::<Vec<_>>();
@@ -295,9 +299,14 @@ impl Hub {
             if edge
                 .requirement
                 .eq_ignore_ascii_case(&format!("{BEPINEX_PACK}-{BEPINEX_PACK_VERSION}"))
-                && satisfies_bepinex_pack(&self.bepinex_status()?)
             {
-                continue;
+                let status = match &bepinex_cache {
+                    Some(status) => status,
+                    None => bepinex_cache.insert(self.bepinex_status()?),
+                };
+                if satisfies_bepinex_pack(status) {
+                    continue;
+                }
             }
             if matches!(edge.state, DependencyState::NoManagedProvider)
                 && crate::thunderstore::dependency(&edge.requirement).is_some_and(
@@ -417,21 +426,25 @@ impl Hub {
     ) -> Result<(), HubError> {
         let _lock = self.deployment_lock()?;
         let installation = self.v2_installation()?.ok_or_else(changed)?;
-        let (_, active) = self.active_runtime(true)?.ok_or_else(changed)?;
+        let verified_active = self.active_runtime(true)?.ok_or_else(changed)?;
+        let active = &verified_active.1;
         let catalog = self.profile_catalog();
         let (runtime_id, snapshot) = self
-            .rollback_history(&installation, &active)?
+            .rollback_history(&installation, active)?
             .into_iter()
             .find(|(_, candidate)| candidate.id() == generation && candidate.profile() == confirmed)
             .ok_or_else(changed)?;
         let root = catalog.runtime_root(&installation, &runtime_id);
-        if !profiles::generations::history::compacted(&root)? {
+        let uncompacted = !profiles::generations::history::compacted(&root)?;
+        if uncompacted {
             catalog.verify_runtime(&installation, &runtime_id)?;
+            snapshot.verify_store_for_runtime(&self.store, &root)?;
+        } else {
+            snapshot.verify_store(&self.store)?;
         }
-        snapshot.verify_store(&self.store)?;
         let mut restored = snapshot.profile().clone();
         restored.name.clone_from(&active.name);
         restored.active = true;
-        self.publish_v2(Some(&active), &restored, || Ok(()))
+        self.publish_v2_verified(Some(active), Some(&verified_active), &restored, |_| Ok(()))
     }
 }

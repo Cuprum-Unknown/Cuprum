@@ -166,12 +166,7 @@ impl Keyboard {
 
     fn focus_sidebar(self) {
         let page = self.page.get_untracked();
-        let preferred = if nav::in_group(page, nav::GROUP_MODS) && !self.sidebar.contains(page) {
-            nav::GROUP_MODS
-        } else {
-            page
-        };
-        self.sidebar.focus_current(Some(preferred));
+        self.sidebar.focus_current(Some(page));
     }
 
     pub(crate) fn open_tasks(self, source: Option<Area>) {

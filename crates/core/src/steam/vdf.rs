@@ -16,10 +16,6 @@ impl VdfNode {
         self.value.as_deref()
     }
 
-    pub fn is_object(&self) -> bool {
-        self.value.is_none()
-    }
-
     pub fn children(&self) -> impl Iterator<Item = &VdfNode> {
         self.children.iter()
     }

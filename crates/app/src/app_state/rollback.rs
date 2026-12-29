@@ -100,19 +100,18 @@ impl Ui {
         if rollback.plan().as_ref() != Ok(&plan) {
             return;
         }
-        let hub = self.hub.clone();
+        let ctx = self.hub_snapshot();
         let ui = self.clone();
         self.remote_busy.set(Some(RemoteWork::Rollback));
         self.spawn_worker(async move {
             let result = blocking(move || {
-                let hub = hub.lock().unwrap_or_else(|p| p.into_inner());
-                if hub.active_profile().map(|(_, profile)| profile).as_ref() != Some(&plan.before) {
+                if ctx.active_profile().map(|(_, profile)| profile).as_ref() != Some(&plan.before) {
                     return Err(HubError::Profile(
                         cuprum_core::profiles::ProfileError::PlanChanged,
                     ));
                 }
                 let (id, snapshot) = &rollback.snapshots[rollback.index];
-                hub.rollback_joint_generation(id, snapshot)
+                ctx.rollback_joint_generation(id, snapshot)
             })
             .await;
             ui.remote_busy.set(None);
@@ -120,7 +119,7 @@ impl Ui {
                 Ok(Ok(())) => {
                     ui.joint_preview.set(None);
                     ui.joint_rollback.set(None);
-                    ui.refresh_mods();
+                    ui.refresh_mods_quiet();
                     ui.profiles_refresh();
                     ui.notice.set(t!("remote.rollback_done"));
                 }

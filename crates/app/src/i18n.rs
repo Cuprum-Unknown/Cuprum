@@ -114,16 +114,15 @@ mod tests {
     }
 
     #[test]
-    fn credential_warning_tracks_both_stores() {
-        use cuprum_core::nexus_auth::{GithubTokenStore, NexusKeyStore};
+    fn credential_warning_tracks_nexus_store() {
+        use cuprum_core::secret_store::SecretStore;
 
         let warning = include_str!("../../../locales/en.yml")
             .lines()
             .find_map(|line| line.strip_prefix("settings.credential_protection: "))
             .unwrap()
             .trim_matches('"');
-        assert_eq!(warning, NexusKeyStore::protection_note());
-        assert_eq!(warning, GithubTokenStore::protection_note());
+        assert_eq!(warning, SecretStore::protection_note());
     }
 
     #[test]

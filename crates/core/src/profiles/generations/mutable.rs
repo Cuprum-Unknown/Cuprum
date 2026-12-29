@@ -50,3 +50,84 @@ pub(super) fn resource_inventory(
     }
     Ok(result)
 }
+
+pub(super) fn copy_resource_with_inventory(
+    source: &Path,
+    dest: &Path,
+) -> Result<BTreeMap<PathBuf, ResourceEntry>, ProfileError> {
+    require_directory(source)?;
+    at(dest, fs::create_dir(dest))?;
+    let mut result = BTreeMap::new();
+    let mut pending = vec![PathBuf::new()];
+    while let Some(relative) = pending.pop() {
+        let src_dir = source.join(&relative);
+        for entry in at(&src_dir, fs::read_dir(&src_dir))? {
+            let child = at(&src_dir, entry)?;
+            let src_path = child.path();
+            let rel = relative.join(child.file_name());
+            let dst_path = dest.join(&rel);
+            let metadata = at(&src_path, fs::symlink_metadata(&src_path))?;
+            if paths::is_link(&metadata)
+                || rel
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("dll"))
+            {
+                return Err(invalid(
+                    &src_path,
+                    "mutable resources must not contain links or plugin DLLs",
+                ));
+            }
+            let evidence = if metadata.is_dir() {
+                at(&dst_path, fs::create_dir(&dst_path))?;
+                pending.push(rel.clone());
+                ResourceEntry::Directory
+            } else if metadata.is_file() {
+                let hash = copy_and_hash_regular(&src_path, &dst_path)?;
+                ResourceEntry::File(hash)
+            } else {
+                return Err(invalid(
+                    &src_path,
+                    "cannot verify a special file in the runtime resource directory",
+                ));
+            };
+            result.insert(rel, evidence);
+        }
+    }
+    Ok(result)
+}
+
+fn copy_and_hash_regular(from: &Path, to: &Path) -> Result<String, ProfileError> {
+    use sha2::{Digest, Sha256};
+    use std::io::{Read, Write};
+
+    let mut input = at(from, fs::File::open(from))?;
+    let mut permissions = at(from, input.metadata())?.permissions();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        permissions.set_mode(permissions.mode() | 0o200);
+    }
+    #[cfg(not(unix))]
+    {
+        permissions.set_readonly(false);
+    }
+    let mut output = at(
+        to,
+        fs::OpenOptions::new().write(true).create_new(true).open(to),
+    )?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; 128 * 1024];
+    loop {
+        let read = match input.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return at(from, Err(error)),
+        };
+        hasher.update(&buffer[..read]);
+        at(to, output.write_all(&buffer[..read]))?;
+    }
+    at(to, output.set_permissions(permissions))?;
+    let digest = hasher.finalize();
+    Ok(digest.iter().map(|byte| format!("{byte:02x}")).collect())
+}

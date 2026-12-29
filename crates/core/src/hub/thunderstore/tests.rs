@@ -413,7 +413,7 @@ fn rejects_unverified_wrong_version_disabled_and_duplicate_local_cucorelib() {
 
 #[test]
 fn identifies_the_deployed_dll_from_a_github_profile_entry_as_a_candidate() {
-    let mut fixture = Fixture::new();
+    let fixture = Fixture::new();
     let archive = fixture.root.join("CUCoreLib.dll");
     fs::write(&archive, local_cucorelib("1.1.0")).unwrap();
     crate::hub::profile_catalog::activate_profile_fixture(&fixture.hub, &Profile::new("Default"));
@@ -540,7 +540,7 @@ fn updates_same_source_and_keeps_previous_store_version() {
 
 #[test]
 fn update_of_disabled_package_does_not_enable_it() {
-    let mut fixture = Fixture::new();
+    let fixture = Fixture::new();
     crate::hub::profile_catalog::activate_profile_fixture(&fixture.hub, &Profile::new("Default"));
     let initial = fixture.plan(None, vec![]).unwrap();
     fixture.hub.apply_generation_package(&initial).unwrap();
@@ -605,7 +605,7 @@ fn update_rejects_reverse_exact_dependency_and_keeps_deployment() {
 #[cfg(any(target_os = "linux", windows))]
 #[test]
 fn explicitly_migrates_same_target_in_generation_mode() {
-    let mut fixture = Fixture::new();
+    let fixture = Fixture::new();
     crate::hub::profile_catalog::activate_profile_fixture(&fixture.hub, &Profile::new("Default"));
     let dll = fixture.root.join("CUCoreLib.dll");
     fs::write(&dll, local_cucorelib("1.1")).unwrap();
@@ -690,7 +690,9 @@ fn explicitly_migrates_same_target_in_generation_mode() {
 #[test]
 fn identity_conflicts_are_symmetric_and_use_actual_plugin_evidence() {
     let mut fixture = Fixture::new();
-    fixture.hub.catalogs.identities = crate::catalogs::PackageIdentities::parse(r#"{
+    std::sync::Arc::get_mut(&mut fixture.hub.catalogs)
+        .unwrap()
+        .identities = crate::catalogs::PackageIdentities::parse(r#"{
       "packages": [
         {"id":"Test-Sample","aliases":[],"guid":"test.sample","dll":"Sample.dll","provides":[],"conflicts":[],"replaces":[]},
         {"id":"Test-Library","aliases":[],"guid":"net.cucorelib","dll":"CUCoreLib.dll","provides":[],"conflicts":["Test-Sample"],"replaces":[]}
@@ -710,7 +712,9 @@ fn identity_conflicts_are_symmetric_and_use_actual_plugin_evidence() {
 #[test]
 fn custom_identity_provides_requires_explicit_release_mapping() {
     let mut fixture = Fixture::new();
-    fixture.hub.catalogs.identities = crate::catalogs::PackageIdentities::parse(r#"{
+    std::sync::Arc::get_mut(&mut fixture.hub.catalogs)
+        .unwrap()
+        .identities = crate::catalogs::PackageIdentities::parse(r#"{
       "packages": [
         {"id":"Test-Library","aliases":[],"guid":"net.cucorelib","dll":"CUCoreLib.dll","provides":[{"packageVersion":"2.0.0","pluginVersions":["1.1"]}],"conflicts":[],"replaces":[]}
       ]
@@ -778,7 +782,7 @@ fn joint_solver_preview_uses_official_cache_and_leaves_deployment_untouched() {
 #[cfg(any(target_os = "linux", windows))]
 #[test]
 fn compatible_preview_is_read_only_and_stale_selection_is_rejected() {
-    let mut fixture = Fixture::new();
+    let fixture = Fixture::new();
     crate::hub::profile_catalog::activate_profile_fixture(&fixture.hub, &Profile::new("Default"));
     let initial = fixture.plan(None, vec![]).unwrap();
     fixture.hub.apply_generation_package(&initial).unwrap();
@@ -836,7 +840,7 @@ fn compatible_preview_is_read_only_and_stale_selection_is_rejected() {
 #[cfg(any(target_os = "linux", windows))]
 #[test]
 fn joint_apply_publishes_complete_generation_and_preserves_previous() {
-    let mut fixture = Fixture::new();
+    let fixture = Fixture::new();
     crate::hub::profile_catalog::activate_profile_fixture(&fixture.hub, &Profile::new("Default"));
     let initial = fixture.plan(None, vec![]).unwrap();
     fixture.hub.apply_generation_package(&initial).unwrap();
@@ -979,7 +983,7 @@ fn joint_apply_publishes_complete_generation_and_preserves_previous() {
 #[cfg(target_os = "linux")]
 #[test]
 fn joint_apply_refuses_unmanaged_legacy_files_before_staging() {
-    let mut fixture = Fixture::new();
+    let fixture = Fixture::new();
     let initial = fixture.plan(None, vec![]).unwrap();
     fs::write(&initial.target, DLL).unwrap();
     fs::write(fixture.plugins.join("Unmanaged.dll"), b"keep").unwrap();
@@ -1008,7 +1012,7 @@ fn joint_apply_refuses_unmanaged_legacy_files_before_staging() {
 #[cfg(target_os = "linux")]
 #[test]
 fn joint_retry_reuses_verified_store_payload_and_preflight_cancel_is_safe() {
-    let mut fixture = Fixture::new();
+    let fixture = Fixture::new();
     crate::hub::profile_catalog::activate_profile_fixture(&fixture.hub, &Profile::new("Default"));
     let initial = fixture.plan(None, vec![]).unwrap();
     fixture.hub.apply_generation_package(&initial).unwrap();

@@ -14,6 +14,12 @@ pub enum MetadataRefresh {
     Updated(usize),
 }
 
+#[derive(Debug, Clone)]
+pub enum FetchedMetadata {
+    NotModified,
+    Updated(Vec<MetadataMod>),
+}
+
 impl Hub {
     pub fn metadata(&self) -> &[MetadataMod] {
         &self.metadata
@@ -64,7 +70,7 @@ impl Hub {
         Ok(())
     }
 
-    pub fn refresh_metadata(&mut self, force: bool) -> Result<MetadataRefresh, HubError> {
+    pub fn fetch_metadata(&self, force: bool) -> Result<FetchedMetadata, HubError> {
         let network = self.network.as_ref().ok_or(HubError::NetworkUnavailable)?;
         let state = if force {
             HttpState::default()
@@ -81,7 +87,7 @@ impl Hub {
             Fetch::NotModified => {
                 self.logs
                     .activity("Metadata", "The community catalogue is already current.");
-                Ok(MetadataRefresh::NotModified)
+                Ok(FetchedMetadata::NotModified)
             }
             Fetch::Fetched {
                 body,
@@ -98,13 +104,28 @@ impl Hub {
                         last_modified,
                     },
                 )?;
-                self.metadata = mods;
                 self.logs.activity(
                     "Metadata",
                     &format!("Community catalogue refreshed with {count} entries."),
                 );
-                Ok(MetadataRefresh::Updated(count))
+                Ok(FetchedMetadata::Updated(mods))
             }
         }
+    }
+
+    pub fn commit_metadata(&mut self, fetched: FetchedMetadata) -> MetadataRefresh {
+        match fetched {
+            FetchedMetadata::NotModified => MetadataRefresh::NotModified,
+            FetchedMetadata::Updated(mods) => {
+                let count = mods.len();
+                self.metadata = std::sync::Arc::new(mods);
+                MetadataRefresh::Updated(count)
+            }
+        }
+    }
+
+    pub fn refresh_metadata(&mut self, force: bool) -> Result<MetadataRefresh, HubError> {
+        let fetched = self.fetch_metadata(force)?;
+        Ok(self.commit_metadata(fetched))
     }
 }

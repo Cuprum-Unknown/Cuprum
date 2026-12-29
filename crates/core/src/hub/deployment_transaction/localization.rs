@@ -222,7 +222,7 @@ impl Hub {
                     return Err(ProfileError::PlanChanged.into());
                 }
                 require(&src, Some(new))?;
-                crate::links::copy_file(&src, &work.join("new"))
+                crate::links::copy_file_synced(&src, &work.join("new"))
                     .map_err(|e| invalid(e.to_string()))?;
             }
             if self.game_running()? {

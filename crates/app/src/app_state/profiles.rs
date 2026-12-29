@@ -153,7 +153,7 @@ impl Ui {
     }
 
     pub(crate) fn profiles_request_create(&self, snapshot: bool) {
-        if self.remote_busy.get().is_some() {
+        if self.mod_files_busy() {
             self.notice.set(t!("notice.busy"));
             return;
         }
@@ -198,7 +198,7 @@ impl Ui {
     }
 
     pub(crate) fn profiles_confirm_create(&self) {
-        if self.remote_busy.get().is_some() {
+        if self.mod_files_busy() {
             self.notice.set(t!("notice.busy"));
             return;
         }
@@ -261,7 +261,7 @@ impl Ui {
     }
 
     pub(crate) fn profiles_confirm_rename(&self) {
-        if self.remote_busy.get().is_some() {
+        if self.mod_files_busy() {
             self.notice.set(t!("notice.busy"));
             return;
         }
@@ -355,7 +355,7 @@ impl Ui {
             self.profiles.set_error("notice.pending_first");
             return;
         }
-        if self.install_preparing() || self.toggle_busy.get().is_some() {
+        if self.mod_files_busy() {
             self.profiles.set_error("notice.busy");
             return;
         }
@@ -366,17 +366,16 @@ impl Ui {
         self.profiles.set_error("");
         self.profiles.busy.set(ProfilesBusy::Apply);
         let confirmed = self.profiles.apply_ops.get();
-        let hub = self.hub.clone();
+        let ctx = self.hub_snapshot();
         let ui = self.clone();
         self.spawn_worker(async move {
             let worker_name = name.clone();
             let result = blocking(move || {
-                let mut hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                let outcome = hub
+                let outcome = ctx
                     .apply_confirmed_profile(&worker_name, &confirmed)
                     .map(|report| report.applied.len())
                     .map_err(profile_apply_error);
-                (outcome, profile_rows(&hub))
+                (outcome, profile_rows(&ctx))
             })
             .await;
             match result {
@@ -394,7 +393,7 @@ impl Ui {
                             if let Some(error) = refresh_error {
                                 ui.profiles.error.set(profile_apply_error(error));
                             }
-                            ui.refresh_mods();
+                            ui.refresh_mods_quiet();
                             ui.notice.set(t!("profiles.applied", count = applied));
                         }
                         Err(error) => ui.profiles.error.set(error),
@@ -419,7 +418,7 @@ impl Ui {
     }
 
     pub(crate) fn profiles_confirm_remove(&self) {
-        if self.remote_busy.get().is_some() {
+        if self.mod_files_busy() {
             self.notice.set(t!("notice.busy"));
             return;
         }

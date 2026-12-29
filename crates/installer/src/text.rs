@@ -60,6 +60,7 @@ pub struct Strings {
     pub done_fmt: &'static str,
     pub failed_title: &'static str,
     pub failed_fmt: &'static str,
+    pub failed_os: &'static str,
     pub failed_no_code: &'static str,
     pub blocked_title: &'static str,
     pub blocked_body: &'static str,
@@ -80,6 +81,7 @@ impl Strings {
 
     pub fn failed(&self, code: Option<i32>) -> String {
         match code {
+            Some(3) => self.failed_os.to_owned(),
             Some(code) => self.failed_fmt.replace("{code}", &code.to_string()),
             None => self.failed_no_code.to_owned(),
         }
@@ -116,6 +118,7 @@ static EN: Strings = Strings {
     done_fmt: "Cuprum {version} was installed to\n{dir}",
     failed_title: "Installation failed",
     failed_fmt: "The installer returned error code {code}. Close Cuprum and try again.",
+    failed_os: "Cuprum requires Windows 10 version 1809 (build 17763) or later.",
     failed_no_code: "The installer could not start. Close Cuprum and try again.",
     blocked_title: "Uninstall the old version first",
     blocked_body: "An older Inno Setup installation of Cuprum was found. Uninstall it from Settings > Installed apps, then run this installer again.",
@@ -157,6 +160,7 @@ static ZH: Strings = Strings {
     done_fmt: "Cuprum {version} 已安装到\n{dir}",
     failed_title: "安装失败",
     failed_fmt: "安装程序返回错误（代码 {code}）。请关闭 Cuprum 后重试。",
+    failed_os: "Cuprum 需要 Windows 10 1809（build 17763）或更高版本。",
     failed_no_code: "无法启动安装程序。请关闭 Cuprum 后重试。",
     blocked_title: "请先卸载旧版",
     blocked_body: "检测到旧版 Inno Setup 安装的 Cuprum。请先在系统设置中卸载旧版，再运行此安装器。",
@@ -198,6 +202,7 @@ static JA: Strings = Strings {
     done_fmt: "Cuprum {version} をインストールしました\n{dir}",
     failed_title: "インストールに失敗しました",
     failed_fmt: "インストーラーがエラーコード {code} で終了しました。Cuprum を閉じてから再試行してください。",
+    failed_os: "Cuprum には Windows 10 バージョン 1809 (build 17763) 以降が必要です。",
     failed_no_code: "インストーラーを起動できませんでした。Cuprum を閉じてから再試行してください。",
     blocked_title: "先に旧バージョンをアンインストールしてください",
     blocked_body: "Inno Setup 版の旧 Cuprum が見つかりました。設定の「アプリ」から旧バージョンをアンインストールしてから、もう一度実行してください。",

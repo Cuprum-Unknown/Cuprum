@@ -1,6 +1,5 @@
 //! Pending task cards, live download progress and the poller behind the task drawer.
 
-use super::batch::{BatchPhase, selected_count, updatable_count};
 use super::install::{DependencyPrompt, PendingInstall};
 use super::reports::{self, Operation};
 use super::state::Ui;
@@ -26,7 +25,6 @@ pub enum TaskKind {
     Dependency,
     Cleanup,
     BepInEx,
-    Batch,
     Download,
     Blocker,
     Failure,
@@ -56,8 +54,6 @@ pub enum TaskAction {
     SelectRollback(usize),
     ApplyBepInEx,
     CancelBepInEx,
-    UpdateSelected,
-    UpdateAll,
     OpenPage(&'static str),
     RetryGame,
     DismissFailure(&'static str),
@@ -195,11 +191,20 @@ pub fn bytes_label(bytes: u64) -> String {
 }
 
 pub fn attention_count(ui: &Ui) -> usize {
+    let remote_busy = ui.remote_busy.get();
     let mut count = blocker_cards(ui).len() + ui.task_failures.get().len() + ui.reports.get().len();
-    count += usize::from(ui.enable_preview.with(Option::is_some));
-    count += usize::from(ui.joint_preview.get().is_some());
-    count += usize::from(ui.store_gc.get().is_some());
-    count += usize::from(ui.dependency_prompt.get().is_some() && ui.remote_busy.get().is_none());
+    count += usize::from(
+        ui.enable_preview.with(Option::is_some)
+            && remote_busy != Some(super::state::RemoteWork::JointApply),
+    );
+    count += usize::from(
+        ui.joint_preview.get().is_some()
+            && remote_busy != Some(super::state::RemoteWork::JointApply),
+    );
+    count += usize::from(
+        ui.store_gc.get().is_some() && remote_busy != Some(super::state::RemoteWork::StoreCleanup),
+    );
+    count += usize::from(ui.dependency_prompt.get().is_some() && remote_busy.is_none());
     count += usize::from(ui.pending_install.get().is_some() && !ui.apply_running.get());
     count += usize::from(ui.bepinex_pending.get().is_some() && !ui.bepinex_busy.get());
     count
@@ -249,9 +254,6 @@ pub fn cards(ui: &Ui) -> Vec<TaskCard> {
     }
     if let Some(install) = ui.bepinex_pending.get() {
         cards.push(bepinex_card(ui, &install));
-    }
-    if let Some(card) = batch_card(ui) {
-        cards.push(card);
     }
     for track in ui.downloads.get() {
         cards.push(download_card(&track));
@@ -410,7 +412,7 @@ fn install_card(ui: &Ui, pending: &PendingInstall) -> TaskCard {
             TaskButton {
                 action: TaskAction::Discard,
                 label: t!("common.cancel"),
-                enabled: true,
+                enabled: !running,
             },
         ],
         busy: running,
@@ -503,60 +505,6 @@ fn bepinex_card(ui: &Ui, install: &BepInExInstall) -> TaskCard {
             })
         },
     }
-}
-
-fn batch_card(ui: &Ui) -> Option<TaskCard> {
-    let progress = ui.batch_progress.get();
-    let updatable = updatable_count(ui);
-    let selected = selected_count(ui);
-    if progress.is_none() && updatable == 0 && selected == 0 {
-        return None;
-    }
-    let busy = progress.is_some();
-    let mut status = String::new();
-    if let Some(progress) = progress.as_ref() {
-        status = match progress.phase {
-            BatchPhase::Preflight => t!(
-                "task.batch_preflight",
-                index = progress.index,
-                total = progress.total
-            ),
-            BatchPhase::Applying => t!(
-                "task.batch_current",
-                index = progress.index,
-                total = progress.total,
-                name = progress.name.clone()
-            ),
-        };
-    }
-    Some(TaskCard {
-        key: String::from("batch"),
-        kind: TaskKind::Batch,
-        title: t!("task.batch_title"),
-        subtitle: t!(
-            "task.batch_meta",
-            selected = selected,
-            updatable = updatable
-        ),
-        lines: Vec::new(),
-        progress: None,
-        status,
-        buttons: vec![
-            TaskButton {
-                action: TaskAction::UpdateSelected,
-                label: t!("local.batch_selected", count = selected),
-                enabled: selected > 0 && !busy,
-            },
-            TaskButton {
-                action: TaskAction::UpdateAll,
-                label: t!("local.batch_all", count = updatable),
-                enabled: updatable > 0 && !busy,
-            },
-        ],
-        busy,
-        dependency_evidence: Vec::new(),
-        copy_details: None,
-    })
 }
 
 fn download_card(track: &DownloadTrack) -> TaskCard {

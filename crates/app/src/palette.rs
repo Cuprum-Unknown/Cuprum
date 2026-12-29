@@ -10,39 +10,54 @@ pub(crate) enum ColorRole {
     Raised,
     Border,
     BorderDim,
+    Divider,
     Text,
     TextMuted,
     TextDim,
     Accent,
     AccentSurface,
     AccentPress,
+    OnAccent,
+    InverseBg,
+    InverseFg,
+    Success,
+    Info,
     Warn,
     Danger,
+    OnDanger,
     Link,
     Request,
 }
 
 pub(crate) use ColorRole::{
     Accent as ACCENT, AccentPress as ACCENT_PRESS, AccentSurface as ACCENT_SURFACE, Bg as BG,
-    Border as BORDER, BorderDim as BORDER_DIM, Danger as DANGER, Link as LINK,
-    Raised as SURFACE_RAISED, Request as REQUEST, Surface as SURFACE, Text as TEXT,
-    TextDim as TEXT_DIM, TextMuted as TEXT_MUTED, Warn as WARN,
+    Border as BORDER, BorderDim as BORDER_DIM, Danger as DANGER, Divider as DIVIDER, Info as INFO,
+    InverseBg as INVERSE_BG, InverseFg as INVERSE_FG, Link as LINK, OnAccent as ON_ACCENT,
+    OnDanger as ON_DANGER, Raised as SURFACE_RAISED, Request as REQUEST, Success as SUCCESS,
+    Surface as SURFACE, Text as TEXT, TextDim as TEXT_DIM, TextMuted as TEXT_MUTED, Warn as WARN,
 };
 
-const COLOR_KEYS: [&str; 15] = [
+const COLOR_KEYS: [&str; 22] = [
     "bg",
     "surface",
     "surface_raised",
     "border",
     "border_dim",
+    "divider",
     "text",
     "text_muted",
     "text_dim",
     "accent",
     "accent_surface",
     "accent_press",
+    "on_accent",
+    "inverse_bg",
+    "inverse_fg",
+    "success",
+    "info",
     "warn",
     "danger",
+    "on_danger",
     "link",
     "request",
 ];
@@ -50,52 +65,36 @@ const COLOR_KEYS: [&str; 15] = [
 #[derive(Clone, Copy)]
 pub(crate) struct Palette {
     colors: [u32; COLOR_KEYS.len()],
-    patina: bool,
 }
 
 impl Default for Palette {
     fn default() -> Self {
-        Self::built_in(include_str!("../assets/themes/copper.toml"))
+        Self::built_in(include_str!("../assets/themes/console.toml"))
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Theme {
-    Copper,
-    Patina,
     Console,
     OneDark,
-    TokyoNight,
     Custom,
 }
 
 impl Theme {
-    pub(crate) const BUILT_INS: [Self; 5] = [
-        Self::Copper,
-        Self::Patina,
-        Self::Console,
-        Self::OneDark,
-        Self::TokyoNight,
-    ];
+    pub(crate) const BUILT_INS: [Self; 2] = [Self::Console, Self::OneDark];
 
     pub(crate) fn id(self) -> &'static str {
         match self {
-            Self::Copper => "copper",
-            Self::Patina => "patina",
             Self::Console => "console",
             Self::OneDark => "one-dark",
-            Self::TokyoNight => "tokyonight",
             Self::Custom => "custom",
         }
     }
 
     pub(crate) fn label(self) -> String {
         match self {
-            Self::Copper => "Copper".into(),
-            Self::Patina => "Patina".into(),
             Self::Console => "Console".into(),
             Self::OneDark => "One Dark".into(),
-            Self::TokyoNight => "Tokyo Night".into(),
             Self::Custom => t!("settings.theme_custom"),
         }
     }
@@ -109,19 +108,13 @@ impl Theme {
     pub(crate) fn selected(id: &str, custom: Option<Palette>) -> Self {
         Self::available(custom)
             .find(|theme| theme.id() == id)
-            .unwrap_or(Self::Copper)
+            .unwrap_or(Self::Console)
     }
 
     pub(crate) fn palette(self, custom: Option<Palette>) -> Palette {
         match self {
-            Self::Copper => Palette::default(),
-            Self::Patina => Palette {
-                patina: true,
-                ..Palette::built_in(include_str!("../assets/themes/patina.toml"))
-            },
-            Self::Console => Palette::built_in(include_str!("../assets/themes/console.toml")),
+            Self::Console => Palette::default(),
             Self::OneDark => Palette::built_in(include_str!("../assets/themes/one-dark.toml")),
-            Self::TokyoNight => Palette::built_in(include_str!("../assets/themes/tokyonight.toml")),
             Self::Custom => custom.unwrap_or_default(),
         }
     }
@@ -130,6 +123,10 @@ impl Theme {
 impl Palette {
     pub(crate) fn custom(raw: &str) -> Result<Self, String> {
         Self::parse(raw, Some(Self::default()))
+    }
+
+    pub(crate) fn is_console(self) -> bool {
+        self.colors[BG as usize] == 0x000000
     }
 
     #[expect(
@@ -163,10 +160,7 @@ impl Palette {
         if fallback.is_none() && colors.len() != COLOR_KEYS.len() {
             return Err("A built-in theme must define every color.".to_owned());
         }
-        Ok(Self {
-            colors: palette,
-            patina: false,
-        })
+        Ok(Self { colors: palette })
     }
 }
 
@@ -174,20 +168,8 @@ pub(crate) fn apply_theme(palette: Palette) {
     global::<Palette>().set(palette);
 }
 
-pub(crate) fn is_patina() -> bool {
-    global::<Palette>().get().patina
-}
-
-pub(crate) fn chrome() -> ColorRole {
-    if is_patina() { SURFACE_RAISED } else { SURFACE }
-}
-
-pub(crate) fn chrome_hover() -> ColorRole {
-    if is_patina() { SURFACE } else { SURFACE_RAISED }
-}
-
-pub(crate) fn control_edge() -> ColorRole {
-    if is_patina() { BORDER_DIM } else { BORDER }
+pub(crate) fn current_palette() -> Palette {
+    global::<Palette>().get()
 }
 
 pub(crate) fn theme_color(role: ColorRole) -> impl Fn() -> AdaptiveColor + Clone {
@@ -205,50 +187,82 @@ pub(crate) fn theme_color_with(
 mod tests {
     use super::*;
 
+    fn contrast(palette: Palette, a: ColorRole, b: ColorRole) -> f64 {
+        let luminance = |role: ColorRole| {
+            let rgb = palette.colors[role as usize];
+            let linear = |shift: u32| {
+                let channel = f64::from((rgb >> shift) & 255) / 255.0;
+                if channel <= 0.04045 {
+                    channel / 12.92
+                } else {
+                    ((channel + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * linear(16) + 0.7152 * linear(8) + 0.0722 * linear(0)
+        };
+        let la = luminance(a) + 0.05;
+        let lb = luminance(b) + 0.05;
+        la.max(lb) / la.min(lb)
+    }
+
     #[test]
-    fn built_in_palettes_have_distinct_backgrounds() {
+    fn built_in_palettes_have_distinct_backgrounds_and_legacy_fallback() {
         let backgrounds = Theme::BUILT_INS.map(|theme| theme.palette(None).colors[BG as usize]);
-        assert_eq!(backgrounds, [0x0C1011, 0xEEEFEA, 0, 0x282C34, 0x1A1B26]);
+        assert_eq!(backgrounds, [0x000000, 0x21252B]);
         for theme in Theme::BUILT_INS {
             assert!(Theme::selected(theme.id(), None) == theme);
+        }
+        for legacy in ["light", "patina", "copper", "tokyonight", "unknown", ""] {
+            assert!(Theme::selected(legacy, None) == Theme::Console);
         }
     }
 
     #[test]
-    fn text_stays_legible_on_interactive_surfaces() {
-        for theme in [Theme::Patina, Theme::Copper] {
+    fn text_and_controls_meet_wcag_aa_contrast_in_all_themes() {
+        for theme in Theme::BUILT_INS {
             let palette = theme.palette(None);
-            let luminance = |role: ColorRole| {
-                let rgb = palette.colors[role as usize];
-                let linear = |shift: u32| {
-                    let channel = f64::from((rgb >> shift) & 255) / 255.0;
-                    if channel <= 0.04045 {
-                        channel / 12.92
-                    } else {
-                        ((channel + 0.055) / 1.055).powf(2.4)
-                    }
-                };
-                0.2126 * linear(16) + 0.7152 * linear(8) + 0.0722 * linear(0)
-            };
-            for bg in [BG, SURFACE, SURFACE_RAISED, ACCENT_SURFACE, ACCENT_PRESS] {
-                for fg in [
-                    TEXT, TEXT_MUTED, TEXT_DIM, ACCENT, WARN, DANGER, LINK, REQUEST,
-                ] {
-                    let a = luminance(bg) + 0.05;
-                    let b = luminance(fg) + 0.05;
-                    let ratio = a.max(b) / a.min(b);
+            for bg in [BG, SURFACE, SURFACE_RAISED] {
+                for fg in [TEXT, TEXT_MUTED, ACCENT, SUCCESS, INFO, WARN, DANGER, LINK] {
+                    let ratio = contrast(palette, bg, fg);
                     assert!(
                         ratio >= 4.5,
-                        "{} on {} has contrast {ratio:.2}",
+                        "{}: {} on {} has contrast {ratio:.2}",
+                        theme.id(),
                         COLOR_KEYS[fg as usize],
                         COLOR_KEYS[bg as usize]
                     );
                 }
+                for edge in [BORDER, BORDER_DIM] {
+                    let ratio = contrast(palette, bg, edge);
+                    assert!(
+                        ratio >= 3.0,
+                        "{}: {} on {} has non-text contrast {ratio:.2}",
+                        theme.id(),
+                        COLOR_KEYS[edge as usize],
+                        COLOR_KEYS[bg as usize]
+                    );
+                }
+            }
+            for (bg, fg) in [
+                (ACCENT_SURFACE, ON_ACCENT),
+                (ACCENT_PRESS, ON_ACCENT),
+                (INVERSE_BG, INVERSE_FG),
+                (DANGER, ON_DANGER),
+            ] {
+                let ratio = contrast(palette, bg, fg);
+                assert!(
+                    ratio >= 4.5,
+                    "{}: {} on {} has contrast {ratio:.2}",
+                    theme.id(),
+                    COLOR_KEYS[fg as usize],
+                    COLOR_KEYS[bg as usize]
+                );
             }
         }
     }
+
     #[test]
-    fn custom_overrides_are_validated_and_inherit_copper() {
+    fn custom_overrides_are_validated_and_inherit_console() {
         let palette = Palette::custom("[colors]\naccent = \"#abcdef\"").unwrap();
         assert_eq!(palette.colors[ACCENT as usize], 0xABCDEF);
         assert_eq!(
@@ -257,7 +271,7 @@ mod tests {
         );
         assert!(Palette::custom("[colors]\naccnet = \"#abcdef\"").is_err());
         assert!(Palette::custom("[colors]\naccent = \"#+fffff\"").is_err());
-        assert!(Theme::selected("custom", None) == Theme::Copper);
+        assert!(Theme::selected("custom", None) == Theme::Console);
     }
 
     #[test]
@@ -267,15 +281,11 @@ mod tests {
         let background = theme_color(BG);
         let (_owner, selected) = nsh_core::element::reactive::create_root(|| signal(false));
         let control = theme_color_with(move || if selected.get() { ACCENT } else { TEXT });
-        assert_eq!(background(), AdaptiveColor::from(rgb(0x0C1011)));
-        let shell = theme_color_with(chrome);
-        apply_theme(Theme::Patina.palette(None));
-        assert_eq!(shell(), AdaptiveColor::from(rgb(0xDFE2DA)));
-        apply_theme(Theme::TokyoNight.palette(None));
-        assert!(chrome() == SURFACE);
-        assert_eq!(background(), AdaptiveColor::from(rgb(0x1A1B26)));
-        assert_eq!(control(), AdaptiveColor::from(rgb(0xC0CAF5)));
+        assert_eq!(background(), AdaptiveColor::from(rgb(0x000000)));
+        apply_theme(Theme::OneDark.palette(None));
+        assert_eq!(background(), AdaptiveColor::from(rgb(0x21252B)));
+        assert_eq!(control(), AdaptiveColor::from(rgb(0xE6EBF5)));
         selected.set(true);
-        assert_eq!(control(), AdaptiveColor::from(rgb(0x7AA2F7)));
+        assert_eq!(control(), AdaptiveColor::from(rgb(0xD98F56)));
     }
 }

@@ -250,9 +250,9 @@ fn count_badge(z: &Signal<u8>, count: usize, accent: bool) -> Text {
     .px(scaled(z, 5.0))
     .py(scaled(z, 1.0))
     .bg(theme_color(if accent && count > 0 {
-        ACCENT_SURFACE
-    } else {
         SURFACE_RAISED
+    } else {
+        SURFACE
     }))
     .border(scaled(z, 1.0))
     .border_color(theme_color(if accent && count > 0 {
@@ -275,7 +275,7 @@ fn status_badge(z: &Signal<u8>, label_key: &'static str, fg: ColorRole, bg: Colo
 fn unofficial_card(ui: &Ui, row: Localization, enabled: bool) -> View {
     let z = ui.zoom;
     let (status_key, bar_color, badge_fg, badge_bg) = match row.status {
-        LocalizationStatus::Managed => ("lang.managed", ACCENT, ACCENT, ACCENT_SURFACE),
+        LocalizationStatus::Managed => ("lang.managed", SUCCESS, SUCCESS, SURFACE_RAISED),
         LocalizationStatus::Changed => ("lang.changed", WARN, WARN, SURFACE_RAISED),
         LocalizationStatus::Missing => ("lang.missing", WARN, WARN, SURFACE_RAISED),
         LocalizationStatus::External => ("lang.external", BORDER, TEXT_MUTED, SURFACE_RAISED),
@@ -378,7 +378,7 @@ fn official_card(z: &Signal<u8>, row: Localization) -> View {
                         .child(pix(move || file_label.clone(), 10.0, TEXT_DIM, z)),
                 )
                 .child(if is_en {
-                    status_badge(z, "lang.baseline_tag", ACCENT, ACCENT_SURFACE)
+                    status_badge(z, "lang.baseline_tag", INFO, SURFACE_RAISED)
                 } else {
                     status_badge(z, "lang.readonly_tag", TEXT_MUTED, SURFACE_RAISED)
                 }),

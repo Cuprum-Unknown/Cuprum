@@ -3,9 +3,6 @@
 use std::io;
 use std::path::Path;
 
-#[cfg(target_os = "windows")]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
 pub fn game_running(game_root: &Path) -> io::Result<bool> {
     #[cfg(target_os = "linux")]
     {
@@ -71,15 +68,78 @@ fn wine_game_process(proc_root: &Path, game_root: &Path) -> bool {
 
 #[cfg(target_os = "windows")]
 fn windows_game_running() -> io::Result<bool> {
-    use std::os::windows::process::CommandExt;
+    const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
+    const INVALID_HANDLE_VALUE: isize = -1;
+    const MAX_PATH: usize = 260;
 
-    let mut command = std::process::Command::new("tasklist");
-    command
-        .args(["/FO", "CSV", "/NH"])
-        .creation_flags(CREATE_NO_WINDOW);
-    let output = command.output()?;
-    let text = String::from_utf8_lossy(&output.stdout).to_ascii_lowercase();
-    Ok(text.contains("casualtiesunknown.exe"))
+    #[repr(C)]
+    struct ProcessEntry32W {
+        dw_size: u32,
+        cnt_usage: u32,
+        th32_process_id: u32,
+        th32_default_heap_id: usize,
+        th32_module_id: u32,
+        cnt_threads: u32,
+        th32_parent_process_id: u32,
+        pc_pri_class_base: i32,
+        dw_flags: u32,
+        sz_exe_file: [u16; MAX_PATH],
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateToolhelp32Snapshot(dw_flags: u32, th32_process_id: u32) -> isize;
+        fn Process32FirstW(h_snapshot: isize, lppe: *mut ProcessEntry32W) -> i32;
+        fn Process32NextW(h_snapshot: isize, lppe: *mut ProcessEntry32W) -> i32;
+        fn CloseHandle(h_object: isize) -> i32;
+    }
+
+    struct HandleGuard(isize);
+    impl Drop for HandleGuard {
+        fn drop(&mut self) {
+            // SAFETY: `self.0` is a valid snapshot handle returned by CreateToolhelp32Snapshot.
+            unsafe {
+                CloseHandle(self.0);
+            }
+        }
+    }
+
+    // SAFETY: TH32CS_SNAPPROCESS enumerates processes without dereferencing caller memory.
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if snapshot == INVALID_HANDLE_VALUE || snapshot == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let _guard = HandleGuard(snapshot);
+
+    let mut entry = ProcessEntry32W {
+        dw_size: std::mem::size_of::<ProcessEntry32W>() as u32,
+        cnt_usage: 0,
+        th32_process_id: 0,
+        th32_default_heap_id: 0,
+        th32_module_id: 0,
+        cnt_threads: 0,
+        th32_parent_process_id: 0,
+        pc_pri_class_base: 0,
+        dw_flags: 0,
+        sz_exe_file: [0; MAX_PATH],
+    };
+
+    // SAFETY: `snapshot` is valid and `entry.dw_size` is initialized to `size_of::<ProcessEntry32W>()`.
+    let mut has_entry = unsafe { Process32FirstW(snapshot, &mut entry) } != 0;
+    while has_entry {
+        let len = entry
+            .sz_exe_file
+            .iter()
+            .position(|&unit| unit == 0)
+            .unwrap_or(MAX_PATH);
+        let name = String::from_utf16_lossy(&entry.sz_exe_file[..len]);
+        if name.eq_ignore_ascii_case("casualtiesunknown.exe") {
+            return Ok(true);
+        }
+        // SAFETY: `snapshot` and `entry` remain valid for the duration of the loop.
+        has_entry = unsafe { Process32NextW(snapshot, &mut entry) } != 0;
+    }
+    Ok(false)
 }
 
 #[cfg(target_os = "macos")]

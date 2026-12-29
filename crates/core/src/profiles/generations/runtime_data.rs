@@ -102,33 +102,196 @@ pub(super) fn check_structure(path: &Path, unit: &Unit) -> Result<(), ProfileErr
     extras(path, Some(unit)).map(|_| ())
 }
 
-pub(super) fn verify(path: &Path, unit: &Unit) -> Result<(), ProfileError> {
+pub(super) fn verify_lightweight(path: &Path, unit: &Unit) -> Result<(), ProfileError> {
     if !unit.directory {
-        return verify_unit(path, unit);
+        let [file] = unit.files.as_slice() else {
+            return Err(invalid(path, "invalid file deployment manifest"));
+        };
+        let meta = at(path, fs::symlink_metadata(path))?;
+        if paths::is_link(&meta) || !meta.is_file() || meta.len() != file.len {
+            return Err(invalid(path, "deployment has changed"));
+        }
+        return Ok(());
     }
     check_structure(path, unit)?;
     for file in &unit.files {
         let target = path.join(&file.path);
         let meta = at(&target, target.symlink_metadata())?;
-        if !meta.is_file()
-            || paths::is_link(&meta)
-            || meta.len() != file.len
-            || at(&target, store::hash_file(&target))? != file.sha256
-        {
+        if !meta.is_file() || paths::is_link(&meta) || meta.len() != file.len {
             return Err(invalid(&target, "deployment has changed"));
         }
     }
     Ok(())
 }
 
+pub(super) fn verify_staged(path: &Path, unit: &Unit, store: &Store) -> Result<(), ProfileError> {
+    let store_base = store
+        .read_entry(&unit.mod_id, &unit.version)
+        .zip(store.resolve(&unit.mod_id, &unit.version))
+        .map(|(manifest, payload)| {
+            if manifest.is_v2_layout() {
+                payload.join("plugins")
+            } else {
+                payload
+            }
+        });
+    if !unit.directory {
+        let [file] = unit.files.as_slice() else {
+            return Err(invalid(path, "invalid file deployment manifest"));
+        };
+        let meta = at(path, fs::symlink_metadata(path))?;
+        if paths::is_link(&meta) || !meta.is_file() || meta.len() != file.len {
+            return Err(invalid(path, "deployment has changed"));
+        }
+        let hardlinked_same = meta.permissions().readonly()
+            && store_base.as_ref().is_some_and(|base| {
+                links::same_file(path, &base.join(&unit.target)).unwrap_or(false)
+            });
+        if !hardlinked_same && at(path, store::hash_file(path))? != file.sha256 {
+            return Err(invalid(path, "deployment has changed"));
+        }
+        return Ok(());
+    }
+    check_structure(path, unit)?;
+    let mut to_hash = Vec::new();
+    for file in &unit.files {
+        let target = path.join(&file.path);
+        let meta = at(&target, target.symlink_metadata())?;
+        if !meta.is_file() || paths::is_link(&meta) || meta.len() != file.len {
+            return Err(invalid(&target, "deployment has changed"));
+        }
+        let hardlinked_same = meta.permissions().readonly()
+            && store_base.as_ref().is_some_and(|base| {
+                links::same_file(&target, &base.join(&file.path)).unwrap_or(false)
+            });
+        if !hardlinked_same {
+            to_hash.push((target, file.sha256.as_str()));
+        }
+    }
+    for (target, expected) in to_hash {
+        if at(&target, store::hash_file(&target))? != expected {
+            return Err(invalid(&target, "deployment has changed"));
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn verify(path: &Path, unit: &Unit) -> Result<(), ProfileError> {
+    if !unit.directory {
+        return verify_unit(path, unit);
+    }
+    check_structure(path, unit)?;
+    let mut to_hash = Vec::with_capacity(unit.files.len());
+    let mut total_bytes = 0u64;
+    for file in &unit.files {
+        let target = path.join(&file.path);
+        let meta = at(&target, target.symlink_metadata())?;
+        if !meta.is_file() || paths::is_link(&meta) || meta.len() != file.len {
+            return Err(invalid(&target, "deployment has changed"));
+        }
+        total_bytes = total_bytes.saturating_add(file.len);
+        to_hash.push((target, file.sha256.as_str()));
+    }
+    verify_hashes(&to_hash, total_bytes)
+}
+
+fn verify_hashes(items: &[(PathBuf, &str)], total_bytes: u64) -> Result<(), ProfileError> {
+    let workers = if items.len() >= 4 && total_bytes >= 256 * 1024 {
+        std::thread::available_parallelism()
+            .map(|count| count.get())
+            .unwrap_or(1)
+            .clamp(1, 8)
+            .min(items.len())
+    } else {
+        1
+    };
+    if workers <= 1 {
+        for (target, expected) in items {
+            if at(target, store::hash_file(target))? != *expected {
+                return Err(invalid(target, "deployment has changed"));
+            }
+        }
+        return Ok(());
+    }
+    let chunk_size = items.len().div_ceil(workers);
+    let results: Vec<Result<(), ProfileError>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = items
+            .chunks(chunk_size)
+            .map(|chunk| {
+                scope.spawn(move || {
+                    for (target, expected) in chunk {
+                        if at(target, store::hash_file(target))? != *expected {
+                            return Err(invalid(target, "deployment has changed"));
+                        }
+                    }
+                    Ok(())
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| {
+                handle
+                    .join()
+                    .unwrap_or_else(|_| Err(invalid(Path::new("."), "hash worker failed")))
+            })
+            .collect()
+    });
+    for result in results {
+        result?;
+    }
+    Ok(())
+}
+
 fn copy_data_file(from: &Path, to: &Path) -> Result<(), ProfileError> {
+    use std::io::{Read, Write};
+
     let meta = at(from, from.symlink_metadata())?;
     if !meta.is_file() || paths::is_link(&meta) {
         return Err(invalid(from, "expected an ordinary data file"));
     }
-    let hash = at(from, store::hash_file(from))?;
-    links::copy_file(from, to)?;
-    if at(to, store::hash_file(to))? != hash || at(from, store::hash_file(from))? != hash {
+    let mut input = at(from, fs::File::open(from))?;
+    let mut permissions = at(from, input.metadata())?.permissions();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        permissions.set_mode(permissions.mode() | 0o200);
+    }
+    #[cfg(not(unix))]
+    {
+        permissions.set_readonly(false);
+    }
+    let mut output = at(
+        to,
+        fs::OpenOptions::new().write(true).create_new(true).open(to),
+    )?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; 128 * 1024];
+    let copy_result = (|| -> io::Result<()> {
+        loop {
+            let read = match input.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            };
+            hasher.update(&buffer[..read]);
+            output.write_all(&buffer[..read])?;
+        }
+        output.set_permissions(permissions)
+    })();
+    drop(output);
+    if let Err(error) = copy_result {
+        let _ = links::remove_file(to);
+        return at(to, Err(error));
+    }
+    let hash: String = hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    if at(from, store::hash_file(from))? != hash {
+        let _ = links::remove_file(to);
         return Err(invalid(from, "data changed during copy"));
     }
     Ok(())
@@ -333,6 +496,7 @@ pub(super) fn inherit(
     root: &Path,
     next: &Generation,
     store: &Store,
+    skipped_resources: &BTreeSet<String>,
 ) -> Result<(), ProfileError> {
     let old = runtime_image::snapshot(previous, false)?;
     if old.profile.id != next.profile.id {
@@ -361,7 +525,7 @@ pub(super) fn inherit(
             if !exists(&path)? {
                 continue;
             }
-            unit = deployment_unit(store, &entry.mod_id, &entry.version)?.0;
+            unit = unit_from_manifest(store, &entry.mod_id, &entry.version)?;
             verify(&path, &unit)?;
             (path, &unit)
         };
@@ -370,7 +534,6 @@ pub(super) fn inherit(
         }
         handled.insert(id.clone());
         if mutable::is_resource(entry) {
-            let original = mutable::resource_inventory(&source)?;
             if next
                 .profile
                 .entries
@@ -378,13 +541,13 @@ pub(super) fn inherit(
                 .any(|e| e.enabled && mutable::is_resource(e) && key(e) == id)
             {
                 let out = target.join(&old_unit.target);
-                // Only the newly staged Store seed is replaced, never the previous runtime.
-                require_directory(&out)?;
-                at(&out, fs::remove_dir_all(&out))?;
-                links::copy_tree(&source, &out)?;
-                if original != mutable::resource_inventory(&out)?
-                    || original != mutable::resource_inventory(&source)?
-                {
+                if !skipped_resources.contains(&id) {
+                    // Only the newly staged Store seed is replaced, never the previous runtime.
+                    require_directory(&out)?;
+                    at(&out, fs::remove_dir_all(&out))?;
+                }
+                let copied = mutable::copy_resource_with_inventory(&source, &out)?;
+                if copied != mutable::resource_inventory(&source)? {
                     return Err(ProfileError::PlanChanged);
                 }
             } else {

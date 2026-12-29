@@ -1,6 +1,5 @@
-//! Selection is scoped to visible deployment paths. Update eligibility is separate.
+//! Selection is scoped to visible deployment paths.
 use super::*;
-use crate::app_state::batch::BatchMode;
 use crate::components::{check_cell, danger_button};
 use nsh_core::Checked;
 use std::collections::BTreeSet;
@@ -59,7 +58,7 @@ impl Selection {
             let list = order.get();
             let valid: BTreeSet<_> = list.iter().cloned().collect();
             let current = keys.get_untracked();
-            let retained = crate::app_state::batch::prune(&current, &valid);
+            let retained = crate::app_state::prune_selection(&current, &valid);
             if current != retained {
                 keys.set(retained);
             }
@@ -203,15 +202,11 @@ impl Selection {
                     return group;
                 }
                 let selected = self.keys.get();
-                let (targets, updates) = visible.with(|rows| {
-                    let matching = rows.iter().filter(|r| selected.contains(&r.focus_key()));
-                    let updates = matching.clone().filter(|r| r.can_batch_update()).count();
-                    (
-                        matching
-                            .filter_map(|r| r.target.clone())
-                            .collect::<Vec<_>>(),
-                        updates,
-                    )
+                let targets: Vec<_> = visible.with(|rows| {
+                    rows.iter()
+                        .filter(|r| selected.contains(&r.focus_key()))
+                        .filter_map(|r| r.target.clone())
+                        .collect()
                 });
                 let busy = owner.mod_files_busy()
                     || owner.profiles.is_busy()
@@ -240,28 +235,20 @@ impl Selection {
                         move || ui.set_selected_enabled(items.clone(), enabled),
                     ));
                 }
-                let update = owner.clone();
                 let remove = owner.clone();
                 let keyboard = keys;
                 let n = targets.len();
-                group = group
-                    .child(button(
-                        &z,
-                        move || t!("local.update_n", n = updates),
-                        updates > 0 && !busy,
-                        move || update.start_batch(BatchMode::Selected),
-                    ))
-                    .child(danger_button(
-                        &z,
-                        move || t!("local.remove_n", n = n),
-                        n > 0 && !busy,
-                        move || {
-                            remove.request_delete_selected(targets.clone());
-                            keyboard
-                                .bulk_delete
-                                .replace(remove.delete_prompt.get_untracked().is_some());
-                        },
-                    ));
+                group = group.child(danger_button(
+                    &z,
+                    move || t!("local.remove_n", n = n),
+                    n > 0 && !busy,
+                    move || {
+                        remove.request_delete_selected(targets.clone());
+                        keyboard
+                            .bulk_delete
+                            .replace(remove.delete_prompt.get_untracked().is_some());
+                    },
+                ));
                 group
             }))
     }

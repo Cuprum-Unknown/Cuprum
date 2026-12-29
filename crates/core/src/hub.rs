@@ -3,21 +3,20 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 
 use chrono::Utc;
 
 use crate::catalogs::Catalogs;
 use crate::easytier::Tunnel;
-use crate::hubconfig::{HubConfig, HubConfigChannel, HubConfigResult, HubConfigService};
+use crate::github_gist::GithubAuthStore;
 use crate::install;
 use crate::launch;
 use crate::logs::Logs;
 use crate::metadata::{MetadataCache, MetadataMod};
 use crate::multiplayer::{MultiplayerState, PortWatch};
 use crate::network::Network;
-use crate::nexus::Nexus;
-use crate::nexus_auth::GithubTokenStore;
 use crate::paths;
 use crate::platform;
 use crate::room::RoomCode;
@@ -25,7 +24,6 @@ use crate::settings::{Settings, SettingsStore};
 use crate::sources::{self, SourceCache, SourceManifest};
 use crate::steam;
 use crate::store::Store;
-use crate::version::HubVersion;
 
 use crate::bridge::server::BridgeServer;
 
@@ -43,12 +41,13 @@ mod deployment_transaction;
 mod store_gc;
 pub use store_gc::{StoreGcCandidate, StoreGcPlan};
 mod error;
-mod github;
+mod github_gist;
+pub use github_gist::{GistBackupOutcome, GithubStatus};
 mod local_import;
 mod localization;
 pub use localization::{LanguageInfo, Localization, LocalizationPlan, LocalizationStatus};
 mod local_mods;
-pub use local_mods::LocalTarget;
+pub use local_mods::{LocalModSnapshot, LocalTarget};
 mod multiplayer;
 mod nexus;
 mod package_plan;
@@ -60,25 +59,49 @@ mod thunderstore;
 mod toggle;
 pub use bepinex::BepInExInstall;
 pub use bridge_host::{BridgeInstallStatus, BridgeSnapshot, HubEvent};
-pub use catalogues::MetadataRefresh;
+pub use catalogues::{FetchedMetadata, MetadataRefresh};
 pub use cur::CurRegistry;
 pub use deployment_transaction::ProfileSetupPlan;
 pub use error::HubError;
 pub use multiplayer::EasyTierDownload;
+
+/// Read-only snapshot of `Hub` configuration and shared services for lock-free background work.
+pub struct HubContext {
+    hub: Hub,
+}
+
+impl Clone for HubContext {
+    fn clone(&self) -> Self {
+        self.hub.snapshot()
+    }
+}
+
+impl std::ops::Deref for HubContext {
+    type Target = Hub;
+
+    fn deref(&self) -> &Self::Target {
+        &self.hub
+    }
+}
+
+type ThunderstoreCacheEntry = (
+    u64,
+    Option<SystemTime>,
+    Arc<Vec<crate::thunderstore::Package>>,
+);
 
 pub struct Hub {
     app_data: PathBuf,
     settings_store: SettingsStore,
     settings: Settings,
     logs: Arc<Logs>,
-    catalogs: Catalogs,
+    catalogs: Arc<Catalogs>,
     metadata_cache: MetadataCache,
-    metadata: Vec<MetadataMod>,
+    metadata: Arc<Vec<MetadataMod>>,
+    thunderstore_cache: Arc<Mutex<Option<ThunderstoreCacheEntry>>>,
     network: Option<Network>,
-    hub_config: Option<HubConfigService>,
-    nexus: Option<Nexus>,
-    github_tokens: GithubTokenStore,
-    sources: Option<SourceManifest>,
+    github_auth: GithubAuthStore,
+    sources: Option<Arc<SourceManifest>>,
     store: Store,
     multiplayer: MultiplayerState,
     tunnel: Option<Tunnel>,
@@ -126,17 +149,6 @@ impl Hub {
             }
         };
 
-        let nexus = network
-            .as_ref()
-            .map(|network| Nexus::new(network.clone(), app_data.clone()));
-
-        let hub_config = network.as_ref().map(|network| {
-            let channel = HubVersion::parse(env!("CARGO_PKG_VERSION"))
-                .map(|version| HubConfigChannel::for_version(&version))
-                .unwrap_or(HubConfigChannel::Stable);
-            HubConfigService::new(network.clone(), app_data.clone(), channel)
-        });
-
         let sources_cache = SourceCache::new(&app_data);
         let sources = match sources_cache.load() {
             Some(cached) => {
@@ -155,7 +167,7 @@ impl Hub {
             },
         };
 
-        let github_tokens = GithubTokenStore::new(app_data.clone());
+        let github_auth = GithubAuthStore::new(&app_data);
         let store = Store::new(loaded.settings.store_dir(&app_data));
         let multiplayer = MultiplayerState::load(&app_data);
 
@@ -164,14 +176,13 @@ impl Hub {
             settings_store,
             settings: loaded.settings,
             logs,
-            catalogs,
+            catalogs: Arc::new(catalogs),
             metadata_cache,
-            metadata,
+            metadata: Arc::new(metadata),
+            thunderstore_cache: Arc::new(Mutex::new(None)),
             network,
-            hub_config,
-            nexus,
-            github_tokens,
-            sources,
+            github_auth,
+            sources: sources.map(Arc::new),
             store,
             multiplayer,
             tunnel: None,
@@ -187,8 +198,55 @@ impl Hub {
         hub
     }
 
+    pub fn snapshot(&self) -> HubContext {
+        HubContext {
+            hub: Self {
+                app_data: self.app_data.clone(),
+                settings_store: self.settings_store.clone(),
+                settings: self.settings.clone(),
+                logs: Arc::clone(&self.logs),
+                catalogs: Arc::clone(&self.catalogs),
+                metadata_cache: self.metadata_cache.clone(),
+                metadata: Arc::clone(&self.metadata),
+                thunderstore_cache: Arc::clone(&self.thunderstore_cache),
+                network: self.network.clone(),
+                github_auth: self.github_auth.clone(),
+                sources: self.sources.as_ref().map(Arc::clone),
+                store: self.store.clone(),
+                multiplayer: self.multiplayer.clone(),
+                tunnel: None,
+                room: None,
+                tunnel_failure: None,
+                port_watch: PortWatch::new(),
+                bridge: None,
+                bridge_seen_game: false,
+            },
+        }
+    }
+
     pub fn app_data(&self) -> &Path {
         &self.app_data
+    }
+
+    pub(in crate::hub) fn cached_thunderstore_packages(
+        &self,
+    ) -> io::Result<Arc<Vec<crate::thunderstore::Package>>> {
+        let path = self.app_data.join("Cache/Thunderstore/packages.json");
+        let meta = fs::metadata(&path)?;
+        let len = meta.len();
+        let modified = meta.modified().ok();
+        if let Ok(guard) = self.thunderstore_cache.lock()
+            && let Some((cached_len, cached_mod, packages)) = guard.as_ref()
+            && *cached_len == len
+            && *cached_mod == modified
+        {
+            return Ok(Arc::clone(packages));
+        }
+        let packages = Arc::new(self.thunderstore_catalogue().cached()?);
+        if let Ok(mut guard) = self.thunderstore_cache.lock() {
+            *guard = Some((len, modified, Arc::clone(&packages)));
+        }
+        Ok(packages)
     }
 
     pub fn download_cache(&self) -> PathBuf {
@@ -225,22 +283,14 @@ impl Hub {
         &self.store
     }
 
-    pub fn hub_config_cached(&self) -> HubConfigResult {
-        match &self.hub_config {
-            Some(service) => service.load_cached(),
-            None => HubConfigResult {
-                config: HubConfig::default(),
-                is_online: false,
-                is_cached: false,
-                config_changed: false,
-                next_check_utc: None,
-            },
-        }
-    }
-
     pub fn game_folder(&self) -> Option<PathBuf> {
         let path = self.settings.game_path.trim();
         (!path.is_empty()).then(|| PathBuf::from(path))
+    }
+
+    pub fn game_icon_path(&self) -> Option<PathBuf> {
+        let game_root = self.game_folder()?;
+        crate::game_icon::resolve_game_icon(&game_root, &self.app_data)
     }
 
     pub fn set_game_folder(&mut self, selected: &Path) -> Result<PathBuf, HubError> {

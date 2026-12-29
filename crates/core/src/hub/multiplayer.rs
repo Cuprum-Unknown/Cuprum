@@ -80,10 +80,6 @@ impl Hub {
         }
     }
 
-    pub fn tunnel_state(&mut self) -> TunnelState {
-        self.poll_tunnel().0
-    }
-
     pub fn poll_tunnel(&mut self) -> (TunnelState, Vec<EasyTierMember>) {
         let Some(tunnel) = self.tunnel.as_mut() else {
             return (
@@ -176,8 +172,13 @@ impl Hub {
         }
         if detection.status != easytier::Status::Complete {
             let network = self.network.as_ref().ok_or(HubError::NetworkUnavailable)?;
-            detection =
-                easytier::ensure_installed(network, &self.app_data).map_err(HubError::EasyTier)?;
+            detection = easytier::ensure_installed(
+                &network
+                    .clone()
+                    .with_github_proxy(self.settings.github_proxy_fallback),
+                &self.app_data,
+            )
+            .map_err(HubError::EasyTier)?;
         }
         if detection.status != easytier::Status::Complete {
             return Err(HubError::Install(

@@ -15,25 +15,6 @@ fn actions(z: &Signal<u8>) -> View {
     wrap_row(z, 8.0)
 }
 
-pub(super) fn imports(ui: &Ui) -> View {
-    let z = ui.zoom;
-    let import = ui.clone();
-    let index = ui.clone();
-    actions(&z)
-        .child(button(
-            &z,
-            move || t!("cupkg.import"),
-            true,
-            move || import.pick_cupkg(CupkgSource::Import),
-        ))
-        .child(button(
-            &z,
-            move || t!("cupkg.index"),
-            true,
-            move || index.pick_cupkg(CupkgSource::Index),
-        ))
-}
-
 pub(super) fn export(ui: &Ui, name: &str) -> Text {
     let z = ui.zoom;
     let ui = ui.clone();
@@ -194,7 +175,7 @@ fn preview(ui: &Ui, export: bool) -> AnyElement {
                             "{} · {} · {}",
                             t!("nav.languages"),
                             item.file,
-                            &item.sha256[..12]
+                            item.sha256.get(..12).unwrap_or(&item.sha256)
                         ),
                         12.0,
                         TEXT,

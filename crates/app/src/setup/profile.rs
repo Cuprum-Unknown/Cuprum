@@ -5,8 +5,9 @@ use std::sync::Arc;
 use cuprum_core::hub::{Hub, HubError, ProfileSetupPlan};
 use nsh_core::prelude::*;
 
+use super::{BEPINEX_STEP, go_to, skip};
 use crate::app_state::{Operation, Stage, Ui};
-use crate::components::{button, pix, scaled};
+use crate::components::{button, pix, primary_button, scaled, wrap_row};
 use crate::palette::*;
 use crate::shell::nav;
 
@@ -30,7 +31,7 @@ impl ProfileStep {
 }
 
 pub(super) fn inspect(ui: &Ui) {
-    let hub = ui.hub.clone();
+    let ctx = ui.hub_snapshot();
     let ui = ui.clone();
     ui.setup.error.set(String::new());
     ui.clear_report(Operation::ProfileSetup);
@@ -40,11 +41,7 @@ pub(super) fn inspect(ui: &Ui) {
     ui.spawn_worker({
         let ui = ui.clone();
         async move {
-            let result = blocking(move || {
-                let hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                inspect_installation(&hub)
-            })
-            .await;
+            let result = blocking(move || inspect_installation(&ctx)).await;
             if !ui.setup.open.get_untracked() || ui.setup.inspection.get_untracked() != revision {
                 return;
             }
@@ -99,16 +96,35 @@ pub(super) fn content(ui: &Ui) -> View {
                 ProfileStep::Applying => text("wizard.profile.applying"),
                 ProfileStep::MissingGame => text("wizard.profile.no_game"),
                 ProfileStep::MissingLoader => {
-                    let home = ui.clone();
-                    text("wizard.profile.no_loader").child(view().flex_row().child(button(
-                        &z,
-                        move || t!("wizard.profile.open_loader"),
-                        true,
-                        move || {
-                            home.setup.open.set(false);
-                            home.page.set(nav::HOME);
-                        },
-                    )))
+                    let back_loader = ui.clone();
+                    let open_settings = ui.clone();
+                    view()
+                        .flex_col()
+                        .gap(scaled(&z, 8.0))
+                        .child(pix(
+                            move || t!("wizard.profile.no_loader"),
+                            12.0,
+                            TEXT_MUTED,
+                            &z,
+                        ))
+                        .child(
+                            wrap_row(&z, 8.0)
+                                .child(primary_button(
+                                    &z,
+                                    move || t!("wizard.profile.back_to_loader"),
+                                    true,
+                                    move || go_to(&back_loader, BEPINEX_STEP),
+                                ))
+                                .child(button(
+                                    &z,
+                                    move || t!("wizard.profile.open_loader"),
+                                    true,
+                                    move || {
+                                        skip(&open_settings);
+                                        open_settings.page.set(nav::SETTINGS);
+                                    },
+                                )),
+                        )
                 }
                 ProfileStep::Unsupported => text("wizard.profile.unsupported"),
                 ProfileStep::Error(error) => {
@@ -117,24 +133,28 @@ pub(super) fn content(ui: &Ui) -> View {
                         .flex_col()
                         .gap(scaled(&z, 6.0))
                         .child(pix(error, 11.0, DANGER, &z))
-                        .child(view().flex_row().child(button(
-                            &z,
-                            move || t!("common.refresh"),
-                            true,
-                            move || inspect(&retry),
-                        )))
-                        .child(view().flex_row().child({
-                            let ui = ui.clone();
-                            button(
-                                &z,
-                                move || t!("report.open"),
-                                true,
-                                move || {
-                                    ui.setup.open.set(false);
-                                    ui.focus_report(Operation::ProfileSetup);
-                                },
-                            )
-                        }))
+                        .child(
+                            wrap_row(&z, 8.0)
+                                .child(button(
+                                    &z,
+                                    move || t!("common.refresh"),
+                                    true,
+                                    move || inspect(&retry),
+                                ))
+                                .child({
+                                    let ui = ui.clone();
+                                    button(
+                                        &z,
+                                        move || t!("report.open"),
+                                        true,
+                                        move || {
+                                            let _ = ui.mark_setup_completed();
+                                            ui.setup.open.set(false);
+                                            ui.focus_report(Operation::ProfileSetup);
+                                        },
+                                    )
+                                }),
+                        )
                 }
                 ProfileStep::Active(name) => view().child(pix(
                     move || t!("wizard.profile.active", name = name),
@@ -162,7 +182,7 @@ fn preview(ui: &Ui, plan: Arc<ProfileSetupPlan>) -> View {
             &z,
         ))
         .child(pix(game, 11.0, TEXT_MUTED, &z))
-        .child(view().flex_row().child(button(
+        .child(view().flex_row().child(primary_button(
             &z,
             move || t!("wizard.profile.create"),
             true,
@@ -178,14 +198,13 @@ fn apply(ui: &Ui, plan: Arc<ProfileSetupPlan>) {
     ui.setup.error.set(String::new());
     ui.clear_report(Operation::ProfileSetup);
     ui.setup.profile.set(ProfileStep::Applying);
-    let hub = ui.hub.clone();
+    let ctx = ui.hub_snapshot();
     let ui = ui.clone();
     ui.spawn_worker({
         let ui = ui.clone();
         async move {
             let result = blocking(move || {
-                let hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                hub.apply_profile_setup(&plan)
+                ctx.apply_profile_setup(&plan)
                     .map(|()| plan.profile_name().to_owned())
             })
             .await;

@@ -261,19 +261,10 @@ fn body(ui: &Ui, row: ReadSignal<NexusModRow>, wide: Memo<bool>) -> View {
 fn actions(ui: &Ui, row: ReadSignal<NexusModRow>) -> impl IntoElement {
     let ui = ui.clone();
     dynamic(move || {
-        let direct = ui.nexus_key_saved.get() && row.with(|item| item.download_id.is_some());
         let files = row.with(|item| item.has_page && item.page_url.is_some());
         let z = ui.zoom;
         let mut controls = view().flex_row().flex_wrap().gap(scaled(&z, 6.0));
-        if direct {
-            let install = ui.clone();
-            controls = controls.child(primary_button(
-                &z,
-                move || t!("remote.prepare_nexus"),
-                ui.remote_busy.get().is_none() && ui.pending_install.get().is_none(),
-                move || install.prepare_catalogue_nexus(row.get().id),
-            ));
-        } else if files {
+        if files {
             let browser = ui.clone();
             controls = controls.child(primary_button(
                 &z,
@@ -283,41 +274,29 @@ fn actions(ui: &Ui, row: ReadSignal<NexusModRow>) -> impl IntoElement {
             ));
         }
         if row.with(|item| item.page_url.is_some()) {
-            controls = controls.child(more_actions(&ui, row, direct && files));
+            controls = controls.child(more_actions(&ui, row));
         }
         controls
     })
 }
 
-fn more_actions(
-    ui: &Ui,
-    row: ReadSignal<NexusModRow>,
-    include_files: bool,
-) -> nsh_base::MenuElement {
+fn more_actions(ui: &Ui, row: ReadSignal<NexusModRow>) -> nsh_base::MenuElement {
     let z = ui.zoom;
     let browser = ui.clone();
     let notice = ui.notice;
-    let mut menu = action_menu(&z, move || t!("local.row_actions"));
-    if include_files {
-        let files = ui.clone();
-        menu = menu.child(
+    action_menu(&z, move || t!("local.row_actions"))
+        .child(
             action_menu_item(&z)
-                .on_select(move || files.open_nexus_download(row.get().id))
-                .child(pix(move || t!("nexus.open_files"), 11.0, TEXT, &z)),
-        );
-    }
-    menu.child(
-        action_menu_item(&z)
-            .on_select(move || {
-                if let Some(url) = row.get().page_url {
-                    browser.open_link(&url);
-                }
-            })
-            .child(pix(move || t!("nexus.view_mod"), 11.0, TEXT, &z)),
-    )
-    .child(
-        action_menu_item(&z)
-            .on_select(move || copy_link(row.get().page_url, notice))
-            .child(pix(move || t!("nexus.copy_link"), 11.0, TEXT, &z)),
-    )
+                .on_select(move || {
+                    if let Some(url) = row.get().page_url {
+                        browser.open_link(&url);
+                    }
+                })
+                .child(pix(move || t!("nexus.view_mod"), 11.0, TEXT, &z)),
+        )
+        .child(
+            action_menu_item(&z)
+                .on_select(move || copy_link(row.get().page_url, notice))
+                .child(pix(move || t!("nexus.copy_link"), 11.0, TEXT, &z)),
+        )
 }

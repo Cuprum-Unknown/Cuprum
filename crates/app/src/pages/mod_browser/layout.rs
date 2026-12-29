@@ -1,6 +1,6 @@
 //! Shared results/detail layout and keyboard focus handoff.
 
-use crate::components::{button, focus_ring, rise_in, scaled};
+use crate::components::{button, focus_ring, scaled};
 use crate::palette::*;
 use crate::shell::keyboard::{FocusList, captures};
 use nsh_core::prelude::*;
@@ -184,7 +184,6 @@ pub(in crate::pages) fn split_view(
                 .bg(theme_color(SURFACE))
                 .border(scaled(&z, 1.0))
                 .border_color(theme_color(BORDER_DIM))
-                .bind_motion(&rise_in())
                 .on_key_down(move |event: &KeyEvent| {
                     if !event.default_prevented && event.key.as_str().eq_ignore_ascii_case("escape")
                     {

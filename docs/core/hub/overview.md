@@ -16,7 +16,7 @@ CUR 和 Thunderstore 联合安装在确认后重新求解并比较完整计划�
 | BepInEx 安装和修复 | [BepInEx](../../../crates/core/src/hub/bepinex.rs) |
 | 目录刷新与来源偏好 | [目录](../../../crates/core/src/hub/catalogues.rs) |
 | CUR 目录、分包读取、确认复核 | [注册表服务](../../../crates/core/src/hub/cur/registry.rs) · [事务](../../../crates/core/src/hub/cur.rs) |
-| GitHub 凭据与 Nexus 接入 | [GitHub](../../../crates/core/src/hub/github.rs) · [Nexus](../../../crates/core/src/hub/nexus.rs) |
+| Nexus 浏览器跳转与 GitHub Gist 云备份 | [Nexus](../../../crates/core/src/hub/nexus.rs) · [GitHub Gist](../../../crates/core/src/hub/github_gist.rs) |
 | Thunderstore 精确版本、依赖与续装 | [Thunderstore](../../../crates/core/src/hub/thunderstore.rs) |
 | 房间与游戏桥状态 | [联机](../../../crates/core/src/hub/multiplayer.rs) · [桥宿主](../../../crates/core/src/hub/bridge_host.rs) |
 
@@ -28,7 +28,7 @@ CUR 和 Thunderstore 联合安装在确认后重新求解并比较完整计划�
 
 cupkg 的[载荷暂存与入库](../../../crates/core/src/hub/cupkg/payload.rs)共用于本地模组与 JSON 翻译。v1 和 v2 只有通过模组校验的条目可进入档案创建和激活流程。第三方译本由用户另行确认后按安装部署。
 
-档案写入、部署与联机各有确认或状态入口。UI 通过后台任务执行网络与部署，档案页经 Hub 访问 v2 档案目录，Thunderstore 刷新由 core 的目录服务提供。保持这些调用点与模块约束一致。 [档案](../profiles/overview.md) · [Thunderstore](../thunderstore/overview.md)
+档案写入、部署与联机各有确认或状态入口。UI 后台网络、下载、扫描、启停、移除与部署 worker 先通过 `Hub::snapshot()` 取得只读 `HubContext` 并立即释放 `Hub` 锁，再在锁外执行；本地模组刷新（`refresh_mods`）亦在后台 worker 异步完成扫描与行构建，不阻塞 UI 主线程。元数据刷新先锁外 `fetch_metadata` 再短持锁 `commit_metadata`。磁盘写互斥仍由 `deployment_lock()` 文件锁与确认复核保证。档案页经 Hub 访问 v2 档案目录，Thunderstore 刷新由 core 的目录服务提供。保持这些调用点与模块约束一致。 [档案](../profiles/overview.md) · [Thunderstore](../thunderstore/overview.md)
 
 旧 GitHub 模组安装已移除。移除预览列出指定档案条目的路径，实际删除与批量启停要求游戏关闭。启停和移除要求 v2 档案条目。 [安装](../install/overview.md) · [本地模组](../mods/overview.md)
 

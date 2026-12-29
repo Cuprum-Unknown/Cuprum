@@ -7,7 +7,7 @@ use super::profiles::ProfilesUi;
 use super::remote::{RemoteRow, append_thunderstore, remote_nexus_rows};
 use super::rows::LocalModRow;
 use super::rows::NexusModRow;
-use super::rows::build_local_rows;
+use super::rows::build_local_rows_from_snapshot;
 use super::rows::build_nexus_rows;
 use super::task_issues::TaskFailure;
 use super::tasks::DownloadTrack;
@@ -28,15 +28,82 @@ use std::future::Future;
 use std::io;
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-
-use super::batch::BatchProgress;
 
 const STORE_PROBE_FILE: &str = ".cuprum-write-check";
 
+pub(super) struct ModRefreshSnapshot {
+    pub(super) mods: Vec<InstalledMod>,
+    pub(super) local_rows: Vec<LocalModRow>,
+    pub(super) cur_installed: BTreeMap<String, super::cur::CurInstalled>,
+    pub(super) nexus_rows: Vec<NexusModRow>,
+    pub(super) remote_all: Vec<RemoteRow>,
+}
+
+pub(super) fn compute_mod_refresh(
+    hub: &Hub,
+    thunderstore_packages: &[cuprum_core::thunderstore::Package],
+    loaded_guids: &BTreeSet<String>,
+    language: &str,
+) -> Result<ModRefreshSnapshot, cuprum_core::hub::HubError> {
+    let mods = hub.scan_mods()?;
+    Ok(build_mod_refresh_from_mods(
+        hub,
+        mods,
+        hub.metadata(),
+        thunderstore_packages,
+        loaded_guids,
+        language,
+    ))
+}
+
+pub(super) fn build_mod_refresh_from_mods(
+    hub: &Hub,
+    mods: Vec<InstalledMod>,
+    metadata: &[MetadataMod],
+    thunderstore_packages: &[cuprum_core::thunderstore::Package],
+    loaded_guids: &BTreeSet<String>,
+    language: &str,
+) -> ModRefreshSnapshot {
+    let snapshot = hub.local_mod_snapshot();
+    let local_rows = build_local_rows_from_snapshot(&snapshot, &mods, loaded_guids);
+    let cur_installed = snapshot
+        .cur_installed
+        .iter()
+        .map(|(source, (version, enabled))| {
+            (
+                source.clone(),
+                super::cur::CurInstalled {
+                    version: version.clone(),
+                    enabled: *enabled,
+                },
+            )
+        })
+        .collect();
+    let mut nexus_rows = build_nexus_rows(metadata, &mods, language);
+    for row in &mut nexus_rows {
+        row.dependencies = hub.nexus_dependencies(&row.name);
+    }
+    let mut remote_all = remote_nexus_rows(&nexus_rows, &mods);
+    append_thunderstore(
+        &mut remote_all,
+        thunderstore_packages,
+        &snapshot.thunderstore_installed,
+        hub,
+        &mods,
+    );
+    ModRefreshSnapshot {
+        mods,
+        local_rows,
+        cur_installed,
+        nexus_rows,
+        remote_all,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RemoteWork {
-    Batch,
     CurPreview,
     StorePreview,
     StoreCleanup,
@@ -56,7 +123,6 @@ pub struct Ui {
     pub local_detail: Signal<Option<String>>,
     pub open_multiplayer_settings: Signal<bool>,
     pub open_services_settings: Signal<bool>,
-    pub nav_closed_group: Signal<&'static str>,
     pub zoom: Signal<u8>,
     pub notice: Signal<String>,
     pub hub: Arc<Mutex<Hub>>,
@@ -78,7 +144,6 @@ pub struct Ui {
     pub(crate) cur_installed: Signal<BTreeMap<String, super::cur::CurInstalled>>,
     pub cur_manual_files: Signal<BTreeMap<String, PathBuf>>,
     pub remote_all: Signal<Vec<RemoteRow>>,
-    pub announcement: Signal<Option<String>>,
     pub joint_cancel: Arc<std::sync::atomic::AtomicBool>,
     pub(crate) remote_busy: Signal<Option<RemoteWork>>,
     pub(super) launch_busy: Signal<bool>,
@@ -89,13 +154,11 @@ pub struct Ui {
     pub enable_preview: Signal<Option<cuprum_core::transactions::TransactionPlan>>,
     pub joint_preview: Signal<Option<Result<cuprum_core::transactions::TransactionPlan, String>>>,
     pub dependency_prompt: Signal<Option<DependencyPrompt>>,
-    pub update_busy: Signal<Option<String>>,
     pub toggle_busy: Signal<Option<String>>,
     pub bulk_busy: Signal<bool>,
     pub delete_prompt: Signal<Option<DeletePrompt>>,
     pub delete_busy: Signal<bool>,
     pub apply_running: Signal<bool>,
-    pub apply_cancel: Signal<bool>,
     pub apply_status: Signal<String>,
     pub task_open: Signal<bool>,
     pub task_focus: Signal<Option<&'static str>>,
@@ -105,20 +168,17 @@ pub struct Ui {
     pub(crate) report_details: Signal<Option<super::reports::Operation>>,
     pub downloads: Signal<Vec<DownloadTrack>>,
     pub batch_selection: Signal<BTreeSet<String>>,
-    pub batch_progress: Signal<Option<BatchProgress>>,
+    pub batch_queue: Signal<Vec<super::task_logs::BatchQueueItem>>,
+    pub batch_confirm_open: Signal<bool>,
+    pub pacman_modal_open: Signal<bool>,
+    pub task_logs: super::task_logs::TaskLogStore,
+    pub task_history: Signal<Vec<super::task_logs::TaskHistoryItem>>,
     pub bepinex: Signal<Option<BepInExStatus>>,
     pub bepinex_flavor: Signal<Flavor>,
     pub bepinex_busy: Signal<bool>,
     pub bepinex_pending: Signal<Option<BepInExInstall>>,
     pub bepinex_confirm: Signal<bool>,
     pub bepinex_status_text: Signal<String>,
-    pub metadata_synced: Signal<String>,
-    pub nexus_key_saved: Signal<bool>,
-    pub nexus_key_draft: Signal<String>,
-    pub nexus_key_check: Signal<String>,
-    pub github_token_saved: Signal<bool>,
-    pub github_token_draft: Signal<String>,
-    pub github_token_check: Signal<String>,
     pub store_draft: Signal<String>,
     pub store_error: Signal<String>,
     pub bridge: Signal<BridgeSnapshot>,
@@ -127,15 +187,26 @@ pub struct Ui {
     pub bridge_install_text: Signal<String>,
     pub mp: MultiplayerUi,
     pub profiles: ProfilesUi,
+    pub github: super::github::GithubUi,
     pub(crate) languages: super::localization::LocalizationUi,
     pub app_data: String,
+    pub game_icon: Signal<Option<String>>,
     pub setup: Setup,
+    pub window_focused: Signal<bool>,
+    refresh_mods_seq: Arc<AtomicU64>,
     owner: Owner,
 }
 
 impl Ui {
     pub fn new() -> Self {
         let mut hub = Hub::open();
+        let task_logs = super::task_logs::TaskLogStore::default();
+        {
+            let sink_store = task_logs.clone();
+            hub.logs().set_task_sink(Some(Arc::new(move |entry| {
+                sink_store.push(entry);
+            })));
+        }
         let setup_due = hub.settings().setup_due();
         if !setup_due && hub.settings().game_path.trim().is_empty() {
             hub.detect_game_folder();
@@ -158,52 +229,26 @@ impl Ui {
         apply_theme(Theme::selected(&settings.theme, custom_theme).palette(custom_theme));
         let zoom = settings.ui_scale;
         let mods = hub.scan_mods().unwrap_or_default();
-        let local_rows = build_local_rows(&hub, &mods, &BTreeSet::new());
-        let mut nexus_rows = build_nexus_rows(
+        let thunderstore_packages = hub.thunderstore_catalogue().cached().unwrap_or_default();
+        let initial_refresh = build_mod_refresh_from_mods(
+            &hub,
+            mods,
             hub.metadata(),
-            &mods,
-            &hub.legacy_github_targets(),
+            &thunderstore_packages,
+            &BTreeSet::new(),
             language,
         );
-        for row in &mut nexus_rows {
-            row.dependencies = hub.nexus_dependencies(&row.name);
-        }
+        let mods = initial_refresh.mods;
+        let local_rows = initial_refresh.local_rows;
+        let nexus_rows = initial_refresh.nexus_rows;
         let nexus_total = nexus_rows.len();
-        let thunderstore_packages = hub.thunderstore_catalogue().cached().unwrap_or_default();
-        let mut remote_all = remote_nexus_rows(&nexus_rows, &mods);
-        append_thunderstore(
-            &mut remote_all,
-            &thunderstore_packages,
-            &hub.thunderstore_installed(),
-            &hub,
-            &mods,
-        );
-        let metadata_synced = hub
-            .metadata_last_synced_label()
-            .unwrap_or_else(|| t!("common.never", locale = language));
-        let nexus_key_saved = hub.nexus_has_key();
-        let nexus_key_check = if nexus_key_saved {
-            t!("notice.saved_not_checked", locale = language)
-        } else {
-            t!("notice.no_key_saved", locale = language)
-        };
-        let github_token_saved = hub.github_token_saved();
-        let github_token_check = if github_token_saved {
-            t!("notice.saved_not_checked", locale = language)
-        } else {
-            t!("notice.no_token_saved", locale = language)
-        };
-        let announcement = hub
-            .hub_config_cached()
-            .config
-            .current_announcement
-            .map(|item| item.message);
+        let remote_all = initial_refresh.remote_all;
+        let cur_installed = initial_refresh.cur_installed;
         let app_data = hub.app_data().display().to_string();
         let store_draft = signal(settings.store_path.clone());
         let store_error = signal(String::new());
         let bepinex = hub.bepinex_status().ok();
         let bridge_install = hub.bridge_install_status().ok();
-        let cur_installed = super::cur::installed_map(&hub);
         let owner = Owner::current();
         let setup = Setup::new(&settings, setup_due);
         let notice = if let Some(warning) = theme_warning {
@@ -224,6 +269,7 @@ impl Ui {
             bridge_install_text: signal(String::new()),
             mp: MultiplayerUi::new(&hub),
             profiles: ProfilesUi::new(),
+            github: super::github::GithubUi::new(&hub),
             languages: super::localization::LocalizationUi::new(),
             catalogue_covers: super::covers::CatalogueCovers::new(hub.catalogue_covers()),
             hub: Arc::new(Mutex::new(hub)),
@@ -240,7 +286,6 @@ impl Ui {
             local_detail: signal(None),
             open_multiplayer_settings: signal(false),
             open_services_settings: signal(false),
-            nav_closed_group: signal(""),
             thunderstore_packages: signal(thunderstore_packages),
             thunderstore_refreshing: signal(false),
             thunderstore_error: signal(None),
@@ -249,7 +294,6 @@ impl Ui {
             cur_browser: super::cur::CurBrowser::new(),
             cur_installed: signal(cur_installed),
             cur_manual_files: signal(BTreeMap::new()),
-            announcement: signal(announcement),
             joint_cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             remote_busy: signal(None),
             launch_busy: signal(false),
@@ -260,13 +304,11 @@ impl Ui {
             enable_preview: signal(None),
             joint_preview: signal(None),
             dependency_prompt: signal(None::<DependencyPrompt>),
-            update_busy: signal(None::<String>),
             toggle_busy: signal(None::<String>),
             bulk_busy: signal(false),
             delete_prompt: signal(None::<DeletePrompt>),
             delete_busy: signal(false),
             apply_running: signal(false),
-            apply_cancel: signal(false),
             apply_status: signal(String::new()),
             task_open: signal(false),
             task_focus: signal(None),
@@ -276,24 +318,24 @@ impl Ui {
             report_details: signal(None),
             downloads: signal(Vec::new()),
             batch_selection: signal(BTreeSet::new()),
-            batch_progress: signal(None::<BatchProgress>),
+            batch_queue: signal(Vec::new()),
+            batch_confirm_open: signal(false),
+            pacman_modal_open: signal(false),
+            task_logs,
+            task_history: signal(Vec::new()),
             bepinex: signal(bepinex),
             bepinex_flavor: signal(Flavor::Lts),
             bepinex_busy: signal(false),
             bepinex_pending: signal_with(None::<BepInExInstall>, SignalEquals::Never),
             bepinex_confirm: signal(false),
             bepinex_status_text: signal(String::new()),
-            metadata_synced: signal(metadata_synced),
-            nexus_key_saved: signal(nexus_key_saved),
-            nexus_key_draft: signal(String::new()),
-            nexus_key_check: signal(nexus_key_check),
-            github_token_saved: signal(github_token_saved),
-            github_token_draft: signal(String::new()),
-            github_token_check: signal(github_token_check),
             store_draft,
             store_error,
             app_data,
+            game_icon: signal(None),
             setup,
+            window_focused: signal(true),
+            refresh_mods_seq: Arc::new(AtomicU64::new(0)),
             owner,
         }
     }
@@ -312,6 +354,10 @@ impl Ui {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    pub(crate) fn hub_snapshot(&self) -> cuprum_core::hub::HubContext {
+        self.hub().snapshot()
+    }
+
     pub fn start_background_tasks(&self) {
         self.warm_catalogue_covers();
         let needs_refresh = {
@@ -327,6 +373,31 @@ impl Ui {
         self.watch_bridge();
         self.watch_mp_control();
         self.refresh_bridge_install();
+        self.refresh_game_icon();
+    }
+
+    pub(crate) fn refresh_game_icon(&self) {
+        let game_path = self.settings.get_untracked().game_path;
+        let app_data = PathBuf::from(&self.app_data);
+        if game_path.trim().is_empty() {
+            self.game_icon.set(None);
+            return;
+        }
+        let target = self.game_icon;
+        let settings = self.settings;
+        let expected = game_path.clone();
+        self.spawn_worker(async move {
+            let resolved = blocking(move || {
+                cuprum_core::game_icon::resolve_game_icon(Path::new(&game_path), &app_data)
+                    .map(|path| path.display().to_string())
+            })
+            .await
+            .ok()
+            .flatten();
+            if settings.get_untracked().game_path == expected {
+                target.set(resolved);
+            }
+        });
     }
 
     pub fn open_cur_sources_settings(&self) {
@@ -345,38 +416,99 @@ impl Ui {
         }
     }
 
+    pub(super) fn loaded_guids(&self) -> BTreeSet<String> {
+        self.bridge
+            .get()
+            .status
+            .session
+            .map(|session| session.mods.into_iter().map(|entry| entry.guid).collect())
+            .unwrap_or_default()
+    }
+
     pub fn refresh_mods(&self) {
-        let (result, metadata) = {
-            let hub = self.hub();
-            (hub.scan_mods(), hub.metadata().to_vec())
-        };
-        match result {
-            Ok(mods) => {
-                let count = mods.len();
-                self.apply_scanned_mods(mods, &metadata);
-                self.notice.set(t!("notice.scanned", count = count));
+        self.refresh_mods_async(true);
+    }
+
+    pub(crate) fn refresh_mods_quiet(&self) {
+        self.refresh_mods_async(false);
+    }
+
+    fn refresh_mods_async(&self, announce: bool) {
+        let seq = self.refresh_mods_seq.fetch_add(1, Ordering::AcqRel) + 1;
+        let ctx = self.hub_snapshot();
+        let ts_packages = self.thunderstore_packages.get();
+        let loaded = self.loaded_guids();
+        let language = i18n::current_locale();
+        let ui = self.clone();
+        self.spawn_worker(async move {
+            let result = blocking(move || {
+                compute_mod_refresh(&ctx, &ts_packages, &loaded, language.as_str())
+            })
+            .await;
+            if ui.refresh_mods_seq.load(Ordering::Acquire) != seq {
+                return;
             }
-            Err(error) => self.notice.set(t!("notice.scan_failed", error = error)),
+            match result {
+                Ok(Ok(snapshot)) => {
+                    let count = snapshot.mods.len();
+                    ui.apply_mod_refresh(snapshot);
+                    if announce {
+                        ui.notice.set(t!("notice.scanned", count = count));
+                    }
+                }
+                Ok(Err(error)) => ui.notice.set(t!("notice.scan_failed", error = error)),
+                Err(error) => ui.notice.set(t!("notice.scan_failed", error = error)),
+            }
+        });
+    }
+
+    pub(super) fn apply_mod_refresh(&self, snapshot: ModRefreshSnapshot) {
+        self.refresh_mods_seq.fetch_add(1, Ordering::AcqRel);
+        let valid: BTreeSet<String> = snapshot
+            .local_rows
+            .iter()
+            .filter(|r| r.selectable())
+            .map(|row| row.focus_key())
+            .collect();
+        let selection = self.batch_selection.get();
+        let pruned = super::mods::prune_selection(&selection, &valid);
+        if pruned != selection {
+            self.batch_selection.set(pruned);
         }
+        let total = snapshot.nexus_rows.len();
+        self.mods.set(snapshot.mods);
+        self.local_rows.set(snapshot.local_rows);
+        self.cur_installed.set(snapshot.cur_installed);
+        self.nexus_rows.set(snapshot.nexus_rows);
+        self.nexus_total.set(total);
+        self.remote_all.set(snapshot.remote_all);
+        self.refresh_bridge_install();
     }
 
     pub(super) fn apply_scanned_mods(&self, mods: Vec<InstalledMod>, metadata: &[MetadataMod]) {
-        self.mods.set(mods);
-        self.rebuild_nexus(metadata);
-        self.rebuild_local_rows();
-        self.refresh_bridge_install();
+        let ts_packages = self.thunderstore_packages.get();
+        let loaded = self.loaded_guids();
+        let language = i18n::current_locale();
+        let snapshot = {
+            let hub = self.hub();
+            build_mod_refresh_from_mods(
+                &hub,
+                mods,
+                metadata,
+                &ts_packages,
+                &loaded,
+                language.as_str(),
+            )
+        };
+        self.refresh_mods_seq.fetch_add(1, Ordering::AcqRel);
+        self.apply_mod_refresh(snapshot);
     }
 
     pub(super) fn rebuild_nexus(&self, metadata: &[MetadataMod]) {
         let mods = self.mods.get();
         let (rows, remote) = {
             let hub = self.hub();
-            let mut rows = build_nexus_rows(
-                metadata,
-                &mods,
-                &hub.legacy_github_targets(),
-                i18n::current_locale().as_str(),
-            );
+            let mut rows = build_nexus_rows(metadata, &mods, i18n::current_locale().as_str());
             for row in &mut rows {
                 row.dependencies = hub.nexus_dependencies(&row.name);
             }
@@ -397,14 +529,23 @@ impl Ui {
     }
 
     pub(crate) fn save_setup_game(&self, draft: &str) -> Result<(), String> {
-        if draft.trim().is_empty() {
-            return Ok(());
-        }
+        let trimmed = draft.trim();
         let saved = {
             let mut hub = self.hub();
-            hub.set_game_folder(Path::new(draft.trim()))
-                .map(|_| hub.settings().clone())
-                .map_err(|error| error.to_string())
+            if trimmed.is_empty() {
+                if hub.settings().game_path.trim().is_empty() {
+                    return Ok(());
+                }
+                let mut settings = hub.settings().clone();
+                settings.game_path.clear();
+                hub.save_settings(&settings)
+                    .map(|()| hub.settings().clone())
+                    .map_err(|error| error.to_string())
+            } else {
+                hub.set_game_folder(Path::new(trimmed))
+                    .map(|_| hub.settings().clone())
+                    .map_err(|error| error.to_string())
+            }
         };
         match saved {
             Ok(settings) => {
@@ -414,6 +555,7 @@ impl Ui {
                 self.refresh_mods();
                 self.refresh_bepinex();
                 self.refresh_bridge_install();
+                self.refresh_game_icon();
                 Ok(())
             }
             Err(error) => {
@@ -421,6 +563,31 @@ impl Ui {
                 Err(error)
             }
         }
+    }
+
+    pub(crate) fn browse_game_folder(&self) {
+        let ui = self.clone();
+        let picked = file_dialog().open_folder();
+        self.spawn_worker(async move {
+            match picked.await {
+                Ok(Some(path)) => {
+                    let text = path.display().to_string();
+                    match ui.save_setup_game(&text) {
+                        Ok(()) => {
+                            let saved = ui.settings.get().game_path;
+                            ui.notice.set(t!("wizard.game.detected", path = saved));
+                        }
+                        Err(error) => ui
+                            .notice
+                            .set(t!("notice.save_settings_failed", error = error)),
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => ui
+                    .notice
+                    .set(t!("wizard.game.dialog_unavailable", error = error)),
+            }
+        });
     }
 
     pub(crate) fn detect_setup_game(&self) -> Option<String> {
@@ -431,6 +598,7 @@ impl Ui {
         self.refresh_mods();
         self.refresh_bepinex();
         self.refresh_bridge_install();
+        self.refresh_game_icon();
         Some(path)
     }
 
@@ -522,7 +690,6 @@ impl Ui {
         } else {
             i18n::FOLLOW_SYSTEM
         };
-        i18n::set_language(code);
         let saved = {
             let mut hub = self.hub();
             let mut settings = hub.settings().clone();
@@ -533,15 +700,15 @@ impl Ui {
         };
         match saved {
             Ok(settings) => {
+                i18n::set_language(code);
                 self.clear_task_failure("task.issue_settings");
                 self.settings.set(settings);
-                self.rebuild_local_rows();
                 // Resolve cached labels after NSH has applied the language,
                 // including when the user switches back to the system language.
                 let ui = self.clone();
                 self.owner.run(|| {
                     after_answer(move || {
-                        ui.reset_credential_checks();
+                        ui.rebuild_local_rows();
                         ui.rebuild_remote();
                         let language = ui.settings.with(|s| i18n::language_label(&s.language));
                         ui.notice
@@ -551,29 +718,37 @@ impl Ui {
             }
             Err(error) => {
                 self.task_failed_with("task.issue_settings", "task.reason_io");
-                let notice = self.notice;
-                self.owner.run(|| {
-                    after_answer(move || {
-                        notice.set(t!("notice.save_language_failed", error = error));
-                    })
-                });
+                self.notice
+                    .set(t!("notice.save_language_failed", error = error));
             }
         }
     }
 
-    fn reset_credential_checks(&self) {
-        let key_saved = self.nexus_key_saved.get();
-        self.nexus_key_check.set(if key_saved {
-            t!("notice.saved_not_checked")
-        } else {
-            t!("notice.no_key_saved")
-        });
-        let token_saved = self.github_token_saved.get();
-        self.github_token_check.set(if token_saved {
-            t!("notice.saved_not_checked")
-        } else {
-            t!("notice.no_token_saved")
-        });
+    pub(crate) fn has_task_errors(&self) -> bool {
+        !self.task_failures.with(BTreeMap::is_empty) || !self.reports.with(BTreeMap::is_empty)
+    }
+
+    pub(crate) fn set_home_code_rain(&self, enabled: bool) {
+        let saved = {
+            let mut hub = self.hub();
+            let mut settings = hub.settings().clone();
+            if settings.home_code_rain == enabled {
+                return;
+            }
+            settings.home_code_rain = enabled;
+            hub.save_settings(&settings).map(|()| settings)
+        };
+        match saved {
+            Ok(settings) => {
+                self.clear_task_failure("task.issue_settings");
+                self.settings.set(settings);
+            }
+            Err(error) => {
+                self.task_failed_with("task.issue_settings", "task.reason_io");
+                self.notice
+                    .set(t!("notice.save_settings_failed", error = error.to_string()));
+            }
+        }
     }
 
     pub(crate) fn set_theme(&self, theme: Theme) {

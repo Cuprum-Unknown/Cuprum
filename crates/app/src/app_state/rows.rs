@@ -1,12 +1,10 @@
 //! Row models and the pure functions that build them from hub data.
 
-use cuprum_core::hub::Hub;
 use cuprum_core::metadata::MetadataMod;
 use cuprum_core::mods::{InstalledMod, ModStatus};
 use cuprum_core::source_choice::mod_key;
 use nsh_core::prelude::*;
 use std::collections::BTreeSet;
-use std::path::PathBuf;
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct NexusModRow {
@@ -24,7 +22,6 @@ pub struct NexusModRow {
     pub page_url: Option<String>,
     pub adult: bool,
     pub has_page: bool,
-    pub download_id: Option<String>,
     pub status: Option<ModStatus>,
     pub installed_version: Option<String>,
 }
@@ -66,10 +63,6 @@ impl LocalModRow {
             .is_some_and(|target| target.selectable())
     }
 
-    pub fn can_batch_update(&self) -> bool {
-        self.selectable() && self.item.thunderstore_package.is_none() && self.can_update()
-    }
-
     pub fn can_update(&self) -> bool {
         if self.target.is_none() || self.item.disabled || self.legacy_github {
             return false;
@@ -81,37 +74,32 @@ impl LocalModRow {
     }
 }
 
-pub(super) fn build_local_rows(
-    hub: &Hub,
+pub(super) fn build_local_rows_from_snapshot(
+    snapshot: &cuprum_core::hub::LocalModSnapshot,
     mods: &[InstalledMod],
     loaded_guids: &BTreeSet<String>,
 ) -> Vec<LocalModRow> {
-    let legacy_targets = hub.legacy_github_targets();
-    let targets = hub.local_targets();
     mods.iter()
-        .zip(hub.managed_mod_status(mods))
-        .map(|(item, managed)| {
+        .map(|item| {
+            let managed = snapshot.managed_paths.contains(&item.source_path);
             let key = source_key(item);
-            let legacy_github = legacy_targets.contains(&item.source_path);
+            let legacy_github = snapshot.legacy_github_paths.contains(&item.source_path);
             let loaded = item
                 .guid
                 .as_deref()
                 .is_some_and(|guid| loaded_guids.contains(guid));
-            let target = targets.get(&item.source_path).cloned();
+            let target = snapshot.targets.get(&item.source_path).cloned();
             LocalModRow {
-                target,
                 key: format!(
                     "{key}|{}|{managed}|{loaded}|{legacy_github}|{:?}|{:?}|{:?}",
                     item.row_key(),
-                    targets.get(&item.source_path).map(|t| (
-                        t.name(),
-                        t.version(),
-                        t.source(),
-                        t.enabled()
-                    )),
+                    target
+                        .as_ref()
+                        .map(|t| (t.name(), t.version(), t.source(), t.enabled())),
                     item.missing_dependencies,
                     item.incompatible_with,
                 ),
+                target,
                 item: item.clone(),
                 managed,
                 legacy_github,
@@ -140,7 +128,6 @@ pub(super) fn dll_stems(item: &InstalledMod) -> Vec<&str> {
 pub(super) fn build_nexus_rows(
     metadata: &[MetadataMod],
     mods: &[InstalledMod],
-    legacy_targets: &[PathBuf],
     language: &str,
 ) -> Vec<NexusModRow> {
     metadata
@@ -179,19 +166,6 @@ pub(super) fn build_nexus_rows(
                 },
                 adult: entry.is_adult_content(),
                 has_page: entry.nexus_download_page_url().is_some(),
-                download_id: (!installed
-                    .is_some_and(|item| legacy_targets.contains(&item.source_path)))
-                .then(|| {
-                    entry
-                        .id
-                        .strip_prefix("nexus-")
-                        .unwrap_or(&entry.id)
-                        .parse::<u64>()
-                        .ok()
-                        .filter(|id| *id > 0)
-                        .map(|id| id.to_string())
-                })
-                .flatten(),
                 status: installed.map(|installed| {
                     if installed.thunderstore_package.is_some() && !installed.disabled {
                         ModStatus::Unknown

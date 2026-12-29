@@ -16,6 +16,20 @@
 - 0.2.0-pre.4 重点验证 CUR 主从分栏工作区、游戏翻译与关于页重设、切档运行目录复用与历史 `BepInEx/core` 清理、全结构翻译覆盖率检测、CUR 下载 DNS 固定与依赖例外求解修复。发布说明见[中文](releases/v0.2.0-pre.4.zh-CN.md)和[英文](releases/v0.2.0-pre.4.en.md)；实机验收见[验证指南](TEST-PLAN.md)。
 - 0.2.0 正式版目标日期为 2027-01-01。跟踪 [cupkg](https://github.com/Cuprum-Unknown/Cuprum/issues/1) 和[翻译管理](https://github.com/Cuprum-Unknown/Cuprum/issues/2)。
 
+### Hub 只读快照与无锁后台网络/部署（已实现）
+
+- 现状：`crates/app` 多个后台下载与联网 worker 在整个 HTTP/解包/部署期间持有 `Arc<Mutex<Hub>>`，导致下载期间界面点击切主题、切语言、保存设置、打开链接等同步 `self.hub()` 操作冻结 UI 线程。
+- 改法：`Hub` 提供微秒级只读快照 `Hub::snapshot(&self) -> HubContext`（`Arc` 共享 `Logs`/`Catalogs`/`SourceManifest`/`MetadataMod` 与克隆 `Settings`/`Store`/`Network`/`Nexus`，且通过只读 `Deref<Target = Hub>` 在编译期禁止快照调用 `&mut Hub`）；元数据刷新拆为锁外 `fetch_metadata(&self)` 与短持锁 `commit_metadata(&mut self)`；UI 后台网络/下载/部署 worker 统一改为先取快照放锁再执行。
+- 影响：消除下载和联网期间的 UI 冻结，不引入额外互斥锁或死锁风险，不改变 `deployment_lock()` 文件锁、确认复核或既有公开接口。
+- 替代：换用 `RwLock<Hub>` 会在长读锁期间阻塞 UI 写锁，拆分多把细粒度锁风险过高且易引入锁顺序问题，均不采用。
+
+### 移除个人 Nexus API 直连并接入 GitHub Gist 档案云备份（已批准，0.2.0）
+
+- 现状：公开版本依赖用户粘贴个人 Nexus API Key 直连下载不符合 Nexus API 可接受使用政策；同时档案换机或重装只能手动导出 `.cupkg` 文件。
+- 改法：① 移除 `api.nexusmods.com` 个人 Key 存取/校验、直连下载与 Nexus 批量直连队列，保留只读社区目录浏览、普通浏览器打开 Nexus 下载页（`?tab=files`）和本地归档导入；② 在 `crates/core` 新增基于现有 `Network` 与本机 AES-256-GCM 封装的 GitHub OAuth Device Flow（仅申请最小 `gist` 权限、无 client secret）与私密 Secret Gist 备份服务，将每个档案导出为纯 JSON `.cupkg` 清单存入单份私密 Gist（绝不上传二进制模组与本机路径），恢复时下载清单并直接进入既有 `.cupkg` 导入预览与在线补齐流程。
+- 影响：0.2.0 在 Nexus 侧零合规风险；档案支持显式云备份、列出、恢复与删除，零新增外部依赖，复用全套 `.cupkg` 与 Profile v2 校验边界。
+- 替代：维持个人 Nexus API Key 不合规；申请 Nexus OAuth 排期与审批成本高，延后另议；用私有 Git 仓库做备份需申请过宽的 `repo` 权限，不采用。
+
 ## 档案 v2 增量启停（已实现，待实机验收）
 
 - 改动前，一个 9 字节测试插件切换状态也会重新部署其余 32 个包、加载器和配置。仅优化校验后，耗时仍随全部模组体积增长。
@@ -145,6 +159,13 @@
 - 共享 Store、摘要、路径校验及冲突检查。DLL、GUID 与 BepInEx 依赖由模组校验，翻译仅接受本地 JSON，不部署到 Plugins。
 - v1 继续按原格式读写模组。P2 只验证翻译载荷的暂存、校验和入库，等确认原生加载规则后再评审游戏写入和混合包格式。
 - 沿用[超集设计原则](../AGENTS.md#架构与格式)，旧格式在边界转换，不为每一代建立平行模型。当前不引入第二套格式或部署流程。
+
+### Cuprum UNI-HEALTH 1-bit 像素终端风 UI、任务流与联机重构（已批准）
+
+- 现状：当前桌面界面保留 5 套主题（含浅色 Patina），侧栏存在折叠父节点与行间横线，模组档案页有通栏维护按钮与常驻创建区，单包安装需跨区去任务抽屉二次确认，任务中心无核心任务日志旁路，EasyTier 成员表缺少直连/中继与延迟遥测。
+- 改法：① 主题收敛为 `Console`（纯黑 `#000000` + 纯白硬框 + `#FF690B` 信号橙 + 临床绿 `#52D16B` / 冷青 `#38BDF8` / 危急红 `#FF3030`）与护眼 `One Dark`，保留 `Theme.toml` 覆盖，历史 `"copper"`/`"patina"`/`"tokyonight"`/`"light"` 静默回退到 `Console`；② 控件去平滑动效（保留原生平滑滚动）、硬反色、外焦框、离散方块进度条、4–8 FPS 步进加载与 `16×16` 1-bit 像素图标，主页支持 NSH 原生 WGSL `Code rain` 动态背景（切页/失焦/`reduced-motion` 自动暂停，设置页可关）；③ 侧栏扁平分组 + 低频项沉底 + 底部启动坞与紧凑终端状态条；模组档案页单行工具栏 + `维护` 菜单 + 按需新建栏 + 行内 `···` 菜单；④ 扩展 `crates/core/src/easytier/status.rs` 解析通道类型与延迟，联机页按闲置/联机态互斥切换并把权限警示收束为顶部条件条（维持 R10 不自提权）；⑤ 在 `crates/core/src/logs.rs` 增加零依赖只读任务日志旁路（`thread_local!` 任务标签），任务中心支持取消/重试/脱敏诊断复制，无冲突白名单单包直达执行、批量勾选与高风险操作原地弹出 `pacman` 风格事务确认单。
+- 影响：显著强化《未知伤亡》终端辨识度、降低日常操作摩擦与可访问性风险；零新增外部 crate 依赖；`crates/core` 仍完全独立于 UI，不突破既有破坏性确认与 R10 安全边界。
+- 替代：引入 `tracing`/`tracing-subscriber` 改造日志链需增依赖并重写大量 `core` 日志调用，本轮不采用；跳过卸载/切档确认会破坏安全边界，改用原地 `Enter` 确认单兼顾效率与安全。
 
 ## 待审提案
 

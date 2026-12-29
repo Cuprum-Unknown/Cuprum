@@ -36,11 +36,43 @@ pub fn scan(
     ignored_dependencies: &[String],
 ) -> Result<Vec<InstalledMod>, ModsError> {
     let entries = mod_entries(plugins)?;
-
-    let mut mods = entries
-        .iter()
-        .filter_map(|path| build_mod(path, metadata))
-        .collect::<Vec<_>>();
+    let workers = if entries.len() >= 4 {
+        std::thread::available_parallelism()
+            .map(|count| count.get())
+            .unwrap_or(1)
+            .clamp(1, 8)
+            .min(entries.len())
+    } else {
+        1
+    };
+    let mut mods = if workers <= 1 {
+        entries
+            .iter()
+            .filter_map(|path| build_mod(path, metadata))
+            .collect::<Vec<_>>()
+    } else {
+        let chunk_size = entries.len().div_ceil(workers);
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = entries
+                .chunks(chunk_size)
+                .map(|chunk| {
+                    scope.spawn(move || {
+                        chunk
+                            .iter()
+                            .filter_map(|path| build_mod(path, metadata))
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            let mut out = Vec::with_capacity(entries.len());
+            for handle in handles {
+                if let Ok(part) = handle.join() {
+                    out.extend(part);
+                }
+            }
+            out
+        })
+    };
     annotate(&mut mods, catalogs, ignored_dependencies);
     Ok(mods)
 }

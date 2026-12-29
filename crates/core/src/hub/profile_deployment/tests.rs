@@ -56,7 +56,7 @@ impl Drop for Fixture {
 
 #[test]
 fn single_toggle_is_reflected_in_the_next_scan() {
-    let mut fixture = Fixture::new();
+    let fixture = Fixture::new();
     let target = fixture.plugins.join("target.dll");
     let unrelated = fixture.plugins.join("unrelated.dll");
     let item = mods::build_mod(&target, &[]).unwrap();
@@ -84,7 +84,7 @@ fn single_toggle_is_reflected_in_the_next_scan() {
 
 #[test]
 fn single_toggle_rejects_a_modified_target_and_preserves_the_profile() {
-    let mut fixture = Fixture::new();
+    let fixture = Fixture::new();
     let target = fixture.plugins.join("target.dll");
     let item = mods::build_mod(&target, &[]).unwrap();
     let _ = crate::links::remove_file(&target);
@@ -98,7 +98,7 @@ fn single_toggle_rejects_a_modified_target_and_preserves_the_profile() {
 
 #[test]
 fn unmanaged_entries_do_not_block_uninstalling_a_profile_mod() {
-    let mut fixture = Fixture::new();
+    let fixture = Fixture::new();
     fs::create_dir_all(fixture.plugins.join("Together")).unwrap();
     fs::write(
         fixture.plugins.join("Together").join("settings.json"),
@@ -122,7 +122,7 @@ fn unmanaged_entries_do_not_block_uninstalling_a_profile_mod() {
 
 #[test]
 fn unmanaged_entries_do_not_block_a_toggle() {
-    let mut fixture = Fixture::new();
+    let fixture = Fixture::new();
     let target = fixture.plugins.join("target.dll");
     let item = mods::build_mod(&target, &[]).unwrap();
     assert_eq!(fixture.hub.set_mod_enabled(&item, false).unwrap(), 1);
@@ -142,7 +142,7 @@ fn unmanaged_entries_do_not_block_a_toggle() {
 
 #[test]
 fn a_new_unmanaged_file_blocks_reenabling_a_profile_mod() {
-    let mut fixture = Fixture::new();
+    let fixture = Fixture::new();
     let target = fixture.plugins.join("target.dll");
     let item = mods::build_mod(&target, &[]).unwrap();
     assert_eq!(fixture.hub.set_mod_enabled(&item, false).unwrap(), 1);
@@ -157,7 +157,7 @@ fn a_new_unmanaged_file_blocks_reenabling_a_profile_mod() {
 
 #[test]
 fn unchanged_toggles_keep_the_runtime_and_its_data() {
-    let mut fixture = Fixture::new();
+    let fixture = Fixture::new();
     let plugins = fixture.plugins.clone();
     let item = mods::build_mod(&plugins.join("target.dll"), &[]).unwrap();
     fs::write(plugins.join("runtime.json"), b"data").unwrap();
@@ -175,7 +175,7 @@ fn unchanged_toggles_keep_the_runtime_and_its_data() {
 
 #[test]
 fn toggling_defers_retained_store_content_verification_until_full_build() {
-    let mut fixture = Fixture::new();
+    let fixture = Fixture::new();
     let target = fixture.plugins.join("target.dll");
     let item = mods::build_mod(&target, &[]).unwrap();
     let payload = fixture.hub.store().resolve("unrelated", "1.0.0").unwrap();

@@ -203,6 +203,55 @@ impl Network {
         self.send(request, url, max_bytes)
     }
 
+    pub fn post_json_with_headers(
+        &self,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: &[u8],
+        max_bytes: u64,
+    ) -> Result<Vec<u8>, NetworkError> {
+        let url = validate_url(url)?;
+        let request = apply_headers(self.client.post(url.clone()), headers)?
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(body.to_vec());
+        self.send_mutation(request, url, max_bytes, &[200, 201])
+    }
+
+    pub fn patch_json_with_headers(
+        &self,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: &[u8],
+        max_bytes: u64,
+    ) -> Result<Vec<u8>, NetworkError> {
+        let url = validate_url(url)?;
+        let request = apply_headers(self.client.patch(url.clone()), headers)?
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(body.to_vec());
+        self.send_mutation(request, url, max_bytes, &[200])
+    }
+
+    fn send_mutation(
+        &self,
+        request: RequestBuilder,
+        url: Url,
+        max_bytes: u64,
+        ok_statuses: &[u16],
+    ) -> Result<Vec<u8>, NetworkError> {
+        let response = request
+            .send()
+            .map_err(|error| NetworkError::Request(Box::new(error)))?;
+        let status = response.status().as_u16();
+        if !ok_statuses.contains(&status) {
+            return Err(NetworkError::HttpStatus {
+                url: url.to_string(),
+                status,
+            });
+        }
+        reject_oversized(&response, max_bytes, &url)?;
+        read_limited(response, max_bytes, &url)
+    }
+
     fn send(
         &self,
         request: RequestBuilder,
@@ -240,16 +289,6 @@ impl Network {
         max_bytes: u64,
     ) -> Result<u64, NetworkError> {
         self.download_with_progress(url, destination, max_bytes, &mut |_| {})
-    }
-
-    pub fn download_with_timeout(
-        &self,
-        url: &str,
-        destination: &Path,
-        max_bytes: u64,
-        timeout: Duration,
-    ) -> Result<u64, NetworkError> {
-        self.download_with_timeout_progress(url, destination, max_bytes, timeout, &mut |_| {})
     }
 
     pub fn download_with_progress(
@@ -834,7 +873,7 @@ mod tests {
         let destination = directory.join("archive.zip");
         let network = Network::new().unwrap();
         let error = network
-            .download_with_timeout("http://example.com/a", &destination, 1024, REQUEST_TIMEOUT)
+            .download("http://example.com/a", &destination, 1024)
             .unwrap_err();
         assert!(matches!(error, NetworkError::InsecureUrl(_)));
         assert!(!destination.exists());

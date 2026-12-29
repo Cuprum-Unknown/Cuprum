@@ -18,6 +18,11 @@ pub(super) fn appearance(ui: &Ui) -> View {
         .child(panel(&z, move || t!("settings.theme"), theme_choices(ui)))
         .child(panel(
             &z,
+            move || t!("settings.home_background"),
+            home_background_toggle(ui),
+        ))
+        .child(panel(
+            &z,
             move || t!("settings.interface_scale"),
             section(&z)
                 .child(
@@ -59,6 +64,40 @@ fn theme_choices(ui: &Ui) -> View {
         ));
     }
     section(&z).child(choices)
+}
+
+fn home_background_toggle(ui: &Ui) -> View {
+    let z = ui.zoom;
+    let settings = ui.settings;
+    let on_ui = ui.clone();
+    let off_ui = ui.clone();
+    section(&z)
+        .child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .gap(scaled(&z, 6.0))
+                .child(styled_choice(
+                    ChoiceStyle::Setting,
+                    &z,
+                    move || t!("settings.home_code_rain_on"),
+                    move || settings.get().home_code_rain,
+                    move || on_ui.set_home_code_rain(true),
+                ))
+                .child(styled_choice(
+                    ChoiceStyle::Setting,
+                    &z,
+                    move || t!("settings.home_code_rain_off"),
+                    move || !settings.get().home_code_rain,
+                    move || off_ui.set_home_code_rain(false),
+                )),
+        )
+        .child(pix(
+            move || t!("settings.home_code_rain_note"),
+            11.0,
+            TEXT_MUTED,
+            &z,
+        ))
 }
 
 pub(crate) fn zoom_button(ui: &Ui, level: u8) -> Text {

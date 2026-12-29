@@ -62,7 +62,7 @@ impl Hub {
     }
 
     pub fn apply_confirmed_profile(
-        &mut self,
+        &self,
         name: &str,
         confirmed: &[ApplyOp],
     ) -> Result<ApplyReport, HubError> {

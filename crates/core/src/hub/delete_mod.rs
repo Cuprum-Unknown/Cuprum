@@ -35,12 +35,12 @@ struct DeleteSnapshot {
 }
 
 impl Hub {
-    pub fn delete_mod(&mut self, item: &InstalledMod) -> Result<usize, HubError> {
+    pub fn delete_mod(&self, item: &InstalledMod) -> Result<usize, HubError> {
         self.remove_local(std::slice::from_ref(&item.source_path), None, None)
     }
 
     pub fn delete_mod_with_drift(
-        &mut self,
+        &self,
         item: &InstalledMod,
         confirmation: &DeleteDrift,
     ) -> Result<usize, HubError> {
@@ -52,7 +52,7 @@ impl Hub {
     }
 
     pub fn delete_selected_mods(
-        &mut self,
+        &self,
         selected: &[LocalTarget],
         confirmation: Option<&DeleteDrift>,
     ) -> Result<usize, HubError> {
@@ -165,14 +165,18 @@ impl Hub {
             Some(&before.runtime),
         )?;
         self.validate_runtime_payload(&staged.plugins())?;
-        let recheck = || {
-            let current = self
-                .delete_snapshot(&before.paths)
-                .map_err(|error| match error {
-                    HubError::Profile(error) => error,
-                    _ => ProfileError::PlanChanged,
-                })?;
-            if current != *before {
+        let recheck = || -> Result<(), ProfileError> {
+            let launch = catalog
+                .selected_launch(installation)?
+                .ok_or(ProfileError::PlanChanged)?;
+            if launch != before.launch {
+                return Err(ProfileError::PlanChanged);
+            }
+            let (runtime, generation, profile) = catalog.snapshot_for_launch(&launch, false)?;
+            if runtime != before.runtime
+                || generation != before.generation
+                || profile != before.profile
+            {
                 return Err(ProfileError::PlanChanged);
             }
             Ok(())
