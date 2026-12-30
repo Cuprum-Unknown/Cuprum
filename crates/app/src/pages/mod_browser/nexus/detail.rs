@@ -5,7 +5,7 @@ use super::cards::{CoverSize, copy_link, cover, state_color};
 use super::markup::description;
 use crate::app_state::{NexusModRow, Ui};
 use crate::components::{
-    PIXEL_FONT, action_menu, action_menu_item, button, pix, pix_c, primary_button, scaled,
+    action_menu, action_menu_item, body_font_family, button, pix, pix_c, primary_button, scaled,
 };
 use crate::palette::*;
 use nsh_base::text_view;
@@ -197,7 +197,7 @@ fn body(ui: &Ui, row: ReadSignal<NexusModRow>, wide: Memo<bool>) -> View {
                     })
                 })
                 .selectable(true)
-                .font_family(PIXEL_FONT.family)
+                .font_family(body_font_family())
                 .text_size(scaled(&z, 12.0))
                 .line_height(scaled(&z, 19.0))
                 .text_color(theme_color(TEXT))
@@ -249,7 +249,7 @@ fn body(ui: &Ui, row: ReadSignal<NexusModRow>, wide: Memo<bool>) -> View {
                                     })
                                 })
                                 .selectable(true)
-                                .font_family(PIXEL_FONT.family)
+                                .font_family(body_font_family())
                                 .text_size(scaled(&z, 11.0))
                                 .text_color(theme_color(TEXT_MUTED))
                         },

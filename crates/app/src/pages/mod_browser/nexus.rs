@@ -273,7 +273,7 @@ fn catalogue_list(ui: &Ui, controls: Controls) -> View {
             catalogue_columns(width.get(), z.get())
         }
     });
-    effect(move || browse.detail.columns.set(columns.get()));
+    effect(move || browse.detail.set_columns(columns.get()));
     let covers = ui.clone();
     let page = ui.page;
     let refreshing = ui.nexus_refreshing;

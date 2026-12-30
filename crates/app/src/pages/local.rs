@@ -173,11 +173,10 @@ fn import_button(z: &Signal<u8>, ui: &Ui) -> impl IntoElement + use<> {
     let z = *z;
     let keys = Keyboard::get();
     let busy = ui.local_import_busy;
-    let watching = signal(false);
+    let watching = stored(false);
     let trigger = element_ref();
     effect(move || {
-        if watching.get() && !busy.get() {
-            watching.set(false);
+        if !busy.get() && watching.replace(false) {
             spawn(async move {
                 next_frame().await;
                 if keys.can_restore_local() {
@@ -202,7 +201,7 @@ fn import_button(z: &Signal<u8>, ui: &Ui) -> impl IntoElement + use<> {
                 true,
                 move || {
                     import.pick_local_mod();
-                    watching.set(busy.get_untracked());
+                    watching.with(|w| *w = busy.get_untracked());
                 },
             )
             .element_ref(&trigger)

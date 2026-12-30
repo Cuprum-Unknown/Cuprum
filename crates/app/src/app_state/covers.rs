@@ -2,19 +2,26 @@
 use super::{CATALOGUE_PAGE_SIZE, Ui};
 use cuprum_core::metadata::CoverCache;
 use nsh_core::prelude::*;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::rc::Rc;
 use std::sync::Arc;
 
 const PARALLEL: usize = 4;
 const PRELOAD: usize = 8;
 
+#[derive(Default)]
+struct CoverWork {
+    pending: VecDeque<String>,
+    busy: bool,
+    revision: u64,
+}
+
 #[derive(Clone)]
 pub(super) struct CatalogueCovers {
     cache: Option<Arc<CoverCache>>,
     paths: Signal<BTreeMap<String, String>>,
-    pending: Signal<VecDeque<String>>,
-    busy: Signal<bool>,
-    revision: Signal<u64>,
+    work: Rc<RefCell<CoverWork>>,
 }
 
 impl CatalogueCovers {
@@ -22,9 +29,7 @@ impl CatalogueCovers {
         Self {
             cache: cache.map(Arc::new),
             paths: signal(BTreeMap::new()),
-            pending: signal(VecDeque::new()),
-            busy: signal(false),
-            revision: signal(0),
+            work: Rc::new(RefCell::new(CoverWork::default())),
         }
     }
 
@@ -110,9 +115,12 @@ impl Ui {
             return;
         };
         let page = self.page;
-        let revision = covers.revision.get_untracked().wrapping_add(1);
-        covers.revision.set(revision);
-        covers.pending.set(VecDeque::new());
+        let revision = {
+            let mut work = covers.work.borrow_mut();
+            work.revision = work.revision.wrapping_add(1);
+            work.pending.clear();
+            work.revision
+        };
         let urls = covers.paths.with_untracked(|paths| missing(paths, sources));
         if urls.is_empty() {
             return;
@@ -129,26 +137,30 @@ impl Ui {
             };
             covers.publish(hits);
             if !download
-                || covers.revision.get_untracked() != revision
+                || covers.work.borrow().revision != revision
                 || page.get_untracked() != crate::shell::nav::BROWSE
             {
                 return;
             }
-            covers.pending.set(
-                covers
+            {
+                let mut work = covers.work.borrow_mut();
+                work.pending = covers
                     .paths
                     .with_untracked(|paths| missing(paths, urls))
-                    .into(),
-            );
-            if covers.busy.get_untracked() {
-                return;
+                    .into();
+                if work.busy {
+                    return;
+                }
+                work.busy = true;
             }
-            covers.busy.set(true);
             while page.get_untracked() == crate::shell::nav::BROWSE {
                 let mut batch = Vec::new();
-                covers.pending.update(|queue| {
+                {
+                    let mut work = covers.work.borrow_mut();
                     while batch.len() < PARALLEL {
-                        let Some(url) = queue.pop_front() else { break };
+                        let Some(url) = work.pending.pop_front() else {
+                            break;
+                        };
                         if !covers
                             .paths
                             .with_untracked(|paths| paths.contains_key(&url))
@@ -156,7 +168,7 @@ impl Ui {
                             batch.push(url);
                         }
                     }
-                });
+                }
                 if batch.is_empty() {
                     break;
                 }
@@ -165,7 +177,7 @@ impl Ui {
                     covers.publish(hits);
                 }
             }
-            covers.busy.set(false);
+            covers.work.borrow_mut().busy = false;
         });
     }
 }

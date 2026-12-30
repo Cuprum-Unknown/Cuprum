@@ -4,7 +4,7 @@ use super::Browse;
 
 use super::super::cover::catalogue_cover;
 use crate::app_state::{NexusModRow, Ui};
-use crate::components::{focus_ring, pix, pix_c, scaled};
+use crate::components::{focus_ring, pix, pix_c, pix_display, scaled};
 use crate::palette::*;
 use cuprum_core::mods::ModStatus;
 use nsh_base::{context_menu, menu_item};
@@ -134,7 +134,7 @@ fn tile_summary(z: &Signal<u8>, row: ReadSignal<NexusModRow>, ui: &Ui) -> View {
                 .flex_col()
                 .gap(scaled(z, 3.0))
                 .p(scaled(z, 6.0))
-                .child(pix(move || row.get().name, 12.0, TEXT, z).truncate())
+                .child(pix_display(move || row.get().name, 12.0, TEXT, z).truncate())
                 .child(
                     pix(
                         move || {
@@ -193,7 +193,7 @@ fn list_summary(z: &Signal<u8>, row: ReadSignal<NexusModRow>, ui: &Ui) -> View {
                 .flex_1()
                 .min_w(px(0.0))
                 .gap(scaled(z, 2.0))
-                .child(pix(move || row.get().name, 12.0, TEXT, z).truncate())
+                .child(pix_display(move || row.get().name, 12.0, TEXT, z).truncate())
                 .child(
                     pix(
                         move || {

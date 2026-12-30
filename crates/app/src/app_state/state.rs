@@ -169,6 +169,7 @@ pub struct Ui {
     pub downloads: Signal<Vec<DownloadTrack>>,
     pub batch_selection: Signal<BTreeSet<String>>,
     pub batch_queue: Signal<Vec<super::task_logs::BatchQueueItem>>,
+    pub batch_preview: Signal<Option<super::task_logs::BatchPreviewState>>,
     pub batch_confirm_open: Signal<bool>,
     pub pacman_modal_open: Signal<bool>,
     pub task_logs: super::task_logs::TaskLogStore,
@@ -319,6 +320,10 @@ impl Ui {
             downloads: signal(Vec::new()),
             batch_selection: signal(BTreeSet::new()),
             batch_queue: signal(Vec::new()),
+            batch_preview: signal_with(
+                None::<super::task_logs::BatchPreviewState>,
+                SignalEquals::Never,
+            ),
             batch_confirm_open: signal(false),
             pacman_modal_open: signal(false),
             task_logs,

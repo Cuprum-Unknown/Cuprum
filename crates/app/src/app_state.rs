@@ -41,7 +41,9 @@ pub(crate) use remote::{RemoteFilter, RemoteRow};
 pub(crate) use reports::{Operation, Stage};
 pub(crate) use rows::{CATALOGUE_PAGE_SIZE, LocalModRow, NexusModRow, catalogue_page_count};
 pub(crate) use state::Ui;
-pub(crate) use task_logs::{BatchQueueItem, BatchSource, is_auto_applicable};
+pub(crate) use task_logs::{
+    BatchPreview, BatchPreviewState, BatchQueueItem, BatchSource, is_auto_applicable,
+};
 pub(crate) use tasks::{
     TaskAction, TaskCard, TaskKind, TaskProgress, TaskSection, attention_count, bytes_label, cards,
 };

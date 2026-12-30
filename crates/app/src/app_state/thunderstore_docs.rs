@@ -24,21 +24,24 @@ pub(crate) enum DocumentState {
     Failed(SharedString),
 }
 
+#[derive(Default)]
+struct DocQueue {
+    active: Option<ThunderstoreDocument>,
+    queued: Option<ThunderstoreDocument>,
+    running: bool,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct ThunderstoreDocuments {
     entries: Signal<VecDeque<(ThunderstoreDocument, DocumentState)>>,
-    active: Signal<Option<ThunderstoreDocument>>,
-    queued: Signal<Option<ThunderstoreDocument>>,
-    running: Signal<bool>,
+    queue: Stored<DocQueue>,
 }
 
 impl ThunderstoreDocuments {
     pub fn new() -> Self {
         Self {
             entries: signal(VecDeque::new()),
-            active: signal(None),
-            queued: signal(None),
-            running: signal(false),
+            queue: stored(DocQueue::default()),
         }
     }
 
@@ -61,19 +64,34 @@ impl ThunderstoreDocuments {
     }
 
     pub fn request(self, ui: &Ui, document: ThunderstoreDocument) {
-        if self.contains(&document) || self.active.get_untracked().as_ref() == Some(&document) {
-            self.queued.set(None);
+        let should_spawn = self.queue.with(|queue| {
+            if self.contains(&document) || queue.active.as_ref() == Some(&document) {
+                queue.queued = None;
+                return false;
+            }
+            queue.queued = Some(document);
+            if queue.running {
+                return false;
+            }
+            queue.running = true;
+            true
+        });
+        if !should_spawn {
             return;
         }
-        self.queued.set(Some(document));
-        if self.running.get_untracked() {
-            return;
-        }
-        self.running.set(true);
         ui.spawn_worker(async move {
-            while let Some(document) = self.queued.get_untracked() {
-                self.queued.set(None);
-                self.active.set(Some(document.clone()));
+            loop {
+                let next = self.queue.with(|queue| {
+                    let next = queue.queued.take();
+                    queue.active.clone_from(&next);
+                    if next.is_none() {
+                        queue.running = false;
+                    }
+                    next
+                });
+                let Some(document) = next else {
+                    break;
+                };
                 let key = document.clone();
                 let response = blocking(move || {
                     fetch_document(&key.namespace, &key.package, &key.version, key.kind)
@@ -90,9 +108,8 @@ impl ThunderstoreDocuments {
                     }
                     entries.push_back((document, state));
                 });
-                self.active.set(None);
+                self.queue.with(|queue| queue.active = None);
             }
-            self.running.set(false);
         });
     }
 

@@ -99,10 +99,8 @@ pub(crate) fn workspace_grid_shader(is_console: bool) -> Option<Shader> {
     if is_console {
         CONSOLE
             .get_or_init(|| {
-                let src = workspace_grid_wgsl(
-                    "vec4f(1.0, 1.0, 1.0, 0.055)",
-                    "vec4f(1.0, 1.0, 1.0, 0.16)",
-                );
+                let src =
+                    workspace_grid_wgsl("vec4f(1.0, 1.0, 1.0, 0.04)", "vec4f(1.0, 1.0, 1.0, 0.14)");
                 Shader::compile(&src).ok()
             })
             .clone()
@@ -126,9 +124,9 @@ pub(crate) fn code_rain_shader(is_console: bool) -> Option<Shader> {
         CONSOLE
             .get_or_init(|| {
                 let src = code_rain_wgsl(
-                    "vec3f(0.24, 0.24, 0.24)",
-                    "vec3f(0.50, 0.50, 0.50)",
-                    "vec3f(0.85, 0.48, 0.21)",
+                    "vec3f(0.18, 0.18, 0.20)",
+                    "vec3f(0.44, 0.44, 0.48)",
+                    "vec3f(0.20, 0.90, 0.50)",
                 );
                 Shader::compile(&src).ok()
             })
@@ -137,9 +135,9 @@ pub(crate) fn code_rain_shader(is_console: bool) -> Option<Shader> {
         ONE_DARK
             .get_or_init(|| {
                 let src = code_rain_wgsl(
-                    "vec3f(0.32, 0.37, 0.46)",
-                    "vec3f(0.52, 0.58, 0.70)",
-                    "vec3f(0.85, 0.56, 0.34)",
+                    "vec3f(0.28, 0.34, 0.42)",
+                    "vec3f(0.50, 0.58, 0.68)",
+                    "vec3f(0.54, 0.79, 0.47)",
                 );
                 Shader::compile(&src).ok()
             })

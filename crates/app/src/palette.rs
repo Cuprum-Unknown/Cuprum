@@ -126,7 +126,7 @@ impl Palette {
     }
 
     pub(crate) fn is_console(self) -> bool {
-        self.colors[BG as usize] == 0x000000
+        self.colors[BG as usize] == Palette::default().colors[BG as usize]
     }
 
     #[expect(
@@ -286,6 +286,6 @@ mod tests {
         assert_eq!(background(), AdaptiveColor::from(rgb(0x21252B)));
         assert_eq!(control(), AdaptiveColor::from(rgb(0xE6EBF5)));
         selected.set(true);
-        assert_eq!(control(), AdaptiveColor::from(rgb(0xD98F56)));
+        assert_eq!(control(), AdaptiveColor::from(rgb(0x89CA78)));
     }
 }

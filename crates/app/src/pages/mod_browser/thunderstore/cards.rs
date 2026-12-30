@@ -1,7 +1,7 @@
 use super::super::cover::catalogue_cover;
 use super::{DetailSelection, Mode};
 use crate::app_state::{BatchQueueItem, BatchSource, RemoteRow, Ui};
-use crate::components::{check_cell, focus_ring, pix, pix_c, scaled};
+use crate::components::{check_cell, focus_ring, pix, pix_c, pix_display, scaled};
 use crate::palette::*;
 use nsh_core::{EllipsizeMode, prelude::*};
 
@@ -43,38 +43,68 @@ pub(super) fn card(
         });
     let queue_ui = ui.clone();
     let toggle_ui = ui.clone();
-    let batch_box = check_cell(
-        &z,
-        move || t!("batch.queue_toggle"),
-        move || {
-            let key = item.with(|row| row.key.clone());
-            if queue_ui.in_batch_queue(&key) {
-                nsh_core::Checked::True
-            } else {
-                nsh_core::Checked::False
+    let can_queue = move || {
+        item.with(|row| {
+            let has_latest = row
+                .thunderstore
+                .as_ref()
+                .and_then(|pkg| pkg.versions.first())
+                .is_some();
+            if !has_latest {
+                return false;
             }
-        },
-        move |_| {
-            item.with(|row| {
-                let Some(pkg) = row.thunderstore.as_ref() else {
-                    return;
-                };
-                let Some(latest) = pkg.versions.first() else {
-                    return;
-                };
-                toggle_ui.toggle_batch_queue(BatchQueueItem {
-                    key: row.key.clone(),
-                    name: pkg.name.clone(),
-                    version: latest.version_number.clone(),
-                    source_label: "THUNDERSTORE",
-                    source: BatchSource::Thunderstore {
-                        id: pkg.full_name.clone(),
-                        version: latest.version_number.clone(),
-                    },
-                });
-            });
-        },
-    );
+            match &row.thunderstore_version {
+                Some(_) => row.has_update(),
+                None => row.installed.is_none(),
+            }
+        })
+    };
+    let keep_spacer = mode != Mode::Grid;
+    let batch_slot = dynamic(move || {
+        if can_queue() {
+            let queue_ui = queue_ui.clone();
+            let toggle_ui = toggle_ui.clone();
+            check_cell(
+                &z,
+                move || t!("batch.queue_toggle"),
+                move || {
+                    let key = item.with(|row| row.key.clone());
+                    if queue_ui.in_batch_queue(&key) {
+                        nsh_core::Checked::True
+                    } else {
+                        nsh_core::Checked::False
+                    }
+                },
+                move |_| {
+                    item.with(|row| {
+                        let Some(pkg) = row.thunderstore.as_ref() else {
+                            return;
+                        };
+                        let Some(latest) = pkg.versions.first() else {
+                            return;
+                        };
+                        toggle_ui.toggle_batch_queue(BatchQueueItem {
+                            key: row.key.clone(),
+                            name: pkg.name.clone(),
+                            version: latest.version_number.clone(),
+                            source_label: "THUNDERSTORE",
+                            source: BatchSource::Thunderstore {
+                                id: pkg.full_name.clone(),
+                                version: latest.version_number.clone(),
+                            },
+                        });
+                    });
+                },
+            )
+        } else if keep_spacer {
+            view()
+                .w(scaled(&z, 22.0))
+                .h(scaled(&z, 22.0))
+                .flex_shrink_0()
+        } else {
+            view()
+        }
+    });
     let image = catalogue_cover(
         &z,
         move || item.with(cover_source),
@@ -91,7 +121,7 @@ pub(super) fn card(
                 .gap(scaled(&z, 4.0))
                 .p(scaled(&z, 8.0))
                 .child(info.flex_1())
-                .child(batch_box),
+                .child(batch_slot),
         )
     } else {
         let side = if mode == Mode::List { 44.0 } else { 72.0 };
@@ -100,7 +130,7 @@ pub(super) fn card(
             .items_center()
             .gap(scaled(&z, 8.0))
             .p(scaled(&z, if mode == Mode::List { 5.0 } else { 8.0 }))
-            .child(batch_box)
+            .child(batch_slot)
             .child(view().flex_shrink_0().w(scaled(&z, side)).child(image))
             .child(info.flex_1())
     };
@@ -114,7 +144,7 @@ fn card_info(z: &Signal<u8>, item: ReadSignal<RemoteRow>, mode: Mode) -> View {
         .min_w(px(0.0))
         .gap(scaled(&z, 3.0))
         .child(
-            pix(
+            pix_display(
                 move || item.with(|row| row.name().to_owned()),
                 12.0,
                 TEXT,

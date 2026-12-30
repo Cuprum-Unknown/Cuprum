@@ -215,7 +215,7 @@ fn catalogue_list(ui: &Ui, controls: Controls) -> View {
         Mode::Cards => info_columns(width.get(), z.get()),
         Mode::Grid => grid_columns(width.get(), z.get()),
     });
-    effect(move || browse.detail.columns.set(columns.get()));
+    effect(move || browse.detail.set_columns(columns.get()));
     let artwork = ui.clone();
     effect(move || {
         let urls = browse

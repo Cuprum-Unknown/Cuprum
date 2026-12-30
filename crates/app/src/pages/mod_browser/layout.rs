@@ -16,7 +16,7 @@ pub(in crate::pages) struct DetailSelection {
     pub id: Signal<Option<String>>,
     visible: Signal<bool>,
     pub focus: FocusList,
-    pub columns: Signal<u16>,
+    columns: Stored<u16>,
     back_button: ElementRef,
     returning: Signal<bool>,
 }
@@ -27,10 +27,14 @@ impl DetailSelection {
             id: signal(None),
             visible: signal(false),
             focus: FocusList::new(),
-            columns: signal(1),
+            columns: stored(1),
             back_button: element_ref(),
             returning: signal(false),
         }
+    }
+
+    pub fn set_columns(self, count: u16) {
+        self.columns.with(|columns| *columns = count);
     }
 
     pub fn open(self, id: String) {
@@ -91,7 +95,7 @@ impl DetailSelection {
                 if !event.default_prevented {
                     return;
                 }
-                let stride = self.columns.get_untracked() as isize;
+                let stride = self.columns.with(|columns| *columns) as isize;
                 match event.key.as_str() {
                     "ArrowLeft" => self.focus.step(&id, -1),
                     "ArrowRight" => self.focus.step(&id, 1),

@@ -1,5 +1,7 @@
 //! Pixel-scaled 1-bit terminal widgets shared by app views.
 
+use std::sync::OnceLock;
+
 use nsh_base::{Input, MenuElement, MenuItemElement, input, menu, menu_item};
 use nsh_core::element::{Dialog, FontAsset, StyleRefinement, shaders_available};
 use nsh_core::prelude::*;
@@ -9,6 +11,24 @@ use super::shaders::dither_backdrop_shader;
 use crate::palette::*;
 
 pub const PIXEL_FONT: FontAsset = asset!("fonts/fusion-pixel-12px-proportional-zh_hans.ttf");
+pub const LATIN_BODY_FONT: FontAsset = asset!("fonts/terminus-bold-latin.ttf");
+pub const LATIN_DISPLAY_FONT: FontAsset = asset!("fonts/cuprum-display.ttf");
+
+/// Console body font stack: crisp Terminus Bold Latin with Fusion Pixel 12px CJK fallback.
+pub fn body_font_family() -> &'static str {
+    static STACK: OnceLock<String> = OnceLock::new();
+    STACK
+        .get_or_init(|| format!("{}, {}", LATIN_BODY_FONT.family, PIXEL_FONT.family))
+        .as_str()
+}
+
+/// Display/heading font stack: chunky Jersey 10 Latin with Fusion Pixel 12px CJK fallback.
+pub fn display_font_family() -> &'static str {
+    static STACK: OnceLock<String> = OnceLock::new();
+    STACK
+        .get_or_init(|| format!("{}, {}", LATIN_DISPLAY_FONT.family, PIXEL_FONT.family))
+        .as_str()
+}
 
 pub fn scaled(zoom: &Signal<u8>, base: f32) -> impl Fn() -> Points + Clone + use<> {
     let zoom = *zoom;
@@ -46,11 +66,29 @@ pub fn pix_c(
     color: impl IntoReactive<AdaptiveColor>,
     zoom: &Signal<u8>,
 ) -> Text {
+    let family = if base >= 14.0 {
+        display_font_family()
+    } else {
+        body_font_family()
+    };
     text(s)
         .text_size(scaled(zoom, base))
         .line_height(scaled(zoom, base * 4.0 / 3.0))
-        .font_family(PIXEL_FONT.family)
+        .font_family(family)
         .text_color(color)
+}
+
+pub fn pix_display(
+    s: impl IntoReactive<SharedString>,
+    base: f32,
+    color: ColorRole,
+    zoom: &Signal<u8>,
+) -> Text {
+    text(s)
+        .text_size(scaled(zoom, base))
+        .line_height(scaled(zoom, base * 4.0 / 3.0))
+        .font_family(display_font_family())
+        .text_color(theme_color(color))
 }
 
 /// Renders a crisp 8x8 1-bit pixel bitmap inside a 12x12 logical pixel box.
@@ -228,7 +266,7 @@ pub fn panel(
                         .flex_shrink_0()
                         .bg(theme_color(ACCENT)),
                 )
-                .child(pix(title, 12., TEXT, &z).flex_1().min_w(px(0.0))),
+                .child(pix_display(title, 12., TEXT, &z).flex_1().min_w(px(0.0))),
         )
         .child(
             view()
@@ -290,7 +328,7 @@ pub fn confirmation_dialog(
 
 pub fn text_input(zoom: &Signal<u8>) -> Input {
     input()
-        .font_family(PIXEL_FONT.family)
+        .font_family(body_font_family())
         .text_size(scaled(zoom, 12.0))
         .h(scaled(zoom, 24.0))
         .px(scaled(zoom, 6.0))
@@ -449,7 +487,7 @@ pub fn button(
     button
 }
 
-/// Primary signal-orange CTA with pure black foreground (`#FF690B` / `#000000`).
+/// Primary CRT phosphor CTA with deep dark foreground.
 pub fn primary_button(
     zoom: &Signal<u8>,
     label: impl IntoReactive<SharedString>,

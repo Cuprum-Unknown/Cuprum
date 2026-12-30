@@ -32,18 +32,18 @@
 - 游戏状态和统计数值原位更新。窗口变窄时磁贴切为单列，保留已保存的顺序。
 - 磁贴保留跟手拖动、高亮与弹簧回位；公告有内容时沿用淡入。
 
-## Cuprum 视觉语言（UNI-HEALTH 1-bit 像素终端风）
+## Cuprum 视觉语言（UNI-HEALTH 黑底像素终端风）
 
-原生界面采用贴合《未知伤亡》（`UNI-HEALTH`）气质的 1-bit 高对比像素监控终端风，收束为两套暗色主题：`Console`（默认）与护眼 `One Dark`（支持用户目录 `Theme.toml` 局部覆盖，历史浅色/旧主题 ID 静默回退到 `Console`）。
+原生界面采用贴合《未知伤亡》（`UNI-HEALTH`）气质的高对比纯黑像素监控终端风，收束为两套暗色主题：`Console`（默认）与护眼 `One Dark`（支持用户目录 `Theme.toml` 局部覆盖，历史浅色/旧主题 ID 静默回退到 `Console`）。整体坚持 90% 中性黑/暗炭灰底面与中性钢灰描边，仅在主 CTA、激活光标与状态读数处点缀终端绿及 ANSI 语义信号色。拉丁显示标题使用 `Jersey 10`（`Cuprum Display`），拉丁正文与终端读数使用 `Terminus Bold`（`Cuprum Terminus`），中日文字形回落 `Fusion Pixel 12px`；16×16 / 8×8 图标采用统一 1px 描边终端像素轮廓。
 
 | 角色 | Console 色值 | 用法 |
 | --- | --- | --- |
-| `bg` / `surface` / `surface_raised` | `#000000` / `#000000` / `#0F0F0F` | 主背景、面板底、次级抬高/输入框底 |
-| `border` / `border_dim` / `divider` | `#FFFFFF` / `#666666` / `#242424` | 主硬框、可交互次级边框（≥3:1）、弱分割线 |
-| `text` / `text_muted` / `text_dim` | `#FFFFFF` / `#8C8C8C` / `#525252` | 主文字、次级可读说明（≥4.5:1）、真正禁用态 |
-| `accent` / `on_accent` | `#FF690B` / `#000000` | 信号橙主 CTA、激活态左侧竖条、聚焦强调（7.28:1） |
-| `inverse_bg` / `inverse_fg` | `#FFFFFF` / `#000000` | 侧栏选中项与按钮/列表硬反色悬停态 |
-| `success` / `info` / `warn` / `danger` / `on_danger` | `#52D16B` / `#38BDF8` / `#FFB020` / `#FF3030` / `#000000` | 临床绿正常读数、冷青云同步/来源、警告、危急红冲突与删除 |
+| `bg` / `surface` / `surface_raised` | `#000000` / `#09090B` / `#131316` | 纯黑主底、暗炭灰面板/侧栏底、抬高卡片与悬停面 |
+| `border` / `border_dim` / `divider` | `#96969E` / `#63636B` / `#1F1F24` | 中性钢灰主框、次级交互边框（≥3:1）、弱分割线 |
+| `text` / `text_muted` / `text_dim` | `#F4F4F5` / `#9B9BA3` / `#52525A` | 纯净终端白主字、中性灰辅助说明（≥4.5:1）、真正禁用态 |
+| `accent` / `accent_surface` / `on_accent` | `#32E67F` / `#2AD171` / `#000000` | 终端绿主 CTA、激活态左侧竖条、聚焦强调 |
+| `inverse_bg` / `inverse_fg` | `#1B1D20` / `#FFFFFF` | 侧栏选中项与按钮/列表高亮态 |
+| `success` / `info` / `warn` / `danger` / `on_danger` | `#3BE882` / `#38D6F0` / `#F5C042` / `#FF5555` / `#000000` | 临床绿正常读数、终端青云同步/来源、琥珀警告、危急红冲突与删除 |
 
 ### 动效清单（Motion Inventory）
 

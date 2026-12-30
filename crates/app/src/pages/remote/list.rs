@@ -6,7 +6,9 @@ use cuprum_core::cur::{PREFIX, RepoCatalog, RepoSummary};
 use nsh_core::{EllipsizeMode, prelude::*};
 
 use crate::app_state::{BatchQueueItem, BatchSource, CurInstalled, Ui};
-use crate::components::{button, check_cell, focus_ring, pix, pix_c, scaled, spinner, wrap_row};
+use crate::components::{
+    button, check_cell, focus_ring, pix, pix_c, pix_display, scaled, spinner, wrap_row,
+};
 use crate::pages::mod_browser::{feedback, has_multiple_pages, layout, pager};
 use crate::palette::*;
 
@@ -31,7 +33,7 @@ pub(super) fn pane(ui: &Ui, state: CurPageState) -> View {
         CurViewMode::List => 1,
         CurViewMode::Cards => layout::info_columns(width.get(), z.get()),
     });
-    effect(move || state.selection.columns.set(columns.get()));
+    effect(move || state.selection.set_columns(columns.get()));
 
     let multiple = move || has_multiple_pages(state.total.get());
     let pagination = move || {
@@ -233,34 +235,55 @@ fn package_card(
     let batch_id = id.clone();
     let batch_name = summary.name.clone();
     let batch_version = summary.latest_version.clone();
-    let batch_box = check_cell(
-        &z,
-        move || t!("batch.queue_toggle"),
-        move || {
-            if queue_ui.in_batch_queue(&check_key) {
-                nsh_core::Checked::True
-            } else {
-                nsh_core::Checked::False
-            }
-        },
-        move |_| {
-            let Some(version) = batch_version.clone() else {
-                return;
-            };
-            toggle_ui.toggle_batch_queue(BatchQueueItem {
-                key: queue_key.clone(),
-                name: batch_name.clone(),
-                version: version.clone(),
-                source_label: "CUR",
-                source: BatchSource::Cur {
-                    source: state.active_config.get(),
-                    catalog: catalog.clone(),
-                    id: batch_id.clone(),
-                    version,
-                },
-            });
-        },
-    );
+    let id_for_queueable = id.clone();
+    let latest_for_queueable = summary.latest_version.clone();
+    let can_queue = move || {
+        let Some(latest) = latest_for_queueable.as_deref() else {
+            return false;
+        };
+        installed_signal.with(|map| match map.get(&id_for_queueable) {
+            None => true,
+            Some(installed) => installed.has_update(Some(latest)),
+        })
+    };
+    let batch_slot = when(can_queue, move || {
+        let queue_ui = queue_ui.clone();
+        let toggle_ui = toggle_ui.clone();
+        let check_key = check_key.clone();
+        let queue_key = queue_key.clone();
+        let batch_id = batch_id.clone();
+        let batch_name = batch_name.clone();
+        let batch_version = batch_version.clone();
+        let catalog = catalog.clone();
+        check_cell(
+            &z,
+            move || t!("batch.queue_toggle"),
+            move || {
+                if queue_ui.in_batch_queue(&check_key) {
+                    nsh_core::Checked::True
+                } else {
+                    nsh_core::Checked::False
+                }
+            },
+            move |_| {
+                let Some(version) = batch_version.clone() else {
+                    return;
+                };
+                toggle_ui.toggle_batch_queue(BatchQueueItem {
+                    key: queue_key.clone(),
+                    name: batch_name.clone(),
+                    version: version.clone(),
+                    source_label: "CUR",
+                    source: BatchSource::Cur {
+                        source: state.active_config.get(),
+                        catalog: catalog.clone(),
+                        id: batch_id.clone(),
+                        version,
+                    },
+                });
+            },
+        )
+    });
 
     let card_content = view()
         .flex_col()
@@ -281,8 +304,8 @@ fn package_card(
                         .flex_1()
                         .min_w(px(0.0))
                         .gap(scaled(&z, 6.0))
-                        .child(batch_box)
-                        .child(pix(move || name_text.clone(), 12.0, TEXT, &z).truncate())
+                        .child(batch_slot)
+                        .child(pix_display(move || name_text.clone(), 12.0, TEXT, &z).truncate())
                         .child(kind_pill(&z, kind)),
                 )
                 .child(

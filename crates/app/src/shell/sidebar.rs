@@ -1,6 +1,7 @@
 //! Flat terminal sidebar: whitespace-grouped navigation, bottom utilities and launch dock.
 
 use nsh_base::tooltip;
+use nsh_core::element::{LinkedSignal, linked_signal};
 use nsh_core::prelude::*;
 
 use super::icon_masks;
@@ -63,15 +64,17 @@ pub fn sidebar(ui: &Ui, window_width: Signal<f32>) -> impl IntoElement {
     let keyboard = Keyboard::get();
     let area = element_ref();
     keyboard.track_area(area, Area::Sidebar);
-    let auto_fold = stored(AutoFold::default());
-    let collapsed = ui.nav_collapsed;
-    effect(move || {
+    let persisted = ui.nav_collapsed;
+    let auto_fold = stored((AutoFold::default(), persisted.get_untracked()));
+    let collapsed = linked_signal(move || {
         let width = window_width.get();
         let scale = f32::from(z.get());
-        let update = auto_fold.with(|state| state.sync(width / scale, collapsed.get_untracked()));
-        if let Some(update) = update {
-            collapsed.set(update.collapsed);
-        }
+        auto_fold.with(|(state, current)| {
+            if let Some(update) = state.sync(width / scale, *current) {
+                *current = update.collapsed;
+            }
+            *current
+        })
     });
     effect(move || {
         let mut order: Vec<String> = nav::NAV.iter().map(|entry| entry.id.to_owned()).collect();
@@ -79,27 +82,30 @@ pub fn sidebar(ui: &Ui, window_width: Signal<f32>) -> impl IntoElement {
         order.push(nav::LAUNCH.to_owned());
         keyboard.sidebar.set_order(order, false);
     });
-    let width = ui.clone();
     let wide = ui.clone();
     let narrow = ui.clone();
     view()
         .element_ref(&area)
         .flex_col()
-        .w(move || scaled(&z, rail_width(width.nav_collapsed.get()))())
+        .w(move || scaled(&z, rail_width(collapsed.get()))())
         .h_full()
         .min_h(px(0.0))
         .overflow_hidden()
         .child(when(
-            move || !wide.nav_collapsed.get(),
-            move || wide_rail(wide.clone(), auto_fold),
+            move || !collapsed.get(),
+            move || wide_rail(wide.clone(), collapsed, auto_fold),
         ))
         .child(when(
-            move || narrow.nav_collapsed.get(),
-            move || narrow_rail(narrow.clone(), auto_fold),
+            move || collapsed.get(),
+            move || narrow_rail(narrow.clone(), collapsed, auto_fold),
         ))
 }
 
-fn wide_rail(ui: Ui, auto_fold: Stored<AutoFold>) -> impl IntoElement {
+fn wide_rail(
+    ui: Ui,
+    collapsed: LinkedSignal<bool>,
+    auto_fold: Stored<(AutoFold, bool)>,
+) -> impl IntoElement {
     let z = ui.zoom;
     let keyboard = Keyboard::get();
     let mut main_list = view()
@@ -138,7 +144,7 @@ fn wide_rail(ui: Ui, auto_fold: Stored<AutoFold>) -> impl IntoElement {
     {
         utility_rows = utility_rows.child(nav_row(ui.clone(), entry));
     }
-    utility_rows = utility_rows.child(fold_row(ui.clone(), false, auto_fold));
+    utility_rows = utility_rows.child(fold_row(ui.clone(), false, collapsed, auto_fold));
 
     view()
         .flex_col()
@@ -161,7 +167,11 @@ fn wide_rail(ui: Ui, auto_fold: Stored<AutoFold>) -> impl IntoElement {
         .child(launch_dock(ui, false))
 }
 
-fn narrow_rail(ui: Ui, auto_fold: Stored<AutoFold>) -> impl IntoElement {
+fn narrow_rail(
+    ui: Ui,
+    collapsed: LinkedSignal<bool>,
+    auto_fold: Stored<(AutoFold, bool)>,
+) -> impl IntoElement {
     let z = ui.zoom;
     let keyboard = Keyboard::get();
     let mut main_list = view()
@@ -187,7 +197,7 @@ fn narrow_rail(ui: Ui, auto_fold: Stored<AutoFold>) -> impl IntoElement {
     {
         utility_rows = utility_rows.child(icon_row(ui.clone(), entry));
     }
-    utility_rows = utility_rows.child(fold_row(ui.clone(), true, auto_fold));
+    utility_rows = utility_rows.child(fold_row(ui.clone(), true, collapsed, auto_fold));
 
     view()
         .flex_col()
@@ -210,7 +220,12 @@ fn narrow_rail(ui: Ui, auto_fold: Stored<AutoFold>) -> impl IntoElement {
         .child(launch_dock(ui, true))
 }
 
-fn fold_row(ui: Ui, narrow: bool, auto_fold: Stored<AutoFold>) -> impl IntoElement {
+fn fold_row(
+    ui: Ui,
+    narrow: bool,
+    collapsed: LinkedSignal<bool>,
+    auto_fold: Stored<(AutoFold, bool)>,
+) -> impl IntoElement {
     let z = ui.zoom;
     let press = ui.clone();
     let keyboard = Keyboard::get();
@@ -231,9 +246,13 @@ fn fold_row(ui: Ui, narrow: bool, auto_fold: Stored<AutoFold>) -> impl IntoEleme
         .active(|s| s.translate_x(px(PRESS_SHIFT)).translate_y(px(PRESS_SHIFT)))
         .cursor(Cursor::Pointer)
         .on_press(move || {
-            let next =
-                auto_fold.with(|state| state.manual_toggle(press.nav_collapsed.get_untracked()));
+            let next = auto_fold.with(|(state, current)| {
+                let next = state.manual_toggle(*current);
+                *current = next;
+                next
+            });
             press.nav_collapsed.set(next);
+            collapsed.set(next);
             after_answer(move || keyboard.sidebar.focus("fold"));
         })
         .label(move || {

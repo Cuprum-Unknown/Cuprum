@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use nsh_core::element::linked_signal;
 use nsh_core::prelude::*;
 
 use crate::app_state::Ui;
@@ -13,17 +14,16 @@ pub fn notice_toast(ui: &Ui) -> impl IntoElement {
     let notice = ui.notice;
     let report = ui.report_notice;
     let owner = ui.clone();
-    let visible = signal(false);
-    let revision = signal(0u64);
+    let visible = linked_signal(move || !notice.get().is_empty());
+    let revision = stored(0u64);
     effect(move || {
-        if notice.get().is_empty() {
-            visible.set(false);
-        } else {
-            let current = revision.get_untracked().wrapping_add(1);
-            revision.set(current);
-            visible.set(true);
+        if !notice.get().is_empty() {
+            let current = revision.with(|value| {
+                *value = value.wrapping_add(1);
+                *value
+            });
             set_timeout(Duration::from_secs(5), move || {
-                if revision.get_untracked() == current {
+                if revision.with(|value| *value) == current {
                     visible.set(false);
                 }
             });

@@ -1,5 +1,5 @@
 //! Display-only Markdown using the existing native TextView.
-use super::{PIXEL_FONT, pix, scaled};
+use super::{body_font_family, pix, scaled};
 use crate::{app_state::Ui, palette::*};
 use nsh_base::{MarkdownOptions, TextViewLinkPressEvent, text_view};
 use nsh_core::prelude::*;
@@ -21,7 +21,7 @@ pub(crate) fn markdown(ui: Ui, body: SharedString) -> impl IntoElement {
             >| { render_image(artwork.clone(), image.src.clone(), image.alt.clone()) },
         )
         .selectable(true)
-        .font_family(PIXEL_FONT.family)
+        .font_family(body_font_family())
         .text_size(scaled(&z, 12.0))
         .line_height(scaled(&z, 17.0))
         .text_color(theme_color(TEXT))

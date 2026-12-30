@@ -5,7 +5,7 @@ use nsh_base::{MarkdownOptions, text_view};
 use nsh_core::prelude::*;
 
 use crate::app_state::{DocumentState, RemoteRow, ThunderstoreDocument, Ui};
-use crate::components::{PIXEL_FONT, button, choice_button, pix, scaled};
+use crate::components::{body_font_family, button, choice_button, pix, scaled};
 use crate::palette::*;
 
 pub(super) fn release_text(
@@ -133,7 +133,7 @@ fn document(ui: &Ui, key: ThunderstoreDocument, state: DocumentState) -> View {
                         ..MarkdownOptions::default()
                     })
                     .selectable(true)
-                    .font_family(PIXEL_FONT.family)
+                    .font_family(body_font_family())
                     .text_size(scaled(&z, 12.0))
                     .line_height(scaled(&z, 19.0))
                     .text_color(theme_color(TEXT)),

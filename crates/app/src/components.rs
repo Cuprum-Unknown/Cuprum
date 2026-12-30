@@ -28,8 +28,8 @@ pub(crate) fn install_scrollbars(zoom: nsh_core::prelude::Signal<u8>) {
 pub(crate) use clipboard::copy_button;
 pub(crate) use fx::PRESS_SHIFT;
 pub(crate) use widgets::{
-    ChoiceStyle, PIXEL_FONT, action_menu, action_menu_item, border_w, button, check_cell,
+    ChoiceStyle, action_menu, action_menu_item, body_font_family, border_w, button, check_cell,
     choice_button, confirmation_dialog, danger_button, focus_ring, meter, panel, pix, pix_c,
-    pixel_icon, pixel_icon_16, primary_button, scaled, spinner, styled_choice, text_input,
-    wrap_row,
+    pix_display, pixel_icon, pixel_icon_16, primary_button, scaled, spinner, styled_choice,
+    text_input, wrap_row,
 };
