@@ -29,13 +29,14 @@ pub fn elevated() -> bool {
     true
 }
 
-pub fn open_url(url: &str) -> io::Result<Child> {
+pub fn open_url(url: &str) -> io::Result<Option<Child>> {
     Command::new("open")
         .arg(url)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
+        .map(Some)
 }
 
 pub fn steam_executable() -> PathBuf {

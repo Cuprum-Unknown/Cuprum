@@ -111,20 +111,9 @@ pub(crate) fn apply_targets(
     let mut sprite_folded = BTreeSet::new();
 
     for entry in profile.entries.iter().filter(|e| e.enabled && !e.metapack) {
-        let Some(manifest) = store.read_entry(&entry.mod_id, &entry.version) else {
+        let Some((manifest, payload)) = verified_v2_payload(entry, store)? else {
             continue;
         };
-        if !manifest.is_v2_layout() {
-            continue;
-        }
-        let payload = store
-            .resolve(&entry.mod_id, &entry.version)
-            .ok_or_else(|| ProfileError::MissingVersion {
-                mod_id: entry.mod_id.clone(),
-                version: entry.version.clone(),
-            })?;
-        store::verify_payload(&payload, &manifest)
-            .map_err(|path| invalid(&path, "Store payload failed verification"))?;
 
         deploy_patchers(
             &entry.mod_id,
@@ -164,6 +153,28 @@ pub(crate) fn apply_targets(
     Ok(())
 }
 
+/// Resolves and verifies a Store entry's payload when it uses `layout_version == 2`.
+fn verified_v2_payload(
+    entry: &crate::profiles::ProfileEntry,
+    store: &Store,
+) -> Result<Option<(StoreEntry, PathBuf)>, ProfileError> {
+    let Some(manifest) = store.read_entry(&entry.mod_id, &entry.version) else {
+        return Ok(None);
+    };
+    if !manifest.is_v2_layout() {
+        return Ok(None);
+    }
+    let payload = store
+        .resolve(&entry.mod_id, &entry.version)
+        .ok_or_else(|| ProfileError::MissingVersion {
+            mod_id: entry.mod_id.clone(),
+            version: entry.version.clone(),
+        })?;
+    store::verify_payload(&payload, &manifest)
+        .map_err(|path| invalid(&path, "Store payload failed verification"))?;
+    Ok(Some((manifest, payload)))
+}
+
 /// Verifies whether `runtime_root` already matches every enabled `layout_version == 2`
 /// CUR multi-target payload (`patchers`, `config`, `sprites`) in `profile`.
 pub(crate) fn verify_reusable(
@@ -183,20 +194,9 @@ pub(crate) fn verify_reusable(
     let mut expected_configs: BTreeSet<String> = BTreeSet::new();
 
     for entry in profile.entries.iter().filter(|e| e.enabled && !e.metapack) {
-        let Some(manifest) = store.read_entry(&entry.mod_id, &entry.version) else {
+        let Some((manifest, _)) = verified_v2_payload(entry, store)? else {
             continue;
         };
-        if !manifest.is_v2_layout() {
-            continue;
-        }
-        let payload = store
-            .resolve(&entry.mod_id, &entry.version)
-            .ok_or_else(|| ProfileError::MissingVersion {
-                mod_id: entry.mod_id.clone(),
-                version: entry.version.clone(),
-            })?;
-        store::verify_payload(&payload, &manifest)
-            .map_err(|path| invalid(&path, "Store payload failed verification"))?;
         for file in &manifest.files {
             if let Some(rel) = file.path.strip_prefix("patchers/") {
                 if !is_safe_component(&entry.mod_id) || !valid_rel_path(rel) {

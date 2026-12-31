@@ -11,6 +11,8 @@ use std::{fs, path::PathBuf};
 mod localization;
 mod runtime;
 
+pub(super) const DEPLOYMENT_LOCK_FILE: &str = "deployment.lock";
+
 pub(super) struct DeploymentLock(fs::File);
 
 impl Drop for DeploymentLock {
@@ -21,13 +23,12 @@ impl Drop for DeploymentLock {
 
 impl Hub {
     pub(super) fn deployment_lock(&self) -> Result<DeploymentLock, HubError> {
-        // Keep the original filename so all processes contend for the same lock.
         let file = fs::File::options()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
-            .open(self.app_data.join("Thunderstore.lock"))
+            .open(self.app_data.join(DEPLOYMENT_LOCK_FILE))
             .map_err(HubError::Io)?;
         file.try_lock()
             .map_err(std::io::Error::from)

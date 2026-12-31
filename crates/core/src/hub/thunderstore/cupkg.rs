@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 
 use super::{
     Hub, HubError, Network, Package, SOURCE_PREFIX, Version, packages, plan_error,
@@ -158,12 +158,7 @@ fn locked_release<'a>(
     Ok((package, version))
 }
 
-fn check_cancel(cancel: Option<&AtomicBool>) -> Result<(), HubError> {
-    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-        return Err(HubError::Cancelled);
-    }
-    Ok(())
-}
+use super::super::check_cancel;
 
 #[test]
 fn locked_release_requires_all_dependencies_with_exact_multiplicity() {

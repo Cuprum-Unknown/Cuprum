@@ -7,7 +7,6 @@ use crate::{
     thunderstore,
 };
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
 mod payload;
@@ -87,7 +86,7 @@ pub(crate) struct Locked {
 }
 
 pub(crate) fn digest(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    crate::store::sha256_hex(bytes)
 }
 
 pub(crate) fn payload_digest(entry: &StoreEntry) -> Result<String, String> {

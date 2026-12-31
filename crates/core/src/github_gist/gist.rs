@@ -2,9 +2,9 @@
 
 use std::collections::BTreeMap;
 
+use crate::store::sha256_hex;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use super::auth::GithubGistError;
 use crate::network::{Fetch, Network, NetworkError};
@@ -135,10 +135,6 @@ fn valid_gist_raw_url(raw: &str) -> Option<String> {
         && url.username().is_empty()
         && url.password().is_none())
     .then(|| raw.to_owned())
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
 }
 
 fn api_headers(auth: &str) -> [(&'static str, &str); 3] {

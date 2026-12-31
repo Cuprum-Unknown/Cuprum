@@ -62,10 +62,11 @@ impl Hub {
         if !network::is_https_url(url) {
             return Err(HubError::UnsafeLink);
         }
-        let mut child = platform::open_url(url).map_err(HubError::OpenLink)?;
-        thread::spawn(move || {
-            let _ = child.wait();
-        });
+        if let Some(mut child) = platform::open_url(url).map_err(HubError::OpenLink)? {
+            thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
         self.logs.activity("Link", &format!("Opened {url}."));
         Ok(())
     }

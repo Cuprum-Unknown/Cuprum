@@ -244,52 +244,11 @@ fn verify_hashes(items: &[(PathBuf, &str)], total_bytes: u64) -> Result<(), Prof
 }
 
 fn copy_data_file(from: &Path, to: &Path) -> Result<(), ProfileError> {
-    use std::io::{Read, Write};
-
     let meta = at(from, from.symlink_metadata())?;
     if !meta.is_file() || paths::is_link(&meta) {
         return Err(invalid(from, "expected an ordinary data file"));
     }
-    let mut input = at(from, fs::File::open(from))?;
-    let mut permissions = at(from, input.metadata())?.permissions();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        permissions.set_mode(permissions.mode() | 0o200);
-    }
-    #[cfg(not(unix))]
-    {
-        permissions.set_readonly(false);
-    }
-    let mut output = at(
-        to,
-        fs::OpenOptions::new().write(true).create_new(true).open(to),
-    )?;
-    let mut hasher = Sha256::new();
-    let mut buffer = vec![0u8; 128 * 1024];
-    let copy_result = (|| -> io::Result<()> {
-        loop {
-            let read = match input.read(&mut buffer) {
-                Ok(0) => break,
-                Ok(n) => n,
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                Err(error) => return Err(error),
-            };
-            hasher.update(&buffer[..read]);
-            output.write_all(&buffer[..read])?;
-        }
-        output.set_permissions(permissions)
-    })();
-    drop(output);
-    if let Err(error) = copy_result {
-        let _ = links::remove_file(to);
-        return at(to, Err(error));
-    }
-    let hash: String = hasher
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let hash = mutable::copy_and_hash_regular(from, to)?;
     if at(from, store::hash_file(from))? != hash {
         let _ = links::remove_file(to);
         return Err(invalid(from, "data changed during copy"));

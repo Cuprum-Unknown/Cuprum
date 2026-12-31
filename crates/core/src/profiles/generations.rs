@@ -161,61 +161,22 @@ fn stage_plugins_with_skip<'a>(
 }
 
 fn unit_from_manifest(store: &Store, id: &str, version: &str) -> Result<Unit, ProfileError> {
-    let missing = || ProfileError::MissingVersion {
-        mod_id: id.to_owned(),
-        version: version.to_owned(),
-    };
-    let manifest = store.read_entry(id, version).ok_or_else(missing)?;
-    let payload = store.resolve(id, version).ok_or_else(missing)?;
-    if !paths::is_inside(&payload, store.root()) {
-        return Err(invalid(
-            &payload,
-            "Store payload has escaped the content library",
-        ));
-    }
-    validate_file_paths(&payload, &manifest.files, manifest.directories.as_deref())?;
-    let layout = crate::profiles::deployment::manifest_deployment(&manifest);
-    let (target, directory) = match layout {
-        Deployment::File(name) => (name, false),
-        Deployment::Directory => (manifest_directory_name(id, &manifest).to_owned(), true),
-    };
-    if !crate::install::is_safe_component(&target) {
-        return Err(invalid(&payload, "unsafe deployment target"));
-    }
-    let (files, directories) = if manifest.is_v2_layout() {
-        let files = manifest
-            .files
-            .into_iter()
-            .filter_map(|mut file| {
-                let rel = file.path.strip_prefix("plugins/")?.to_owned();
-                file.path = rel;
-                Some(file)
-            })
-            .collect();
-        let directories = manifest.directories.map(|dirs| {
-            dirs.into_iter()
-                .filter_map(|dir| dir.strip_prefix("plugins/").map(str::to_owned))
-                .collect()
-        });
-        (files, directories)
-    } else {
-        (manifest.files, manifest.directories)
-    };
-    Ok(Unit {
-        mod_id: id.to_owned(),
-        version: version.to_owned(),
-        target,
-        directory,
-        files,
-        directories,
-        mutable_link: false,
-    })
+    build_unit(store, id, version, false).map(|(unit, _)| unit)
 }
 
 fn deployment_unit(
     store: &Store,
     id: &str,
     version: &str,
+) -> Result<(Unit, PathBuf), ProfileError> {
+    build_unit(store, id, version, true)
+}
+
+fn build_unit(
+    store: &Store,
+    id: &str,
+    version: &str,
+    verify_source: bool,
 ) -> Result<(Unit, PathBuf), ProfileError> {
     let missing = || ProfileError::MissingVersion {
         mod_id: id.to_owned(),
@@ -230,8 +191,15 @@ fn deployment_unit(
         ));
     }
     validate_file_paths(&payload, &manifest.files, manifest.directories.as_deref())?;
-    let (layout, source) = verified_deployment_source(payload, &manifest)
-        .map_err(|path| invalid(&path, "Store payload failed verification"))?;
+    let (layout, source) = if verify_source {
+        verified_deployment_source(payload, &manifest)
+            .map_err(|path| invalid(&path, "Store payload failed verification"))?
+    } else {
+        (
+            crate::profiles::deployment::manifest_deployment(&manifest),
+            payload,
+        )
+    };
     let (target, directory) = match layout {
         Deployment::File(name) => (name, false),
         Deployment::Directory => (manifest_directory_name(id, &manifest).to_owned(), true),
@@ -318,13 +286,13 @@ fn verify_plugins(
     verify_plugins_parallel(root, units, profile, true, &verify_unit)
 }
 
-fn verify_plugins_parallel(
+type PlannedUnit<'a> = (&'a Unit, PathBuf, bool);
+
+fn plan_plugin_units<'a>(
     root: &Path,
-    units: &[Unit],
+    units: &'a [Unit],
     profile: &Profile,
-    check_guids: bool,
-    verify: &(impl Fn(&Path, &Unit) -> Result<(), ProfileError> + Sync),
-) -> Result<Vec<PathBuf>, ProfileError> {
+) -> Result<(BTreeSet<std::ffi::OsString>, Vec<PlannedUnit<'a>>), ProfileError> {
     require_directory(root)?;
     let mut expected = BTreeSet::new();
     let mut folded = BTreeSet::new();
@@ -353,39 +321,90 @@ fn verify_plugins_parallel(
         }
         planned.push((unit, target, resource));
     }
+    Ok((expected, planned))
+}
 
-    let check_one = |(unit, target, resource): &(&Unit, PathBuf, bool)| -> Result<Vec<(String, String)>, ProfileError> {
-        if *resource {
-            if check_guids {
-                mutable::resource_inventory(target)?;
-            } else {
-                require_directory(target)?;
+fn collect_unit_guids(target: &Path, unit: &Unit) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    for file in &unit.files {
+        let path = if unit.directory {
+            target.join(&file.path)
+        } else {
+            target.to_path_buf()
+        };
+        if path
+            .extension()
+            .is_some_and(|suffix| suffix.eq_ignore_ascii_case("dll"))
+            && let Some(evidence) = mods::read_dll_evidence(&path)
+        {
+            let label = format!("{}@{}", unit.mod_id, unit.version);
+            for guid in evidence.plugin_guids {
+                found.push((guid, label.clone()));
             }
-            return Ok(Vec::new());
         }
-        verify(target, unit)?;
-        let mut found = Vec::new();
-        if check_guids {
-            for file in &unit.files {
-                let path = if unit.directory {
-                    target.join(&file.path)
+    }
+    found
+}
+
+fn insert_unit_guids(
+    guids: &mut BTreeMap<String, String>,
+    found: Vec<(String, String)>,
+) -> Result<(), ProfileError> {
+    for (guid, label) in found {
+        if let Some(first) = guids.insert(guid.to_ascii_lowercase(), label.clone()) {
+            return Err(ProfileError::DuplicatePlugin {
+                guid,
+                first,
+                second: label,
+            });
+        }
+    }
+    Ok(())
+}
+
+fn collect_unmanaged_entries(
+    root: &Path,
+    expected: &BTreeSet<std::ffi::OsString>,
+) -> Result<Vec<PathBuf>, ProfileError> {
+    // Mods write into the plugins directory at runtime, so entries nobody deployed are left
+    // alone instead of failing the check; only a collision with a planned target is a conflict.
+    let mut unmanaged = Vec::new();
+    for entry in at(root, fs::read_dir(root))? {
+        let entry = at(root, entry)?;
+        if !expected.contains(&entry.file_name()) {
+            unmanaged.push(entry.path());
+        }
+    }
+    unmanaged.sort();
+    Ok(unmanaged)
+}
+
+fn verify_plugins_parallel(
+    root: &Path,
+    units: &[Unit],
+    profile: &Profile,
+    check_guids: bool,
+    verify: &(impl Fn(&Path, &Unit) -> Result<(), ProfileError> + Sync),
+) -> Result<Vec<PathBuf>, ProfileError> {
+    let (expected, planned) = plan_plugin_units(root, units, profile)?;
+
+    let check_one =
+        |(unit, target, resource): &PlannedUnit<'_>| -> Result<Vec<(String, String)>, ProfileError> {
+            if *resource {
+                if check_guids {
+                    mutable::resource_inventory(target)?;
                 } else {
-                    target.clone()
-                };
-                if path
-                    .extension()
-                    .is_some_and(|suffix| suffix.eq_ignore_ascii_case("dll"))
-                    && let Some(evidence) = mods::read_dll_evidence(&path)
-                {
-                    let label = format!("{}@{}", unit.mod_id, unit.version);
-                    for guid in evidence.plugin_guids {
-                        found.push((guid, label.clone()));
-                    }
+                    require_directory(target)?;
                 }
+                return Ok(Vec::new());
             }
-        }
-        Ok(found)
-    };
+            verify(target, unit)?;
+            Ok(if check_guids {
+                collect_unit_guids(target, unit)
+            } else {
+                Vec::new()
+            })
+        };
 
     let workers = if planned.len() >= 4 {
         std::thread::available_parallelism()
@@ -426,28 +445,11 @@ fn verify_plugins_parallel(
         })
     };
 
-    let mut guids = std::collections::BTreeMap::new();
+    let mut guids = BTreeMap::new();
     for result in per_unit {
-        for (guid, label) in result? {
-            if let Some(first) = guids.insert(guid.to_ascii_lowercase(), label.clone()) {
-                return Err(ProfileError::DuplicatePlugin {
-                    guid,
-                    first,
-                    second: label,
-                });
-            }
-        }
+        insert_unit_guids(&mut guids, result?)?;
     }
-
-    let mut unmanaged = Vec::new();
-    for entry in at(root, fs::read_dir(root))? {
-        let entry = at(root, entry)?;
-        if !expected.contains(&entry.file_name()) {
-            unmanaged.push(entry.path());
-        }
-    }
-    unmanaged.sort();
-    Ok(unmanaged)
+    collect_unmanaged_entries(root, &expected)
 }
 
 fn verify_plugins_with(
@@ -456,71 +458,17 @@ fn verify_plugins_with(
     profile: &Profile,
     mut verify: impl FnMut(&Path, &Unit) -> Result<(), ProfileError>,
 ) -> Result<Vec<PathBuf>, ProfileError> {
-    require_directory(root)?;
-    let mut expected = BTreeSet::new();
-    let mut folded = BTreeSet::new();
-    let mut guids = std::collections::BTreeMap::new();
-    for unit in units {
-        if !is_valid_name(&unit.target)
-            || !crate::install::is_safe_component(&unit.target)
-            || !folded.insert(unit.target.to_lowercase())
-        {
-            return Err(ProfileError::DuplicateTarget(root.join(&unit.target)));
-        }
-        expected.insert(std::ffi::OsString::from(&unit.target));
-        let target = root.join(&unit.target);
-        validate_file_paths(&target, &unit.files, unit.directories.as_deref())?;
-        let resource = profile
-            .entries
-            .iter()
-            .find(|entry| entry.mod_id == unit.mod_id && entry.version == unit.version)
-            .is_some_and(mutable::is_resource);
+    let (expected, planned) = plan_plugin_units(root, units, profile)?;
+    let mut guids = BTreeMap::new();
+    for (unit, target, resource) in planned {
         if resource {
-            if unit.mutable_link || !unit.directory || unit.target != unit.mod_id {
-                return Err(invalid(&target, "invalid runtime resource layout"));
-            }
             mutable::resource_inventory(&target)?;
             continue;
         }
-        if unit.mutable_link {
-            return Err(invalid(&target, "unexpected mutable link"));
-        }
         verify(&target, unit)?;
-        for file in &unit.files {
-            let path = if unit.directory {
-                target.join(&file.path)
-            } else {
-                target.clone()
-            };
-            if path
-                .extension()
-                .is_some_and(|suffix| suffix.eq_ignore_ascii_case("dll"))
-                && let Some(evidence) = mods::read_dll_evidence(&path)
-            {
-                for guid in evidence.plugin_guids {
-                    let label = format!("{}@{}", unit.mod_id, unit.version);
-                    if let Some(first) = guids.insert(guid.to_ascii_lowercase(), label.clone()) {
-                        return Err(ProfileError::DuplicatePlugin {
-                            guid,
-                            first,
-                            second: label,
-                        });
-                    }
-                }
-            }
-        }
+        insert_unit_guids(&mut guids, collect_unit_guids(&target, unit))?;
     }
-    // Mods write into the plugins directory at runtime, so entries nobody deployed are left
-    // alone instead of failing the check; only a collision with a planned target is a conflict.
-    let mut unmanaged = Vec::new();
-    for entry in at(root, fs::read_dir(root))? {
-        let entry = at(root, entry)?;
-        if !expected.contains(&entry.file_name()) {
-            unmanaged.push(entry.path());
-        }
-    }
-    unmanaged.sort();
-    Ok(unmanaged)
+    collect_unmanaged_entries(root, &expected)
 }
 
 fn verify_unit(target: &Path, unit: &Unit) -> Result<(), ProfileError> {

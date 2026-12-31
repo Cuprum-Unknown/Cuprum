@@ -52,10 +52,11 @@ pub fn launch_game(game_root: &Path) -> Result<String, LaunchError> {
         .ok_or_else(|| LaunchError::NoAppId(game_root.to_path_buf()))?;
     let url = format!("steam://rungameid/{app_id}");
     match platform::open_url(&url) {
-        Ok(child) => {
+        Ok(Some(child)) => {
             watch_handler(child, app_id.clone());
             Ok(app_id)
         }
+        Ok(None) => Ok(app_id),
         Err(url) => match platform::steam_app_launch(&app_id) {
             Ok(child) => {
                 wait_in_background(child);

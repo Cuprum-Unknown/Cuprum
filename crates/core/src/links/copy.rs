@@ -35,13 +35,14 @@ pub(crate) fn set_readonly(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn ensure_writable(permissions: &mut fs::Permissions) {
+pub(crate) fn ensure_writable(permissions: &mut fs::Permissions) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         permissions.set_mode(permissions.mode() | 0o200);
     }
     #[cfg(not(unix))]
+    #[allow(clippy::permissions_set_readonly_false)]
     {
         permissions.set_readonly(false);
     }
@@ -59,7 +60,7 @@ pub(crate) fn remove_file(path: &Path) -> io::Result<()> {
                 let meta = fs::symlink_metadata(path)?;
                 if !is_link(&meta) && meta.is_file() && meta.permissions().readonly() {
                     let mut permissions = meta.permissions();
-                    permissions.set_readonly(false);
+                    ensure_writable(&mut permissions);
                     fs::set_permissions(path, permissions)?;
                     fs::remove_file(path)
                 } else {
@@ -97,7 +98,7 @@ fn clear_readonly_tree(root: &Path) -> io::Result<()> {
     if meta.is_file() {
         let mut permissions = meta.permissions();
         if permissions.readonly() {
-            permissions.set_readonly(false);
+            ensure_writable(&mut permissions);
             fs::set_permissions(root, permissions)?;
         }
         return Ok(());
@@ -119,7 +120,7 @@ fn clear_readonly_tree(root: &Path) -> io::Result<()> {
             } else if meta.is_file() {
                 let mut permissions = meta.permissions();
                 if permissions.readonly() {
-                    permissions.set_readonly(false);
+                    ensure_writable(&mut permissions);
                     fs::set_permissions(&path, permissions)?;
                 }
             }

@@ -3,6 +3,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
@@ -440,6 +441,13 @@ fn unique_download_dir(directory: &Path) -> Result<PathBuf, HubError> {
             directory.display()
         ),
     )))
+}
+
+pub(super) fn check_cancel(cancel: Option<&AtomicBool>) -> Result<(), HubError> {
+    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err(HubError::Cancelled);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

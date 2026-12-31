@@ -59,75 +59,15 @@ pub struct RuntimeSelection {
     pub runtime_id: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DoorstopLaunch {
-    pub executable: PathBuf,
-    pub preloader: PathBuf,
-}
+pub use doorstop::DoorstopLaunch;
+use doorstop::native_target;
+#[cfg(test)]
+use doorstop::proton_path;
 
 #[must_use]
 pub(crate) struct SelectionCommit {
     launch: DoorstopLaunch,
     pub(crate) cleanup_error: Option<ProfileError>,
-}
-
-impl DoorstopLaunch {
-    fn target(&self) -> Result<String, ProfileError> {
-        let target = self
-            .preloader
-            .to_str()
-            .ok_or_else(|| invalid(&self.preloader, "Doorstop path is not valid Unicode"))?;
-        doorstop_path(target).ok_or_else(|| {
-            invalid(
-                &self.preloader,
-                "Doorstop cannot use this path on this platform",
-            )
-        })
-    }
-}
-
-#[cfg(windows)]
-fn doorstop_path(path: &str) -> Option<String> {
-    if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
-        return Some(format!(r"\\{unc}"));
-    }
-    Some(path.strip_prefix(r"\\?\").unwrap_or(path).to_owned())
-}
-
-#[cfg(target_os = "linux")]
-fn doorstop_path(path: &str) -> Option<String> {
-    proton_path(path)
-}
-
-#[cfg(any(target_os = "linux", test))]
-fn proton_path(path: &str) -> Option<String> {
-    if !path.starts_with('/') || path.contains(['\\', '"', ':']) {
-        return None;
-    }
-    Some(format!("Z:{}", path.replace('/', "\\")))
-}
-
-#[cfg(not(any(windows, target_os = "linux")))]
-fn doorstop_path(_path: &str) -> Option<String> {
-    None
-}
-
-#[cfg(windows)]
-fn native_target(path: &str) -> Option<PathBuf> {
-    let path = PathBuf::from(path);
-    path.is_absolute().then_some(path)
-}
-
-#[cfg(target_os = "linux")]
-fn native_target(path: &str) -> Option<PathBuf> {
-    path.strip_prefix(r"Z:\")
-        .map(|tail| PathBuf::from(format!("/{}", tail.replace('\\', "/"))))
-}
-
-#[cfg(not(any(windows, target_os = "linux")))]
-fn native_target(_path: &str) -> Option<PathBuf> {
-    None
 }
 
 #[derive(Debug, Serialize, Deserialize)]

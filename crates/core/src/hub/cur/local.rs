@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use super::{Hub, HubError, check_cancel, dedup_recipes, unique_download_dir};
+use super::{CurImport, Hub, HubError, check_cancel, dedup_recipes, unique_download_dir};
 use crate::cur::{
     self, BRIDGE_ID, Dependency, InstallTarget, PREFIX, PackageKind, Recipe, SourceKind,
     SourceOrigin, SourceSpec, assemble,
@@ -16,9 +16,11 @@ use crate::network::{DownloadProgress, Network, NetworkError, ReleaseAsset};
 use crate::packages::{self, PackagePlan};
 use crate::profiles::{Profile, ProfileError};
 use crate::store::Store;
+#[cfg(test)]
+use crate::transactions::PackageAction;
 use crate::transactions::{
-    DependencyState, PackageAction, TransactionPlan, solver,
-    universe::{CandidateUniverse, ExactRequirement, VerifiedProvider},
+    DependencyState, TransactionPlan,
+    universe::{ExactRequirement, VerifiedProvider},
 };
 
 #[cfg(all(test, any(windows, target_os = "linux")))]
@@ -56,16 +58,7 @@ impl Hub {
         progress: &mut dyn FnMut(DownloadProgress),
         cancel: &AtomicBool,
     ) -> Result<(), HubError> {
-        let ts_catalogue = self.cached_thunderstore_packages().ok();
-        let ts_slice = ts_catalogue.as_deref().map(Vec::as_slice).unwrap_or(&[]);
-        let mut import = |item: LocalImport<'_>| match item {
-            LocalImport::Recipe(recipe) => {
-                self.fetch_and_import_recipe(recipe, manual_files, progress, cancel)
-            }
-            LocalImport::Thunderstore(entry) => {
-                self.stage_thunderstore_entry(entry, ts_slice, progress, Some(cancel))
-            }
-        };
+        let mut import = self.cur_importer(manual_files, progress, cancel);
         self.apply_cur_local_recipe_with(
             confirmed,
             cancel,
@@ -112,89 +105,14 @@ impl Hub {
                 }
             }
         }
-        self.require_generation_deployment()?;
-        let verified_active = self
-            .active_runtime(true)?
-            .ok_or(ProfileError::PlanChanged)?;
-        let before = &verified_active.1;
         let id = recipe.package.id.clone();
         let version = recipe.version_key();
-        let mut current = TransactionPlan::between(before, before).map_err(HubError::Plan)?;
-        if let Some(old) = before.entries.iter().find(|entry| {
-            entry.enabled
-                && entry.source.as_deref() == Some(id.as_str())
-                && cur::compare_versions(&version, &entry.version)
-                    == Some(std::cmp::Ordering::Greater)
-        }) {
-            current.dependencies.retain(|edge| {
-                !(edge.dependent == old.mod_id
-                    && matches!(edge.state, DependencyState::VersionMismatch { .. })
-                    && Dependency::parse(&edge.requirement)
-                        .is_some_and(|dep| dep.system_match().is_some() || dep.is_bepinex()))
-            });
-        }
-        self.validate_generation_plan(&current)?;
-        let context = (self.plugins_dir()?, self.store.root().to_owned());
-        let mut all_recipes = vec![recipe.clone()];
-        all_recipes.extend(load_remote(&recipe, before)?);
-        let all_recipes = dedup_recipes(all_recipes);
-        let mut ts_catalogue = if needs_thunderstore_catalogue(&all_recipes) {
-            self.cached_thunderstore_packages()
-                .map(|pkgs| pkgs.as_ref().clone())
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-        let bepinex_status = self.bepinex_status().ok();
-        let bepinex_ver = bepinex_status
-            .as_ref()
-            .and_then(cur::bepinex_version_triplet);
-        let request =
-            ExactRequirement::parse(&format!("{id}@{version}")).map_err(HubError::Plan)?;
-        let external =
-            collect_cur_external_providers(&current, &mut ts_catalogue, bepinex_status.as_ref())?;
-        let universe = CandidateUniverse::build_cur(
-            &current.after,
-            &all_recipes,
-            &ts_catalogue,
-            request,
-            external,
-            bepinex_ver,
-            &self.catalogs.identities,
-        )
-        .map_err(HubError::Plan)?;
-        let mut plan = solver::preview(universe).map_err(HubError::DependencyResolution)?;
-        plan.request = Some((id.clone(), version.clone()));
-        for change in &plan.changes {
-            if !matches!(
-                change.action,
-                PackageAction::Install | PackageAction::Upgrade | PackageAction::Replace
-            ) {
-                continue;
-            }
-            let entry = change.after.as_ref().ok_or(ProfileError::PlanChanged)?;
-            if entry
-                .source
-                .as_deref()
-                .is_some_and(|src| src.starts_with(crate::thunderstore::SOURCE_PREFIX))
-            {
-                continue;
-            }
-            let matched = all_recipes
-                .iter()
-                .find(|candidate| {
-                    candidate.available()
-                        && Some(&candidate.package.id) == entry.source.as_ref()
-                        && candidate.version_key() == entry.version
-                })
-                .ok_or(ProfileError::PlanChanged)?;
-            plan.cur_external_hosts.extend(matched.external_hosts());
-            plan.cur_recipes.push(matched.clone());
-        }
-        self.validate_generation_plan(&plan)?;
-        plan.generation_active = true;
-        plan.unmanaged = self.unmanaged_plugins()?;
-        plan.deployment_context = Some(context);
+        let (mut plan, verified_active) =
+            self.preview_cur_with_verified(&id, &version, |before| {
+                let mut all_recipes = vec![recipe.clone()];
+                all_recipes.extend(load_remote(&recipe, before)?);
+                Ok(dedup_recipes(all_recipes))
+            })?;
         plan.cur_local_recipe_path = Some(recipe_path.to_path_buf());
         plan.cur_selected_optdepends = normalized_opt;
         Ok((plan, verified_active))
@@ -205,74 +123,24 @@ impl Hub {
         confirmed: &TransactionPlan,
         cancel: &AtomicBool,
         load_remote: impl FnOnce(&Recipe, &Profile) -> Result<Vec<Recipe>, HubError>,
-        import: &mut dyn FnMut(LocalImport<'_>) -> Result<(), HubError>,
+        import: &mut dyn FnMut(CurImport<'_>) -> Result<(), HubError>,
     ) -> Result<(), HubError> {
-        check_cancel(cancel)?;
-        let _lock = self.deployment_lock()?;
-        self.ensure_game_closed()?;
-        let recipe_path = confirmed
-            .cur_local_recipe_path
-            .as_deref()
-            .ok_or(ProfileError::PlanChanged)?;
-        let (current, verified_active) = match self.preview_cur_local_recipe_with_verified(
-            recipe_path,
-            &confirmed.cur_selected_optdepends,
-            load_remote,
-        ) {
-            Err(HubError::Plan(_) | HubError::DependencyResolution(_)) => {
-                return Err(ProfileError::PlanChanged.into());
-            }
-            result => result?,
-        };
-        if current != *confirmed {
-            return Err(ProfileError::PlanChanged.into());
-        }
-        if current
-            .changes
-            .iter()
-            .all(|change| change.action == PackageAction::Keep)
-        {
-            return Ok(());
-        }
-        for change in &current.changes {
-            if !matches!(
-                change.action,
-                PackageAction::Install | PackageAction::Upgrade | PackageAction::Replace
-            ) {
-                continue;
-            }
-            if let Some(entry) = &change.after
-                && entry
-                    .source
+        self.apply_cur_plan_with(
+            confirmed,
+            cancel,
+            || {
+                let recipe_path = confirmed
+                    .cur_local_recipe_path
                     .as_deref()
-                    .is_some_and(|src| src.starts_with(crate::thunderstore::SOURCE_PREFIX))
-            {
-                check_cancel(cancel)?;
-                import(LocalImport::Thunderstore(entry))?;
-            }
-        }
-        for recipe in &current.cur_recipes {
-            check_cancel(cancel)?;
-            import(LocalImport::Recipe(recipe))?;
-        }
-        let lang_recipes: Vec<Recipe> = current
-            .cur_recipes
-            .iter()
-            .filter(|recipe| recipe.package.kind == PackageKind::Localization)
-            .cloned()
-            .collect();
-        self.publish_v2_verified(
-            Some(&current.before),
-            Some(&verified_active),
-            &current.after,
-            |_| check_cancel(cancel),
-        )?;
-        drop(_lock);
-        for recipe in &lang_recipes {
-            check_cancel(cancel)?;
-            self.apply_cur_localization_from_store(recipe)?;
-        }
-        Ok(())
+                    .ok_or(ProfileError::PlanChanged)?;
+                self.preview_cur_local_recipe_with_verified(
+                    recipe_path,
+                    &confirmed.cur_selected_optdepends,
+                    load_remote,
+                )
+            },
+            import,
+        )
     }
 
     pub(super) fn apply_cur_localization_from_store(
@@ -574,11 +442,6 @@ fn validate_bridge_assembled(
         )));
     }
     Ok(())
-}
-
-enum LocalImport<'a> {
-    Recipe(&'a Recipe),
-    Thunderstore(&'a crate::profiles::ProfileEntry),
 }
 
 pub(super) fn source_max_bytes(source: &SourceSpec) -> Result<u64, HubError> {

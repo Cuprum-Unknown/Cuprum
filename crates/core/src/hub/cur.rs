@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 
 use super::{Hub, HubError, unique_download_dir};
 use crate::cur::{self, CurSourceConfig, Dependency, PackageKind, Recipe, RepoCatalog};
@@ -41,15 +41,7 @@ impl Hub {
     ) -> Result<TransactionPlan, HubError> {
         source.validate().map_err(HubError::CurRegistry)?;
         self.preview_cur_with(id, version, |before| {
-            let mut recipes = self.fetch_reachable_repo(source, catalog, id, || Ok(()))?;
-            if let Some(selected) = recipes
-                .iter()
-                .find(|r| r.available() && r.package.id == id && r.version_key() == version)
-                .cloned()
-            {
-                recipes.extend(self.load_remote_deps_for_recipe(&selected, before, || Ok(()))?);
-            }
-            Ok(dedup_recipes(recipes))
+            self.load_repo_recipes(source, catalog, id, version, before, || Ok(()))
         })
     }
 
@@ -62,8 +54,6 @@ impl Hub {
         progress: &mut dyn FnMut(DownloadProgress),
         cancel: &AtomicBool,
     ) -> Result<(), HubError> {
-        let ts_catalogue = self.cached_thunderstore_packages().ok();
-        let ts_slice = ts_catalogue.as_deref().map(Vec::as_slice).unwrap_or(&[]);
         let refresh = |before: &Profile, id: &str, version: &str| {
             let registry = self.cur_registry();
             if let Some(repo_id) = repo_id_from_package(id) {
@@ -75,34 +65,56 @@ impl Hub {
                     .cloned()
                     .ok_or(ProfileError::PlanChanged)?;
                 let catalog = registry.fetch_repo_catalog(&source)?;
-                let mut recipes =
-                    self.fetch_reachable_repo(&source, &catalog, id, || check_cancel(cancel))?;
-                if let Some(selected) = recipes
-                    .iter()
-                    .find(|r| r.available() && r.package.id == id && r.version_key() == version)
-                    .cloned()
-                {
-                    recipes.extend(
-                        self.load_remote_deps_for_recipe(&selected, before, || {
-                            check_cancel(cancel)
-                        })?,
-                    );
-                }
-                Ok(dedup_recipes(recipes))
+                self.load_repo_recipes(&source, &catalog, id, version, before, || {
+                    check_cancel(cancel)
+                })
             } else {
                 let catalog = registry.fetch_catalog()?;
                 self.fetch_reachable_official(&catalog, id, before, || check_cancel(cancel))
             }
         };
-        let mut import = |item: CurImport<'_>| match item {
-            CurImport::Thunderstore(entry) => {
-                self.stage_thunderstore_entry(entry, ts_slice, progress, Some(cancel))
-            }
-            CurImport::Recipe(recipe) => {
-                self.fetch_and_import_recipe(recipe, manual_files, progress, cancel)
-            }
-        };
+        let mut import = self.cur_importer(manual_files, progress, cancel);
         self.apply_cur_with(confirmed, cancel, refresh, &mut import)
+    }
+
+    pub(in crate::hub::cur) fn cur_importer<'a>(
+        &'a self,
+        manual_files: &'a BTreeMap<String, PathBuf>,
+        progress: &'a mut dyn FnMut(DownloadProgress),
+        cancel: &'a AtomicBool,
+    ) -> impl FnMut(CurImport<'_>) -> Result<(), HubError> + 'a {
+        let ts_catalogue = self.cached_thunderstore_packages().ok();
+        move |item: CurImport<'_>| {
+            let ts_slice = ts_catalogue.as_deref().map(Vec::as_slice).unwrap_or(&[]);
+            match item {
+                CurImport::Thunderstore(entry) => {
+                    self.stage_thunderstore_entry(entry, ts_slice, progress, Some(cancel))
+                }
+                CurImport::Recipe(recipe) => {
+                    self.fetch_and_import_recipe(recipe, manual_files, progress, cancel)
+                }
+            }
+        }
+    }
+
+    fn load_repo_recipes(
+        &self,
+        source: &CurSourceConfig,
+        catalog: &RepoCatalog,
+        id: &str,
+        version: &str,
+        before: &Profile,
+        mut check: impl FnMut() -> Result<(), HubError>,
+    ) -> Result<Vec<Recipe>, HubError> {
+        let mut recipes = self.fetch_reachable_repo(source, catalog, id, &mut check)?;
+        if let Some(selected) = recipes
+            .iter()
+            .find(|r| r.available() && r.package.id == id && r.version_key() == version)
+            .cloned()
+        {
+            recipes.extend(self.load_remote_deps_for_recipe(&selected, before, &mut check)?);
+        }
+        Ok(dedup_recipes(recipes))
     }
 
     pub(in crate::hub::cur) fn fetch_reachable_official(
@@ -110,36 +122,12 @@ impl Hub {
         catalog: &RepoCatalog,
         root_id: &str,
         before: &Profile,
-        mut check: impl FnMut() -> Result<(), HubError>,
+        check: impl FnMut() -> Result<(), HubError>,
     ) -> Result<Vec<Recipe>, HubError> {
         let network = crate::network::Network::same_host(registry::REGISTRY_HOST)?;
-        let mut fetched = BTreeSet::new();
-        let mut pending = VecDeque::from([root_id.to_owned()]);
-        let mut all = Vec::new();
-        while let Some(pkg_id) = pending.pop_front() {
-            if !fetched.insert(pkg_id.clone()) || catalog.summary(&pkg_id).is_none() {
-                continue;
-            }
-            check()?;
-            let shard = registry::fetch_package(&network, catalog, &pkg_id)?;
-            for recipe in &shard {
-                if !recipe.available() {
-                    continue;
-                }
-                for raw in &recipe.relations.depends {
-                    if let Some(dep) = Dependency::parse(raw) {
-                        let target = dep.package();
-                        if !fetched.contains(target)
-                            && catalog.summary(target).is_some()
-                            && !before_satisfies(before, &dep)
-                        {
-                            pending.push_back(target.to_owned());
-                        }
-                    }
-                }
-            }
-            all.extend(shard);
-        }
+        let all = fetch_reachable(catalog, root_id, Some(before), check, |pkg_id| {
+            registry::fetch_package(&network, catalog, pkg_id)
+        })?;
         Ok(dedup_recipes(all))
     }
 
@@ -148,34 +136,12 @@ impl Hub {
         source: &CurSourceConfig,
         catalog: &RepoCatalog,
         root_id: &str,
-        mut check: impl FnMut() -> Result<(), HubError>,
+        check: impl FnMut() -> Result<(), HubError>,
     ) -> Result<Vec<Recipe>, HubError> {
         let registry = self.cur_registry();
-        let mut fetched = BTreeSet::new();
-        let mut pending = VecDeque::from([root_id.to_owned()]);
-        let mut all = Vec::new();
-        while let Some(pkg_id) = pending.pop_front() {
-            if !fetched.insert(pkg_id.clone()) || catalog.summary(&pkg_id).is_none() {
-                continue;
-            }
-            check()?;
-            let shard = registry.fetch_repo_package(source, catalog, &pkg_id)?;
-            for recipe in &shard {
-                if !recipe.available() {
-                    continue;
-                }
-                for raw in &recipe.relations.depends {
-                    if let Some(dep) = Dependency::parse(raw) {
-                        let target = dep.package();
-                        if !fetched.contains(target) && catalog.summary(target).is_some() {
-                            pending.push_back(target.to_owned());
-                        }
-                    }
-                }
-            }
-            all.extend(shard);
-        }
-        Ok(all)
+        fetch_reachable(catalog, root_id, None, check, |pkg_id| {
+            registry.fetch_repo_package(source, catalog, pkg_id)
+        })
     }
 
     pub(in crate::hub::cur) fn preview_cur_with(
@@ -188,7 +154,7 @@ impl Hub {
             .map(|(plan, _)| plan)
     }
 
-    fn preview_cur_with_verified(
+    pub(in crate::hub::cur) fn preview_cur_with_verified(
         &self,
         id: &str,
         version: &str,
@@ -307,18 +273,31 @@ impl Hub {
         refresh: impl FnOnce(&Profile, &str, &str) -> Result<Vec<Recipe>, HubError>,
         import: &mut dyn FnMut(CurImport<'_>) -> Result<(), HubError>,
     ) -> Result<(), HubError> {
+        self.apply_cur_plan_with(
+            confirmed,
+            cancel,
+            || {
+                let (id, version) = confirmed
+                    .request
+                    .as_ref()
+                    .ok_or(ProfileError::PlanChanged)?;
+                self.preview_cur_with_verified(id, version, |before| refresh(before, id, version))
+            },
+            import,
+        )
+    }
+
+    pub(in crate::hub::cur) fn apply_cur_plan_with(
+        &self,
+        confirmed: &TransactionPlan,
+        cancel: &AtomicBool,
+        reverify: impl FnOnce() -> Result<(TransactionPlan, (String, Profile)), HubError>,
+        import: &mut dyn FnMut(CurImport<'_>) -> Result<(), HubError>,
+    ) -> Result<(), HubError> {
         check_cancel(cancel)?;
         let _lock = self.deployment_lock()?;
         self.ensure_game_closed()?;
-        let (id, version) = confirmed
-            .request
-            .as_ref()
-            .ok_or(ProfileError::PlanChanged)?;
-        let (current, verified_active) = match self.preview_cur_with_verified(
-            id,
-            version,
-            |before| refresh(before, id, version),
-        ) {
+        let (current, verified_active) = match reverify() {
             Err(HubError::Plan(_) | HubError::DependencyResolution(_)) => {
                 return Err(ProfileError::PlanChanged.into());
             }
@@ -376,6 +355,43 @@ impl Hub {
     }
 }
 
+fn fetch_reachable(
+    catalog: &RepoCatalog,
+    root_id: &str,
+    before: Option<&Profile>,
+    mut check: impl FnMut() -> Result<(), HubError>,
+    mut fetch: impl FnMut(&str) -> Result<Vec<Recipe>, HubError>,
+) -> Result<Vec<Recipe>, HubError> {
+    let mut fetched = BTreeSet::new();
+    let mut pending = VecDeque::from([root_id.to_owned()]);
+    let mut all = Vec::new();
+    while let Some(pkg_id) = pending.pop_front() {
+        if !fetched.insert(pkg_id.clone()) || catalog.summary(&pkg_id).is_none() {
+            continue;
+        }
+        check()?;
+        let shard = fetch(&pkg_id)?;
+        for recipe in &shard {
+            if !recipe.available() {
+                continue;
+            }
+            for raw in &recipe.relations.depends {
+                if let Some(dep) = Dependency::parse(raw) {
+                    let target = dep.package();
+                    if !fetched.contains(target)
+                        && catalog.summary(target).is_some()
+                        && before.is_none_or(|profile| !before_satisfies(profile, &dep))
+                    {
+                        pending.push_back(target.to_owned());
+                    }
+                }
+            }
+        }
+        all.extend(shard);
+    }
+    Ok(all)
+}
+
 pub(in crate::hub::cur) enum CurImport<'a> {
     Recipe(&'a Recipe),
     Thunderstore(&'a crate::profiles::ProfileEntry),
@@ -412,10 +428,7 @@ pub(in crate::hub::cur) fn dedup_recipes(recipes: Vec<Recipe>) -> Vec<Recipe> {
 }
 
 fn check_cancel(cancel: &AtomicBool) -> Result<(), HubError> {
-    if cancel.load(Ordering::Relaxed) {
-        return Err(HubError::Cancelled);
-    }
-    Ok(())
+    super::check_cancel(Some(cancel))
 }
 
 #[cfg(all(test, any(windows, target_os = "linux")))]

@@ -96,38 +96,37 @@ pub(super) fn copy_resource_with_inventory(
     Ok(result)
 }
 
-fn copy_and_hash_regular(from: &Path, to: &Path) -> Result<String, ProfileError> {
+pub(super) fn copy_and_hash_regular(from: &Path, to: &Path) -> Result<String, ProfileError> {
     use sha2::{Digest, Sha256};
     use std::io::{Read, Write};
 
     let mut input = at(from, fs::File::open(from))?;
     let mut permissions = at(from, input.metadata())?.permissions();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        permissions.set_mode(permissions.mode() | 0o200);
-    }
-    #[cfg(not(unix))]
-    {
-        permissions.set_readonly(false);
-    }
+    crate::links::ensure_writable(&mut permissions);
     let mut output = at(
         to,
         fs::OpenOptions::new().write(true).create_new(true).open(to),
     )?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; 128 * 1024];
-    loop {
-        let read = match input.read(&mut buffer) {
-            Ok(0) => break,
-            Ok(n) => n,
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(error) => return at(from, Err(error)),
-        };
-        hasher.update(&buffer[..read]);
-        at(to, output.write_all(&buffer[..read]))?;
+    let copy_result = (|| -> Result<(), ProfileError> {
+        loop {
+            let read = match input.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return at(from, Err(error)),
+            };
+            hasher.update(&buffer[..read]);
+            at(to, output.write_all(&buffer[..read]))?;
+        }
+        at(to, output.set_permissions(permissions))
+    })();
+    drop(output);
+    if let Err(error) = copy_result {
+        let _ = crate::links::remove_file(to);
+        return Err(error);
     }
-    at(to, output.set_permissions(permissions))?;
     let digest = hasher.finalize();
     Ok(digest.iter().map(|byte| format!("{byte:02x}")).collect())
 }

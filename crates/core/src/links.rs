@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 mod copy;
 use crate::paths::is_link;
 pub(crate) use copy::{
-    copy_file, copy_file_synced, copy_tree, materialize_file, materialize_tree, remove_dir_all,
-    remove_file,
+    copy_file, copy_file_synced, copy_tree, ensure_writable, materialize_file, materialize_tree,
+    remove_dir_all, remove_file,
 };
 #[cfg(windows)]
 pub(crate) use copy::{is_writable_text, set_readonly};
@@ -66,11 +66,32 @@ pub(crate) fn same_file(target: &Path, source: &Path) -> io::Result<bool> {
 pub(crate) fn same_file(target: &Path, source: &Path) -> io::Result<bool> {
     use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
 
-    #[derive(Default, PartialEq, Eq)]
+    #[derive(PartialEq, Eq)]
+    enum FileIdentity {
+        Extended { volume: u64, id: [u8; 16] },
+        Legacy { volume: u32, high: u32, low: u32 },
+    }
+
+    #[derive(Default)]
     #[repr(C)]
-    struct FileId {
+    struct FileIdInfo {
         volume: u64,
         id: [u8; 16],
+    }
+
+    #[derive(Default)]
+    #[repr(C)]
+    struct ByHandleFileInfo {
+        attributes: u32,
+        creation: [u32; 2],
+        last_access: [u32; 2],
+        last_write: [u32; 2],
+        volume_serial: u32,
+        size_high: u32,
+        size_low: u32,
+        links: u32,
+        index_high: u32,
+        index_low: u32,
     }
 
     #[link(name = "kernel32")]
@@ -78,14 +99,22 @@ pub(crate) fn same_file(target: &Path, source: &Path) -> io::Result<bool> {
         fn GetFileInformationByHandleEx(
             file: std::os::windows::io::RawHandle,
             class: i32,
-            data: *mut FileId,
+            data: *mut FileIdInfo,
             size: u32,
+        ) -> i32;
+        fn GetFileInformationByHandle(
+            file: std::os::windows::io::RawHandle,
+            data: *mut ByHandleFileInfo,
         ) -> i32;
     }
 
-    fn file_id(path: &Path) -> io::Result<Option<FileId>> {
+    fn file_id(path: &Path) -> io::Result<Option<FileIdentity>> {
         const FILE_ID_INFO_CLASS: i32 = 18;
         const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        let pre = fs::symlink_metadata(path)?;
+        if !pre.is_file() || is_link(&pre) {
+            return Ok(None);
+        }
         let file = fs::OpenOptions::new()
             .read(true)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
@@ -94,20 +123,36 @@ pub(crate) fn same_file(target: &Path, source: &Path) -> io::Result<bool> {
         if !metadata.is_file() || is_link(&metadata) {
             return Ok(None);
         }
-        let mut id = FileId::default();
+        let mut id = FileIdInfo::default();
         // SAFETY: The open handle and the writable FILE_ID_INFO buffer live across this call.
         let ok = unsafe {
             GetFileInformationByHandleEx(
                 file.as_raw_handle(),
                 FILE_ID_INFO_CLASS,
                 &mut id,
-                std::mem::size_of::<FileId>() as u32,
+                std::mem::size_of::<FileIdInfo>() as u32,
             )
         };
-        if ok == 0 {
+        if ok != 0 {
+            return Ok(Some(FileIdentity::Extended {
+                volume: id.volume,
+                id: id.id,
+            }));
+        }
+        let error = io::Error::last_os_error();
+        if !matches!(error.raw_os_error(), Some(1 | 50)) {
+            return Err(error);
+        }
+        let mut legacy = ByHandleFileInfo::default();
+        // SAFETY: The open handle and writable BY_HANDLE_FILE_INFORMATION live across this call.
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut legacy) } == 0 {
             return Err(io::Error::last_os_error());
         }
-        Ok(Some(id))
+        Ok(Some(FileIdentity::Legacy {
+            volume: legacy.volume_serial,
+            high: legacy.index_high,
+            low: legacy.index_low,
+        }))
     }
 
     let Some(source_id) = file_id(source)? else {

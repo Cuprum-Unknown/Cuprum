@@ -150,7 +150,12 @@ fn import_respects_the_existing_deployment_lock_before_writing() {
     p.export(&[0]);
     let plan = p.receiver.plan_cupkg_import(&p.package, "").unwrap();
     assert!(plan.blockers.is_empty(), "{:?}", plan.blockers);
-    let lock = fs::File::create(p.receiver.app_data.join("Thunderstore.lock")).unwrap();
+    let lock = fs::File::create(
+        p.receiver
+            .app_data
+            .join(super::deployment_transaction::DEPLOYMENT_LOCK_FILE),
+    )
+    .unwrap();
     lock.try_lock().unwrap();
     assert!(matches!(
         p.receiver.apply_cupkg_controlled(&plan, None),

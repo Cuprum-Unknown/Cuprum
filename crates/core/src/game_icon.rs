@@ -206,41 +206,21 @@ fn find_directory_id(rsrc: &[u8], dir_offset: usize, target_id: u32) -> Option<u
 }
 
 fn directory_children(rsrc: &[u8], dir_offset: usize) -> Vec<usize> {
-    let Some(named) = read_u16(rsrc, dir_offset + 12).map(usize::from) else {
-        return Vec::new();
-    };
-    let Some(ids) = read_u16(rsrc, dir_offset + 14).map(usize::from) else {
-        return Vec::new();
-    };
-    let total = named.saturating_add(ids).min(256);
-    let Some(entries_start) = dir_offset.checked_add(16) else {
-        return Vec::new();
-    };
-    let mut out = Vec::with_capacity(total);
-    for i in 0..total {
-        let Some(entry) = entries_start.checked_add(i * 8) else {
-            break;
-        };
-        let Some(value) = read_u32(rsrc, entry + 4) else {
-            break;
-        };
-        if value & 0x8000_0000 != 0
-            && let Ok(sub) = usize::try_from(value & 0x7FFF_FFFF)
-        {
-            out.push(sub);
-        }
-    }
-    out
+    directory_entries(rsrc, dir_offset, true, 256)
 }
 
 fn directory_leaf_entries(rsrc: &[u8], dir_offset: usize) -> Vec<usize> {
+    directory_entries(rsrc, dir_offset, false, 64)
+}
+
+fn directory_entries(rsrc: &[u8], dir_offset: usize, subdirs: bool, limit: usize) -> Vec<usize> {
     let Some(named) = read_u16(rsrc, dir_offset + 12).map(usize::from) else {
         return Vec::new();
     };
     let Some(ids) = read_u16(rsrc, dir_offset + 14).map(usize::from) else {
         return Vec::new();
     };
-    let total = named.saturating_add(ids).min(64);
+    let total = named.saturating_add(ids).min(limit);
     let Some(entries_start) = dir_offset.checked_add(16) else {
         return Vec::new();
     };
@@ -252,10 +232,11 @@ fn directory_leaf_entries(rsrc: &[u8], dir_offset: usize) -> Vec<usize> {
         let Some(value) = read_u32(rsrc, entry + 4) else {
             break;
         };
-        if value & 0x8000_0000 == 0
-            && let Ok(leaf) = usize::try_from(value)
+        let is_subdir = value & 0x8000_0000 != 0;
+        if is_subdir == subdirs
+            && let Ok(offset) = usize::try_from(if subdirs { value & 0x7FFF_FFFF } else { value })
         {
-            out.push(leaf);
+            out.push(offset);
         }
     }
     out

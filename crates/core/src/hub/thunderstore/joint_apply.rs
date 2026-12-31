@@ -180,13 +180,8 @@ impl Hub {
     }
 }
 
+use super::super::check_cancel;
+
 fn changed() -> HubError {
     profiles::ProfileError::PlanChanged.into()
-}
-
-fn check_cancel(cancel: Option<&std::sync::atomic::AtomicBool>) -> Result<(), HubError> {
-    if cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) {
-        return Err(HubError::Cancelled);
-    }
-    Ok(())
 }

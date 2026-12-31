@@ -15,7 +15,7 @@ use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::AtomicBool,
 };
 
 #[path = "cupkg_downloads.rs"]
@@ -71,17 +71,12 @@ pub struct CupkgPlan {
     downloads: BTreeSet<usize>,
 }
 
+use super::check_cancel;
+
 #[derive(Clone, Copy)]
 struct Confirmation<'a> {
     plan: &'a CupkgPlan,
     cancel: Option<&'a AtomicBool>,
-}
-
-fn check_cancel(cancel: Option<&AtomicBool>) -> Result<()> {
-    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-        return Err(HubError::Cancelled);
-    }
-    Ok(())
 }
 
 impl CupkgPlan {

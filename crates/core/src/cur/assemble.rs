@@ -353,13 +353,9 @@ fn validate_dest_path(path: &str) -> Result<(), String> {
 )]
 mod tests {
     use super::*;
+    use crate::store::sha256_hex;
     use crate::test_support::temp_dir;
-    use sha2::{Digest, Sha256};
     use std::io::Write;
-
-    fn sha256_hex(bytes: &[u8]) -> String {
-        format!("{:x}", Sha256::digest(bytes))
-    }
 
     fn write_zip(path: &Path, entries: &[(&str, &[u8])]) -> String {
         let file = File::create(path).unwrap();

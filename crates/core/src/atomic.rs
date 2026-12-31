@@ -40,6 +40,8 @@ fn write_then_rename(temporary: &Path, path: &Path, bytes: &[u8], mode: &Mode) -
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
+    #[cfg(not(unix))]
+    let _ = mode;
     let mut file = options.open(temporary)?;
     file.write_all(bytes)?;
     file.sync_all()?;

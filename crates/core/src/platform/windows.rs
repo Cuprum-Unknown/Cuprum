@@ -66,6 +66,14 @@ fn push_unique(roots: &mut Vec<PathBuf>, path: PathBuf) {
 #[link(name = "shell32")]
 unsafe extern "system" {
     fn IsUserAnAdmin() -> i32;
+    fn ShellExecuteW(
+        hwnd: *mut std::ffi::c_void,
+        operation: *const u16,
+        file: *const u16,
+        parameters: *const u16,
+        directory: *const u16,
+        show_cmd: i32,
+    ) -> isize;
 }
 
 pub fn elevated() -> bool {
@@ -73,13 +81,35 @@ pub fn elevated() -> bool {
     unsafe { IsUserAnAdmin() != 0 }
 }
 
-pub fn open_url(url: &str) -> io::Result<Child> {
-    Command::new("cmd")
-        .args(["/C", "start", "", url])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
+pub fn open_url(url: &str) -> io::Result<Option<Child>> {
+    const SW_SHOWNORMAL: i32 = 1;
+    if url.contains('\0') {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "URL contains a NUL byte",
+        ));
+    }
+    let operation: Vec<u16> = "open\0".encode_utf16().collect();
+    let target: Vec<u16> = url.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: `operation` and `target` are live null-terminated UTF-16 strings;
+    // null pointers for hwnd/parameters/directory are documented optional arguments.
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            operation.as_ptr(),
+            target.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if result > 32 {
+        Ok(None)
+    } else {
+        Err(io::Error::other(format!(
+            "ShellExecuteW failed with code {result}"
+        )))
+    }
 }
 
 pub fn steam_executable() -> PathBuf {

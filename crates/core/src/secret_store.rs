@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use aes_gcm::aead::{AeadCore, AeadInPlace, KeyInit, OsRng};
 use aes_gcm::{Aes256Gcm, Nonce, Tag};
 
-const MAGIC: &[u8; 4] = b"CHK1";
+const MAGIC: &[u8; 4] = b"CUK9";
 const NONCE_LEN: usize = 12;
 const TAG_LEN: usize = 16;
 const KEY_LEN: usize = 32;
@@ -247,6 +247,10 @@ mod tests {
         let data = store.data_path();
         let bytes = fs::read(&data).unwrap();
         fs::write(&data, &bytes[..bytes.len() - 1]).unwrap();
+        assert_eq!(store.load(), None);
+        let mut legacy = bytes;
+        legacy[..4].copy_from_slice(b"CHK1");
+        fs::write(&data, &legacy).unwrap();
         assert_eq!(store.load(), None);
         fs::write(&data, b"nope").unwrap();
         assert_eq!(store.load(), None);

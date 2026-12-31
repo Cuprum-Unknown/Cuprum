@@ -1,10 +1,80 @@
 //! Doorstop 4 configuration shared by Steam and Cuprum.
-use std::{fs, io, path::Path};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+use serde::Serialize;
 
 use super::{ProfileError, at, invalid, lock_file};
 use crate::{atomic, paths};
 
 const FILE: &str = "doorstop_config.ini";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DoorstopLaunch {
+    pub executable: PathBuf,
+    pub preloader: PathBuf,
+}
+
+impl DoorstopLaunch {
+    pub(super) fn target(&self) -> Result<String, ProfileError> {
+        let target = self
+            .preloader
+            .to_str()
+            .ok_or_else(|| invalid(&self.preloader, "Doorstop path is not valid Unicode"))?;
+        doorstop_path(target).ok_or_else(|| {
+            invalid(
+                &self.preloader,
+                "Doorstop cannot use this path on this platform",
+            )
+        })
+    }
+}
+
+#[cfg(windows)]
+fn doorstop_path(path: &str) -> Option<String> {
+    if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
+        return Some(format!(r"\\{unc}"));
+    }
+    Some(path.strip_prefix(r"\\?\").unwrap_or(path).to_owned())
+}
+
+#[cfg(target_os = "linux")]
+fn doorstop_path(path: &str) -> Option<String> {
+    proton_path(path)
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn proton_path(path: &str) -> Option<String> {
+    if !path.starts_with('/') || path.contains(['\\', '"', ':']) {
+        return None;
+    }
+    Some(format!("Z:{}", path.replace('/', "\\")))
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn doorstop_path(_path: &str) -> Option<String> {
+    None
+}
+
+#[cfg(windows)]
+pub(super) fn native_target(path: &str) -> Option<PathBuf> {
+    let path = PathBuf::from(path);
+    path.is_absolute().then_some(path)
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn native_target(path: &str) -> Option<PathBuf> {
+    path.strip_prefix(r"Z:\")
+        .map(|tail| PathBuf::from(format!("/{}", tail.replace('\\', "/"))))
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+pub(super) fn native_target(_path: &str) -> Option<PathBuf> {
+    None
+}
 
 pub(crate) fn setup_digest(game: &Path) -> Result<[u8; 32], ProfileError> {
     use sha2::{Digest, Sha256};

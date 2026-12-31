@@ -16,10 +16,11 @@ impl Hub {
             .ok_or(HubError::MissingMetadataLink)?;
         let mut url = metadata::nexus_public_page(link).ok_or(HubError::UnsafeMetadataLink)?;
         url.set_query(Some("tab=files"));
-        let mut child = platform::open_url(url.as_str()).map_err(HubError::OpenLink)?;
-        thread::spawn(move || {
-            let _ = child.wait();
-        });
+        if let Some(mut child) = platform::open_url(url.as_str()).map_err(HubError::OpenLink)? {
+            thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
         self.logs.activity(
             "Nexus",
             &format!("Opened the Nexus download page for mod {mod_id}."),

@@ -3,39 +3,61 @@
 use super::{Hub, HubError};
 use crate::profiles::{
     Profile, ProfileError,
-    catalog::{RuntimeSelection, SelectionCommit},
+    catalog::{DoorstopLaunch, RuntimeSelection, SelectionCommit},
     generations::history,
 };
 
+struct ActiveRuntimeWrite {
+    selected: Option<DoorstopLaunch>,
+    active: Option<(String, Profile)>,
+}
+
 impl Hub {
+    fn prepare_runtime_write(
+        &self,
+        catalog: &crate::profiles::catalog::ProfileCatalog,
+        installation: &str,
+        expected: Option<&Profile>,
+        verified_active: Option<&(String, Profile)>,
+    ) -> Result<ActiveRuntimeWrite, HubError> {
+        let selected = catalog.selected_launch(installation)?;
+        let active = if let Some(verified) = verified_active {
+            let current = catalog.active_snapshot(installation, false)?;
+            if current.as_ref() != Some(verified) {
+                return Err(ProfileError::PlanChanged.into());
+            }
+            current
+        } else {
+            catalog.active_snapshot(installation, true)?
+        };
+        if active.as_ref().map(|(_, profile)| profile) != expected {
+            return Err(ProfileError::PlanChanged.into());
+        }
+        Ok(ActiveRuntimeWrite { selected, active })
+    }
+
+    fn require_writable_game_root(&self) -> Result<std::path::PathBuf, HubError> {
+        self.check_pending_install()?;
+        let game = self.game_folder().ok_or(HubError::NoGameFolder)?;
+        if self.game_running()? {
+            return Err(HubError::GameRunning);
+        }
+        Ok(game)
+    }
+
     pub(in crate::hub) fn try_reuse_profile_runtime_verified(
         &self,
         expected: Option<&Profile>,
         verified_active: Option<&(String, Profile)>,
         profile: &Profile,
     ) -> Result<bool, HubError> {
-        self.check_pending_install()?;
-        let game = self.game_folder().ok_or(HubError::NoGameFolder)?;
-        if self.game_running()? {
-            return Err(HubError::GameRunning);
-        }
+        let game = self.require_writable_game_root()?;
         let catalog = self.profile_catalog();
         let Some(installation) = catalog.installation_for_game(&game)? else {
             return Ok(false);
         };
-        let selected = catalog.selected_launch(&installation)?;
-        let active = if let Some(verified) = verified_active {
-            let current = catalog.active_snapshot(&installation, false)?;
-            if current.as_ref() != Some(verified) {
-                return Err(ProfileError::PlanChanged.into());
-            }
-            current
-        } else {
-            catalog.active_snapshot(&installation, true)?
-        };
-        if active.as_ref().map(|(_, profile)| profile) != expected {
-            return Err(ProfileError::PlanChanged.into());
-        }
+        let ActiveRuntimeWrite { selected, active } =
+            self.prepare_runtime_write(&catalog, &installation, expected, verified_active)?;
         let profile_id = profile.id.as_deref().ok_or(ProfileError::PlanChanged)?;
         let mut candidate = None;
         for (id, snapshot) in catalog.runtime_history(&installation, profile_id)? {
@@ -110,26 +132,11 @@ impl Hub {
         profile: &Profile,
         validate: impl FnOnce(&std::path::Path) -> Result<(), HubError>,
     ) -> Result<(), HubError> {
-        self.check_pending_install()?;
-        let game = self.game_folder().ok_or(HubError::NoGameFolder)?;
-        if self.game_running()? {
-            return Err(HubError::GameRunning);
-        }
+        let game = self.require_writable_game_root()?;
         let catalog = self.profile_catalog();
         let installation = catalog.register_installation(&game)?;
-        let selected = catalog.selected_launch(&installation)?;
-        let active = if let Some(verified) = verified_active {
-            let current = catalog.active_snapshot(&installation, false)?;
-            if current.as_ref() != Some(verified) {
-                return Err(ProfileError::PlanChanged.into());
-            }
-            current
-        } else {
-            catalog.active_snapshot(&installation, true)?
-        };
-        if active.as_ref().map(|(_, profile)| profile) != expected {
-            return Err(ProfileError::PlanChanged.into());
-        }
+        let ActiveRuntimeWrite { selected, active } =
+            self.prepare_runtime_write(&catalog, &installation, expected, verified_active)?;
         // Rebuild the raw graph so external evidence is checked again.
         self.validate_generation_dependencies(profile)?;
         let profile_id = profile.id.as_deref().ok_or(ProfileError::PlanChanged)?;
