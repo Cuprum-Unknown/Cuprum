@@ -85,7 +85,7 @@ fn app_content() -> impl IntoElement {
                             .child(shell::notice_toast(&shell_ui)),
                     )
                     .child(shell::batch_transaction_bar(&batch_ui))
-                    .child(shell::terminal_status_bar(&status_ui, window_width))
+                    .child(shell::console_status_bar(&status_ui, window_width))
             }),
         )
         .child(keyboard.hint(ui.zoom, false))

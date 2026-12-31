@@ -1,4 +1,4 @@
-//! Flat terminal sidebar: whitespace-grouped navigation, bottom utilities and launch dock.
+//! Flat console sidebar: whitespace-grouped navigation, bottom utilities and launch dock.
 
 use nsh_base::tooltip;
 use nsh_core::element::{LinkedSignal, linked_signal};
@@ -106,19 +106,36 @@ fn wide_rail(
     collapsed: LinkedSignal<bool>,
     auto_fold: Stored<(AutoFold, bool)>,
 ) -> impl IntoElement {
+    rail(ui, false, collapsed, auto_fold)
+}
+
+fn narrow_rail(
+    ui: Ui,
+    collapsed: LinkedSignal<bool>,
+    auto_fold: Stored<(AutoFold, bool)>,
+) -> impl IntoElement {
+    rail(ui, true, collapsed, auto_fold)
+}
+
+fn rail(
+    ui: Ui,
+    narrow: bool,
+    collapsed: LinkedSignal<bool>,
+    auto_fold: Stored<(AutoFold, bool)>,
+) -> impl IntoElement {
     let z = ui.zoom;
     let keyboard = Keyboard::get();
     let mut main_list = view()
         .flex_col()
         .w_full()
-        .pt(scaled(&z, 8.0))
+        .pt(scaled(&z, if narrow { 6.0 } else { 8.0 }))
         .gap(scaled(&z, 2.0));
     let mut previous_section: Option<NavSection> = None;
     for entry in nav::NAV
         .iter()
         .filter(|entry| entry.section != NavSection::Footer)
     {
-        if previous_section != Some(entry.section) {
+        if !narrow && previous_section != Some(entry.section) {
             if let Some(label_key) = entry.section.label_key() {
                 main_list = main_list.child(
                     view()
@@ -130,21 +147,29 @@ fn wide_rail(
             }
             previous_section = Some(entry.section);
         }
-        main_list = main_list.child(nav_row(ui.clone(), entry));
+        if narrow {
+            main_list = main_list.child(icon_row(ui.clone(), entry));
+        } else {
+            main_list = main_list.child(nav_row(ui.clone(), entry));
+        }
     }
 
     let mut utility_rows = view()
         .flex_col()
         .w_full()
-        .pb(scaled(&z, 6.0))
+        .pb(scaled(&z, if narrow { 4.0 } else { 6.0 }))
         .gap(scaled(&z, 2.0));
     for entry in nav::NAV
         .iter()
         .filter(|entry| entry.section == NavSection::Footer)
     {
-        utility_rows = utility_rows.child(nav_row(ui.clone(), entry));
+        if narrow {
+            utility_rows = utility_rows.child(icon_row(ui.clone(), entry));
+        } else {
+            utility_rows = utility_rows.child(nav_row(ui.clone(), entry));
+        }
     }
-    utility_rows = utility_rows.child(fold_row(ui.clone(), false, collapsed, auto_fold));
+    utility_rows = utility_rows.child(fold_row(ui.clone(), narrow, collapsed, auto_fold));
 
     view()
         .flex_col()
@@ -164,60 +189,7 @@ fn wide_rail(
                 .child(main_list),
         )
         .child(utility_rows)
-        .child(launch_dock(ui, false))
-}
-
-fn narrow_rail(
-    ui: Ui,
-    collapsed: LinkedSignal<bool>,
-    auto_fold: Stored<(AutoFold, bool)>,
-) -> impl IntoElement {
-    let z = ui.zoom;
-    let keyboard = Keyboard::get();
-    let mut main_list = view()
-        .flex_col()
-        .w_full()
-        .pt(scaled(&z, 6.0))
-        .gap(scaled(&z, 2.0));
-    for entry in nav::NAV
-        .iter()
-        .filter(|entry| entry.section != NavSection::Footer)
-    {
-        main_list = main_list.child(icon_row(ui.clone(), entry));
-    }
-
-    let mut utility_rows = view()
-        .flex_col()
-        .w_full()
-        .pb(scaled(&z, 4.0))
-        .gap(scaled(&z, 2.0));
-    for entry in nav::NAV
-        .iter()
-        .filter(|entry| entry.section == NavSection::Footer)
-    {
-        utility_rows = utility_rows.child(icon_row(ui.clone(), entry));
-    }
-    utility_rows = utility_rows.child(fold_row(ui.clone(), true, collapsed, auto_fold));
-
-    view()
-        .flex_col()
-        .w_full()
-        .flex_1()
-        .min_h(px(0.0))
-        .bg(theme_color(SURFACE))
-        .border_r(border_w(&z))
-        .border_r_color(theme_color(BORDER))
-        .child(
-            scroll()
-                .element_ref(&keyboard.sidebar.scroll)
-                .on_scroll(move |event: &ScrollEvent| keyboard.sidebar.on_scroll(event))
-                .flex_1()
-                .min_h(px(0.0))
-                .scrollbar(true)
-                .child(main_list),
-        )
-        .child(utility_rows)
-        .child(launch_dock(ui, true))
+        .child(launch_dock(ui, narrow))
 }
 
 fn fold_row(

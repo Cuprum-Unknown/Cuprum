@@ -1,5 +1,8 @@
 //! Saved deployment profiles, single-row toolbar, inline create drawer, and compact Gist backups.
 
+mod confirm;
+use confirm::{apply_confirm_block, create_confirm_block, remove_confirm_block, rename_block};
+
 use super::cupkg;
 use crate::app_state::{CupkgSource, ProfileRow, Ui};
 use crate::components::{
@@ -21,7 +24,7 @@ pub fn profiles(ui: &Ui) -> impl IntoElement {
     view().flex_col().flex_1().gap(scaled(&z, 12.0)).child(
         when(
             move || pack.source.with(Option::is_some),
-            move || cupkg::editor(&pack_ui),
+            move || cupkg::draft_panel(&pack_ui),
         )
         .otherwise(move || {
             view()
@@ -662,153 +665,4 @@ fn gist_backup_row(ui: &Ui, entry: GistBackupEntry, busy: bool) -> View {
         );
     }
     row
-}
-
-fn apply_confirm_block(ui: &Ui, name: &str) -> View {
-    let z = ui.zoom;
-    let name = name.to_owned();
-    let count = ui.profiles.apply_count;
-    let confirm_ui = ui.clone();
-    let cancel_ui = ui.clone();
-    view()
-        .flex_col()
-        .gap(scaled(&z, 6.0))
-        .pt(scaled(&z, 6.0))
-        .border_t(scaled(&z, 1.0))
-        .border_t_color(theme_color(DIVIDER))
-        .child(pix(
-            move || {
-                t!(
-                    "profiles.apply_warning",
-                    name = name.clone(),
-                    count = count.get()
-                )
-            },
-            11.0,
-            WARN,
-            &z,
-        ))
-        .child(
-            wrap_row(&z, 8.0)
-                .child(primary_button(
-                    &z,
-                    move || t!("profiles.apply"),
-                    true,
-                    move || confirm_ui.profiles_confirm_apply(),
-                ))
-                .child(button(
-                    &z,
-                    move || t!("common.cancel"),
-                    true,
-                    move || cancel_ui.profiles_cancel_apply(),
-                )),
-        )
-}
-
-fn remove_confirm_block(ui: &Ui, name: &str) -> View {
-    let z = ui.zoom;
-    let name = name.to_owned();
-    let confirm_ui = ui.clone();
-    let cancel_ui = ui.clone();
-    view()
-        .flex_col()
-        .gap(scaled(&z, 6.0))
-        .pt(scaled(&z, 6.0))
-        .border_t(scaled(&z, 1.0))
-        .border_t_color(theme_color(DIVIDER))
-        .child(pix(
-            move || t!("profiles.remove_warning", name = name.clone()),
-            11.0,
-            WARN,
-            &z,
-        ))
-        .child(
-            wrap_row(&z, 8.0)
-                .child(danger_button(
-                    &z,
-                    move || t!("common.delete"),
-                    true,
-                    move || confirm_ui.profiles_confirm_remove(),
-                ))
-                .child(button(
-                    &z,
-                    move || t!("common.cancel"),
-                    true,
-                    move || cancel_ui.profiles_cancel_remove(),
-                )),
-        )
-}
-
-fn rename_block(ui: &Ui, name: &str) -> View {
-    let z = ui.zoom;
-    let name = name.to_owned();
-    let draft = ui.profiles.rename_name;
-    let confirm_ui = ui.clone();
-    let cancel_ui = ui.clone();
-    view()
-        .flex_col()
-        .gap(scaled(&z, 6.0))
-        .pt(scaled(&z, 6.0))
-        .border_t(scaled(&z, 1.0))
-        .border_t_color(theme_color(DIVIDER))
-        .child(pix(
-            move || t!("profiles.rename_hint", name = name.clone()),
-            11.0,
-            TEXT_MUTED,
-            &z,
-        ))
-        .child(
-            wrap_row(&z, 8.0)
-                .child(
-                    text_input(&z)
-                        .flex_1()
-                        .min_w(scaled(&z, 140.0))
-                        .value(draft)
-                        .on_change(move |text: &str| draft.set(text.to_owned()))
-                        .placeholder(move || t!("profiles.name_placeholder")),
-                )
-                .child(primary_button(
-                    &z,
-                    move || t!("profiles.rename"),
-                    true,
-                    move || confirm_ui.profiles_confirm_rename(),
-                ))
-                .child(button(
-                    &z,
-                    move || t!("common.cancel"),
-                    true,
-                    move || cancel_ui.profiles_cancel_rename(),
-                )),
-        )
-}
-
-fn create_confirm_block(ui: &Ui) -> View {
-    let z = ui.zoom;
-    let name = ui.profiles.create_confirm;
-    let confirm_ui = ui.clone();
-    let cancel_ui = ui.clone();
-    view()
-        .flex_col()
-        .gap(scaled(&z, 6.0))
-        .child(pix(
-            move || t!("profiles.overwrite_warning", name = name.get()),
-            11.0,
-            WARN,
-            &z,
-        ))
-        .child(
-            wrap_row(&z, 8.0)
-                .child(danger_button(
-                    &z,
-                    move || t!("profiles.overwrite"),
-                    true,
-                    move || confirm_ui.profiles_confirm_create(),
-                ))
-                .child(button(
-                    &z,
-                    move || t!("common.cancel"),
-                    true,
-                    move || cancel_ui.profiles_cancel_create(),
-                )),
-        )
 }

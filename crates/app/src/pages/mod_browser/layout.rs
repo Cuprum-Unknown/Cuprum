@@ -216,6 +216,33 @@ pub(in crate::pages) fn split_view(
         }))
 }
 
+pub(in crate::pages) fn split_catalogue<T: Clone + PartialEq + 'static>(
+    zoom: Signal<u8>,
+    wide: Memo<bool>,
+    selection: DetailSelection,
+    selected: Memo<Option<T>>,
+    key: impl Fn(&T) -> String + Clone + 'static,
+    list: impl Fn() -> View + 'static,
+    render_detail: impl Fn(ReadSignal<T>) -> View + Clone + 'static,
+) -> View {
+    split_view(
+        zoom,
+        wide,
+        selection,
+        move || selected.with(Option::is_some),
+        list,
+        move || {
+            let key = key.clone();
+            let render_detail = render_detail.clone();
+            view().flex_col().flex_1().min_h(px(0.0)).child(each(
+                move || selected.get().into_iter().collect::<Vec<_>>(),
+                move |row| key(row),
+                move |row, _| render_detail(row),
+            ))
+        },
+    )
+}
+
 pub(in crate::pages) fn reading_pane(compact: bool, header: View, body: View) -> View {
     let pane = view().flex_col().flex_1().min_w(px(0.0)).min_h(px(0.0));
     let reading = scroll().flex_1().min_h(px(0.0)).scrollbar(true);

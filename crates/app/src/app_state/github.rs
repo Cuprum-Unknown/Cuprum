@@ -63,18 +63,10 @@ impl GithubUi {
 
 impl Ui {
     pub(crate) fn toggle_github_proxy_fallback(&self) {
-        let result = {
-            let mut hub = self.hub();
-            let mut settings = hub.settings().clone();
+        self.save_setting_with(|settings| {
             settings.github_proxy_fallback = !settings.github_proxy_fallback;
-            hub.save_settings(&settings).map(|()| settings)
-        };
-        match result {
-            Ok(settings) => self.settings.set(settings),
-            Err(error) => self
-                .notice
-                .set(t!("notice.save_settings_failed", error = error)),
-        }
+            true
+        });
     }
 
     pub fn github_start_login(&self) {

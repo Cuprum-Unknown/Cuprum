@@ -14,7 +14,7 @@ mod title_bar;
 pub use frame_edges::frame_edges;
 pub use pacman_modal::{batch_transaction_bar, pacman_modal};
 pub use sidebar::sidebar;
-pub use statusline::{notice_toast, terminal_status_bar};
+pub use statusline::{console_status_bar, notice_toast};
 pub use task_center::task_drawer;
 pub use title_bar::title_bar;
 

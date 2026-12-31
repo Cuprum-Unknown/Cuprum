@@ -746,21 +746,7 @@ fn browse(ui: &Ui) {
 }
 
 fn browse_store(ui: &Ui) {
-    let ui = ui.clone();
-    let picked = file_dialog().open_folder();
-    ui.spawn_worker(async move {
-        match picked.await {
-            Ok(Some(path)) => {
-                ui.setup.store_draft.set(path.display().to_string());
-                ui.setup.store_error.set(String::new());
-            }
-            Ok(None) => {}
-            Err(error) => ui
-                .setup
-                .store_error
-                .set(t!("settings.store_picker_failed", error = error)),
-        }
-    });
+    crate::pages::browse_store_folder(ui, ui.setup.store_draft, ui.setup.store_error);
 }
 
 fn reset_store(ui: &Ui) {

@@ -1,4 +1,4 @@
-//! Pixel-scaled 1-bit terminal widgets shared by app views.
+//! Pixel-scaled 1-bit console widgets shared by app views.
 
 use std::sync::OnceLock;
 
@@ -10,9 +10,9 @@ use super::fx::PRESS_SHIFT;
 use super::shaders::dither_backdrop_shader;
 use crate::palette::*;
 
-pub const PIXEL_FONT: FontAsset = asset!("fonts/fusion-pixel-12px-proportional-zh_hans.ttf");
-pub const LATIN_BODY_FONT: FontAsset = asset!("fonts/terminus-bold-latin.ttf");
-pub const LATIN_DISPLAY_FONT: FontAsset = asset!("fonts/cuprum-display.ttf");
+pub const PIXEL_FONT: FontAsset = asset!("fonts/fusion-pixel-12px-proportional-zh_hans.woff2");
+pub const LATIN_BODY_FONT: FontAsset = asset!("fonts/terminus-bold-latin.woff2");
+pub const LATIN_DISPLAY_FONT: FontAsset = asset!("fonts/cuprum-display.woff2");
 
 /// Console body font stack: crisp Terminus Bold Latin with Fusion Pixel 12px CJK fallback.
 pub fn body_font_family() -> &'static str {
@@ -35,7 +35,7 @@ pub fn scaled(zoom: &Signal<u8>, base: f32) -> impl Fn() -> Points + Clone + use
     move || px(base * zoom.get() as f32)
 }
 
-/// Crisp 2px minimum terminal border width (2px at 1x/2x, 3px at 3x).
+/// Crisp 2px minimum console border width (2px at 1x/2x, 3px at 3x).
 pub fn border_w(zoom: &Signal<u8>) -> impl Fn() -> Points + Clone + use<> {
     let zoom = *zoom;
     move || px(f32::from(zoom.get()).max(2.0))
@@ -97,33 +97,14 @@ pub fn pixel_icon(
     color: impl IntoReactive<AdaptiveColor> + Clone,
     zoom: &Signal<u8>,
 ) -> View {
-    let mut icon = view()
-        .w(scaled(zoom, 12.0))
-        .h(scaled(zoom, 12.0))
-        .flex_shrink_0();
-    for (y, row) in mask.into_iter().enumerate() {
-        let mut x = 0;
-        while x < 8 {
-            if row & (0x80 >> x) == 0 {
-                x += 1;
-                continue;
-            }
-            let start = x;
-            while x < 8 && row & (0x80 >> x) != 0 {
-                x += 1;
-            }
-            icon = icon.child(
-                view()
-                    .absolute()
-                    .left(scaled(zoom, 2.0 + start as f32))
-                    .top(scaled(zoom, 2.0 + y as f32))
-                    .w(scaled(zoom, (x - start) as f32))
-                    .h(scaled(zoom, 1.0))
-                    .bg(color.clone()),
-            );
-        }
-    }
-    icon
+    pixel_icon_rows(
+        mask.into_iter().map(|row| u16::from(row) << 8),
+        8,
+        12.0,
+        2.0,
+        color,
+        zoom,
+    )
 }
 
 /// Renders a 16x16 1-bit hard pixel icon dynamically tinted by any reactive color token.
@@ -132,26 +113,37 @@ pub fn pixel_icon_16(
     color: impl IntoReactive<AdaptiveColor> + Clone,
     zoom: &Signal<u8>,
 ) -> View {
+    pixel_icon_rows(mask, 16, 16.0, 0.0, color, zoom)
+}
+
+fn pixel_icon_rows(
+    rows: impl IntoIterator<Item = u16>,
+    width: usize,
+    box_size: f32,
+    offset: f32,
+    color: impl IntoReactive<AdaptiveColor> + Clone,
+    zoom: &Signal<u8>,
+) -> View {
     let mut icon = view()
-        .w(scaled(zoom, 16.0))
-        .h(scaled(zoom, 16.0))
+        .w(scaled(zoom, box_size))
+        .h(scaled(zoom, box_size))
         .flex_shrink_0();
-    for (y, row) in mask.into_iter().enumerate() {
+    for (y, row) in rows.into_iter().enumerate() {
         let mut x = 0;
-        while x < 16 {
+        while x < width {
             if row & (0x8000 >> x) == 0 {
                 x += 1;
                 continue;
             }
             let start = x;
-            while x < 16 && row & (0x8000 >> x) != 0 {
+            while x < width && row & (0x8000 >> x) != 0 {
                 x += 1;
             }
             icon = icon.child(
                 view()
                     .absolute()
-                    .left(scaled(zoom, start as f32))
-                    .top(scaled(zoom, y as f32))
+                    .left(scaled(zoom, offset + start as f32))
+                    .top(scaled(zoom, offset + y as f32))
                     .w(scaled(zoom, (x - start) as f32))
                     .h(scaled(zoom, 1.0))
                     .bg(color.clone()),
@@ -454,30 +446,42 @@ pub fn styled_choice(
         .on_press(on_press)
 }
 
-pub fn button(
+struct ButtonPalette {
+    fg: ColorRole,
+    border: ColorRole,
+    hover_bg: ColorRole,
+    hover_border: ColorRole,
+    hover_fg: ColorRole,
+    active_bg: ColorRole,
+    active_border: ColorRole,
+    active_fg: ColorRole,
+}
+
+fn styled_button(
     zoom: &Signal<u8>,
     label: impl IntoReactive<SharedString>,
     enabled: bool,
+    palette: ButtonPalette,
     on_press: impl Fn() + 'static,
 ) -> Text {
     let z = *zoom;
     let mut button = button_frame(
         &z,
-        pix(label, 12.0, if enabled { TEXT } else { TEXT_DIM }, &z),
+        pix(label, 12.0, if enabled { palette.fg } else { TEXT_DIM }, &z),
     )
-    .border_color(theme_color(if enabled { BORDER } else { DIVIDER }));
+    .border_color(theme_color(if enabled { palette.border } else { DIVIDER }));
     if enabled {
         button = button
-            .hover(|s| {
-                s.bg(theme_color(INVERSE_BG))
-                    .border_color(theme_color(ACCENT))
-                    .text_color(theme_color(ACCENT))
-            })
             .focus_visible(focus_ring(&z))
-            .active(|s| {
-                s.bg(theme_color(SURFACE_RAISED))
-                    .border_color(theme_color(ACCENT))
-                    .text_color(theme_color(INVERSE_FG))
+            .hover(move |s| {
+                s.bg(theme_color(palette.hover_bg))
+                    .border_color(theme_color(palette.hover_border))
+                    .text_color(theme_color(palette.hover_fg))
+            })
+            .active(move |s| {
+                s.bg(theme_color(palette.active_bg))
+                    .border_color(theme_color(palette.active_border))
+                    .text_color(theme_color(palette.active_fg))
                     .translate_x(px(PRESS_SHIFT))
                     .translate_y(px(PRESS_SHIFT))
             })
@@ -485,6 +489,30 @@ pub fn button(
             .on_press(on_press);
     }
     button
+}
+
+pub fn button(
+    zoom: &Signal<u8>,
+    label: impl IntoReactive<SharedString>,
+    enabled: bool,
+    on_press: impl Fn() + 'static,
+) -> Text {
+    styled_button(
+        zoom,
+        label,
+        enabled,
+        ButtonPalette {
+            fg: TEXT,
+            border: BORDER,
+            hover_bg: INVERSE_BG,
+            hover_border: ACCENT,
+            hover_fg: ACCENT,
+            active_bg: SURFACE_RAISED,
+            active_border: ACCENT,
+            active_fg: INVERSE_FG,
+        },
+        on_press,
+    )
 }
 
 /// Primary CRT phosphor CTA with deep dark foreground.
@@ -527,31 +555,22 @@ pub fn danger_button(
     enabled: bool,
     on_press: impl Fn() + 'static,
 ) -> Text {
-    let z = *zoom;
-    let mut button = button_frame(
-        &z,
-        pix(label, 12.0, if enabled { DANGER } else { TEXT_DIM }, &z),
+    styled_button(
+        zoom,
+        label,
+        enabled,
+        ButtonPalette {
+            fg: DANGER,
+            border: DANGER,
+            hover_bg: DANGER,
+            hover_border: DANGER,
+            hover_fg: ON_DANGER,
+            active_bg: DANGER,
+            active_border: DANGER,
+            active_fg: ON_DANGER,
+        },
+        on_press,
     )
-    .border_color(theme_color(if enabled { DANGER } else { DIVIDER }));
-    if enabled {
-        button = button
-            .focus_visible(focus_ring(&z))
-            .hover(|s| {
-                s.bg(theme_color(DANGER))
-                    .border_color(theme_color(DANGER))
-                    .text_color(theme_color(ON_DANGER))
-            })
-            .active(|s| {
-                s.bg(theme_color(DANGER))
-                    .border_color(theme_color(DANGER))
-                    .text_color(theme_color(ON_DANGER))
-                    .translate_x(px(PRESS_SHIFT))
-                    .translate_y(px(PRESS_SHIFT))
-            })
-            .cursor(Cursor::Pointer)
-            .on_press(on_press);
-    }
-    button
 }
 
 /// Low-FPS (6 Hz) stepped pixel block loader.
@@ -708,6 +727,34 @@ mod tests {
             assert!(ChoiceStyle::Setting.colors(true) == (INVERSE_BG, ACCENT, TEXT));
             assert!(ChoiceStyle::Setting.colors(false) == (SURFACE, BORDER_DIM, TEXT_MUTED));
             assert!(ChoiceStyle::Category.colors(true) == (INVERSE_BG, ACCENT, TEXT));
+        }
+    }
+
+    #[test]
+    fn bundled_woff2_fonts_keep_family_names_and_decompress_at_runtime() {
+        assert_eq!(PIXEL_FONT.family, "Fusion Pixel 12px Prop zh-Hans");
+        assert_eq!(LATIN_BODY_FONT.family, "Cuprum Terminus");
+        assert_eq!(LATIN_DISPLAY_FONT.family, "Cuprum Display");
+        let bundle = nsh_core::prelude::assets!();
+        for asset in [PIXEL_FONT, LATIN_BODY_FONT, LATIN_DISPLAY_FONT] {
+            let entry = bundle
+                .iter()
+                .find(|file| file.uri == asset.uri)
+                .unwrap_or_else(|| panic!("missing bundled font {}", asset.uri));
+            assert_eq!(entry.kind, nsh_core::element::AssetKind::Font);
+            let path = entry
+                .source
+                .unwrap_or_else(|| panic!("missing source path for {}", asset.uri));
+            let bytes =
+                std::fs::read(path).unwrap_or_else(|e| panic!("failed to read {path}: {e}"));
+            assert_eq!(&bytes[..4], b"wOF2", "expected WOFF2 for {}", asset.uri);
+            let decoded = nsh_core::font_data(&bytes)
+                .unwrap_or_else(|e| panic!("failed to decode {}: {e}", asset.uri));
+            assert!(
+                decoded.starts_with(b"\x00\x01\x00\x00") || decoded.starts_with(b"OTTO"),
+                "unexpected SFNT header for {}",
+                asset.uri
+            );
         }
     }
 }

@@ -1,12 +1,11 @@
-//! About page: README-inspired centered hero, flat-square metadata badges,
-//! capability highlights, Echo Cave callout and credits.
+//! About page: centered hero, metadata badges, external links, Echo Cave
+//! callout, and credits/notices.
 
 use nsh_core::prelude::*;
 
 use crate::app_state::Ui;
-use crate::components::{button, choice_button, focus_ring, pix, pixel_icon_16, scaled, wrap_row};
+use crate::components::{button, choice_button, focus_ring, pix, scaled, wrap_row};
 use crate::palette::*;
-use crate::shell::icon_masks;
 
 mod echo_cave;
 
@@ -28,7 +27,6 @@ pub fn about(ui: &Ui) -> impl IntoElement {
         .min_w(px(0.0))
         .gap(scaled(&z, 12.0))
         .child(hero_card(ui))
-        .child(features_card(&z))
         .child(echo_cave::section(ui))
         .child(credits_card(&z));
 
@@ -45,7 +43,6 @@ fn hero_card(ui: &Ui) -> View {
     let z = ui.zoom;
     let version = concat!("v", env!("CARGO_PKG_VERSION"));
     let releases_ui = ui.clone();
-    let license_ui = ui.clone();
 
     view()
         .flex_col()
@@ -79,14 +76,7 @@ fn hero_card(ui: &Ui) -> View {
                         .bg(theme_color(WARN)),
                 ),
         )
-        .child(
-            view()
-                .flex_col()
-                .items_center()
-                .gap(scaled(&z, 3.0))
-                .child(pix(move || t!("about.tagline"), 13.0, TEXT, &z))
-                .child(pix(move || t!("about.subtitle"), 11.0, TEXT_MUTED, &z)),
-        )
+        .child(pix(move || t!("about.tagline"), 12.0, TEXT_MUTED, &z))
         .child(
             wrap_row(&z, 6.0)
                 .justify_center()
@@ -100,27 +90,11 @@ fn hero_card(ui: &Ui) -> View {
                 ))
                 .child(readme_badge(
                     &z,
-                    move || t!("about.badge_status"),
-                    "Alpha",
-                    WARN,
-                    SURFACE,
-                    None,
-                ))
-                .child(readme_badge(
-                    &z,
                     move || t!("about.badge_platform"),
                     "Windows | Linux",
                     INFO,
                     SURFACE_RAISED,
                     None,
-                ))
-                .child(readme_badge(
-                    &z,
-                    move || t!("about.badge_license"),
-                    "AGPL-3.0-or-later",
-                    TEXT,
-                    SURFACE,
-                    Some(Box::new(move || license_ui.open_link(LICENSE))),
                 )),
         )
         .child(
@@ -177,74 +151,6 @@ fn readme_badge(
     } else {
         badge
     }
-}
-
-fn features_card(z: &Signal<u8>) -> View {
-    const ITEMS: [([u16; 16], &str, &str); 5] = [
-        (
-            icon_masks::CUR_16,
-            "about.feat_browse_title",
-            "about.feat_browse_desc",
-        ),
-        (
-            icon_masks::REMOTE_16,
-            "about.feat_install_title",
-            "about.feat_install_desc",
-        ),
-        (
-            icon_masks::LOCAL_16,
-            "about.feat_maintain_title",
-            "about.feat_maintain_desc",
-        ),
-        (
-            icon_masks::MULTIPLAYER_16,
-            "about.feat_mp_title",
-            "about.feat_mp_desc",
-        ),
-        (
-            icon_masks::SETTINGS_16,
-            "about.feat_theme_title",
-            "about.feat_theme_desc",
-        ),
-    ];
-
-    let mut grid = view().flex_row().flex_wrap().gap(scaled(z, 8.0));
-    for (icon, title_key, desc_key) in ITEMS {
-        grid = grid.child(
-            view()
-                .flex_col()
-                .flex_1()
-                .basis(scaled(z, 210.0))
-                .min_w(px(0.0))
-                .max_w(percentage(1.0))
-                .gap(scaled(z, 4.0))
-                .p(scaled(z, 10.0))
-                .bg(theme_color(SURFACE_RAISED))
-                .border(scaled(z, 1.0))
-                .border_color(theme_color(BORDER_DIM))
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(scaled(z, 6.0))
-                        .child(pixel_icon_16(icon, theme_color(ACCENT), z))
-                        .child(pix(move || t!(title_key), 12.0, TEXT, z)),
-                )
-                .child(pix(move || t!(desc_key), 11.0, TEXT_MUTED, z)),
-        );
-    }
-
-    section_card(
-        z,
-        ACCENT,
-        "about.features_title",
-        view()
-            .flex_col()
-            .min_w(px(0.0))
-            .gap(scaled(z, 10.0))
-            .child(pix(move || t!("about.features_lead"), 11.0, TEXT_MUTED, z))
-            .child(grid),
-    )
 }
 
 fn credits_card(z: &Signal<u8>) -> View {

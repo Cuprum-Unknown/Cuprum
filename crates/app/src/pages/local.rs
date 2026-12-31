@@ -271,7 +271,7 @@ fn mod_row(
     let keys = Keyboard::get();
     let zoom = *z;
     let item = &row.item;
-    let update_ready = row.can_update();
+    let can_update = row.can_update();
     let (status_key, color) = update_status(row);
     let mut identity = view()
         .flex_1()
@@ -282,7 +282,7 @@ fn mod_row(
         .items_center()
         .gap(scaled(z, 5.0))
         .child(selection.checkbox(z, row));
-    let marker = if update_ready {
+    let marker = if can_update {
         WARN
     } else if item.disabled {
         TEXT_DIM

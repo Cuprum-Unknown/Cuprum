@@ -68,21 +68,22 @@ pub(super) fn storage(ui: &Ui) -> View {
         ))
 }
 
-fn browse_store(ui: &Ui) {
-    let ui = ui.clone();
+pub(crate) fn browse_store_folder(ui: &Ui, draft: Signal<String>, error_out: Signal<String>) {
     let picked = file_dialog().open_folder();
     ui.spawn_worker(async move {
         match picked.await {
             Ok(Some(path)) => {
-                ui.store_draft.set(path.display().to_string());
-                ui.store_error.set(String::new());
+                draft.set(path.display().to_string());
+                error_out.set(String::new());
             }
             Ok(None) => {}
-            Err(error) => ui
-                .store_error
-                .set(t!("settings.store_picker_failed", error = error)),
+            Err(error) => error_out.set(t!("settings.store_picker_failed", error = error)),
         }
     });
+}
+
+fn browse_store(ui: &Ui) {
+    browse_store_folder(ui, ui.store_draft, ui.store_error);
 }
 
 fn reset_store(ui: &Ui) {

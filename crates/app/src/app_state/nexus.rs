@@ -77,21 +77,11 @@ impl Ui {
 
 impl Ui {
     pub fn set_nexus_dashboard_preferences(&self, list: bool, adult: bool) {
-        let result = {
-            let mut hub = self.hub();
-            let mut settings = hub.settings().clone();
+        self.save_setting_with(|settings| {
             settings.dashboard_list_view = list;
             settings.dashboard_show_adult_mods = adult;
-            hub.save_settings(&settings).map(|()| settings)
-        };
-        match result {
-            Ok(settings) => {
-                self.settings.set(settings);
-            }
-            Err(error) => self
-                .notice
-                .set(t!("notice.save_settings_failed", error = error)),
-        }
+            true
+        });
     }
 }
 

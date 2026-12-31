@@ -280,20 +280,13 @@ impl Ui {
         });
     }
 
-    pub fn add_cur_source(&self, id: String, catalog_url: String) -> bool {
-        let result = self
-            .hub
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .add_cur_source(id, catalog_url);
+    fn mutate_cur_sources(&self, op: impl FnOnce(&mut Hub) -> Result<(), HubError>) -> bool {
+        let result = {
+            let mut hub = self.hub();
+            op(&mut hub).map(|()| hub.settings().clone())
+        };
         match result {
-            Ok(()) => {
-                let updated = self
-                    .hub
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .settings()
-                    .clone();
+            Ok(updated) => {
                 self.settings.set(updated);
                 true
             }
@@ -304,44 +297,17 @@ impl Ui {
         }
     }
 
+    pub fn add_cur_source(&self, id: String, catalog_url: String) -> bool {
+        self.mutate_cur_sources(|hub| hub.add_cur_source(id, catalog_url))
+    }
+
     pub fn toggle_cur_source(&self, id: String, enabled: bool) {
-        let result = self
-            .hub
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .toggle_cur_source(&id, enabled);
-        match result {
-            Ok(()) => {
-                let updated = self
-                    .hub
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .settings()
-                    .clone();
-                self.settings.set(updated);
-            }
-            Err(error) => self.notice.set(error.to_string()),
-        }
+        self.mutate_cur_sources(|hub| hub.toggle_cur_source(&id, enabled));
     }
 
     pub fn remove_cur_source(&self, id: String) {
-        let result = self
-            .hub
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .remove_cur_source(&id);
-        match result {
-            Ok(()) => {
-                self.cur_browser.remove_repo(&id);
-                let updated = self
-                    .hub
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .settings()
-                    .clone();
-                self.settings.set(updated);
-            }
-            Err(error) => self.notice.set(error.to_string()),
+        if self.mutate_cur_sources(|hub| hub.remove_cur_source(&id)) {
+            self.cur_browser.remove_repo(&id);
         }
     }
 

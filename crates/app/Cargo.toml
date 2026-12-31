@@ -1,6 +1,6 @@
 [package]
 name = "cuprum"
-version = "0.2.0-pre.4"
+version = "0.2.0"
 edition = "2024"
 publish = false
 license = "AGPL-3.0-or-later"
@@ -10,17 +10,17 @@ workspace = true
 
 [dependencies]
 cuprum-core = { path = "../core" }
-nsh-core = { version = "0.11", features = ["shader"] }
-nsh-base = { version = "0.11", default-features = false }
+nsh-core = { version = "0.12", features = ["shader"] }
+nsh-base = { version = "0.12", default-features = false }
 env_logger = "0.11"
 log = "0.4"
 toml = "1.2.1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-nsh-platform-linux = { version = "0.11", default-features = false, features = ["webp", "shader"] }
+nsh-platform-linux = { version = "0.12", default-features = false, features = ["webp", "shader"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-nsh-platform-macos = { version = "0.11", default-features = false, features = ["shader"] }
+nsh-platform-macos = { version = "0.12", default-features = false, features = ["shader"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-nsh-platform-windows = { version = "0.11", default-features = false, features = ["webp", "shader"] }
+nsh-platform-windows = { version = "0.12", default-features = false, features = ["webp", "shader"] }

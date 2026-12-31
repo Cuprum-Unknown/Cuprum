@@ -1,4 +1,4 @@
-//! Transient shell feedback and compact bottom UNI-HEALTH terminal status strip.
+//! Transient shell feedback and compact bottom UNI-HEALTH console status strip.
 
 use std::time::Duration;
 
@@ -77,8 +77,8 @@ pub fn notice_toast(ui: &Ui) -> impl IntoElement {
     )
 }
 
-/// Compact in-flow bottom terminal readout strip (never overlaps scrolling content).
-pub fn terminal_status_bar(ui: &Ui, window_width: Signal<f32>) -> impl IntoElement {
+/// Compact in-flow bottom console readout strip (never overlaps scrolling content).
+pub fn console_status_bar(ui: &Ui, window_width: Signal<f32>) -> impl IntoElement {
     let z = ui.zoom;
     let logical_width = move || window_width.get() / f32::from(z.get());
     let profile_ui = ui.clone();

@@ -5,7 +5,7 @@ use crate::components::scaled;
 
 use super::{
     ResultsPage,
-    layout::{DetailSelection, split_view},
+    layout::{DetailSelection, split_catalogue},
     toolbar::{Controls, choice_items, choices, sort_and_view},
 };
 
@@ -134,22 +134,14 @@ pub(super) fn catalogue(ui: &Ui, controls: Controls, wide: Memo<bool>) -> View {
     });
     let list_ui = ui.clone();
     let detail_ui = ui.clone();
-    split_view(
+    split_catalogue(
         ui.zoom,
         wide,
         browse.detail,
-        move || selected.with(Option::is_some),
+        selected,
+        |row| row.key.clone(),
         move || catalogue_list(&list_ui, controls),
-        move || {
-            view().flex_col().flex_1().min_h(px(0.0)).child(each(
-                move || selected.get().into_iter().collect::<Vec<_>>(),
-                |row| row.key.clone(),
-                {
-                    let ui = detail_ui.clone();
-                    move |row, _| detail(&ui, row, wide, controls.compact)
-                },
-            ))
-        },
+        move |row| detail(&detail_ui, row, wide, controls.compact),
     )
 }
 

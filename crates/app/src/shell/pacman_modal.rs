@@ -1,4 +1,4 @@
-//! In-place pacman-style terminal transaction modal and bottom batch install bar.
+//! In-place pacman-style console transaction modal and bottom batch install bar.
 
 use cuprum_core::cur::SourceOrigin;
 use cuprum_core::transactions::{PackageAction, PackageChange, TransactionPlan};

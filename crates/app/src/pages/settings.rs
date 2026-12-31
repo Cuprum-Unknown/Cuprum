@@ -7,6 +7,7 @@ mod services;
 mod storage;
 
 pub(crate) use appearance::{language_button, zoom_button};
+pub(crate) use storage::browse_store_folder;
 
 use nsh_base::{Input, tooltip};
 use nsh_core::EllipsizeMode;

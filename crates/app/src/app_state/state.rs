@@ -624,54 +624,27 @@ impl Ui {
             }
             prepare_store_dir(path)?;
         }
-        let saved = {
-            let mut hub = self.hub();
-            let mut settings = hub.settings().clone();
+        self.persist_settings(|settings| {
             settings.store_path = trimmed.to_owned();
-            hub.save_settings(&settings)
-                .map(|()| hub.settings().clone())
-                .map_err(|error| t!("settings.store_save_failed", error = error.to_string()))
-        };
-        match saved {
-            Ok(settings) => {
-                self.clear_task_failure("task.issue_settings");
-                self.settings.set(settings);
-                self.store_draft.set(trimmed.to_owned());
-                Ok(())
-            }
-            Err(error) => {
-                self.task_failed_with("task.issue_settings", "task.reason_io");
-                Err(error)
-            }
-        }
+            true
+        })
+        .map_err(|error| t!("settings.store_save_failed", error = error))?;
+        self.store_draft.set(trimmed.to_owned());
+        Ok(())
     }
 
-    pub(crate) fn save_home_order(&self, order: Vec<String>) {
+    /// Mutates settings and persists them under the Hub lock.
+    /// Returns `Ok(None)` when `mutate` reports no change, or `Ok(Some(settings))` after saving.
+    pub(super) fn persist_settings(
+        &self,
+        mutate: impl FnOnce(&mut Settings) -> bool,
+    ) -> Result<Option<Settings>, String> {
         let saved = {
             let mut hub = self.hub();
             let mut settings = hub.settings().clone();
-            settings.home_order = order;
-            hub.save_settings(&settings)
-                .map(|()| hub.settings().clone())
-        };
-        match saved {
-            Ok(settings) => {
-                self.clear_task_failure("task.issue_settings");
-                self.settings.set(settings);
+            if !mutate(&mut settings) {
+                return Ok(None);
             }
-            Err(error) => {
-                self.task_failed_with("task.issue_settings", "task.reason_io");
-                self.notice
-                    .set(t!("notice.save_settings_failed", error = error.to_string()));
-            }
-        }
-    }
-
-    pub(crate) fn mark_setup_completed(&self) -> Result<(), String> {
-        let saved = {
-            let mut hub = self.hub();
-            let mut settings = hub.settings().clone();
-            settings.setup_completed = true;
             hub.save_settings(&settings)
                 .map(|()| hub.settings().clone())
                 .map_err(|error| error.to_string())
@@ -679,14 +652,43 @@ impl Ui {
         match saved {
             Ok(settings) => {
                 self.clear_task_failure("task.issue_settings");
-                self.settings.set(settings);
-                Ok(())
+                self.settings.set(settings.clone());
+                Ok(Some(settings))
             }
             Err(error) => {
                 self.task_failed_with("task.issue_settings", "task.reason_io");
                 Err(error)
             }
         }
+    }
+
+    pub(super) fn save_setting_with(
+        &self,
+        mutate: impl FnOnce(&mut Settings) -> bool,
+    ) -> Option<Settings> {
+        match self.persist_settings(mutate) {
+            Ok(updated) => updated,
+            Err(error) => {
+                self.notice
+                    .set(t!("notice.save_settings_failed", error = error));
+                None
+            }
+        }
+    }
+
+    pub(crate) fn save_home_order(&self, order: Vec<String>) {
+        self.save_setting_with(|settings| {
+            settings.home_order = order;
+            true
+        });
+    }
+
+    pub(crate) fn mark_setup_completed(&self) -> Result<(), String> {
+        self.persist_settings(|settings| {
+            settings.setup_completed = true;
+            true
+        })
+        .map(|_| ())
     }
 
     pub fn set_language(&self, code: &str) {
@@ -695,19 +697,12 @@ impl Ui {
         } else {
             i18n::FOLLOW_SYSTEM
         };
-        let saved = {
-            let mut hub = self.hub();
-            let mut settings = hub.settings().clone();
+        match self.persist_settings(|settings| {
             settings.language = code.to_owned();
-            hub.save_settings(&settings)
-                .map(|()| hub.settings().clone())
-                .map_err(|error| error.to_string())
-        };
-        match saved {
-            Ok(settings) => {
+            true
+        }) {
+            Ok(Some(_)) => {
                 i18n::set_language(code);
-                self.clear_task_failure("task.issue_settings");
-                self.settings.set(settings);
                 // Resolve cached labels after NSH has applied the language,
                 // including when the user switches back to the system language.
                 let ui = self.clone();
@@ -721,8 +716,8 @@ impl Ui {
                     })
                 });
             }
+            Ok(None) => {}
             Err(error) => {
-                self.task_failed_with("task.issue_settings", "task.reason_io");
                 self.notice
                     .set(t!("notice.save_language_failed", error = error));
             }
@@ -734,75 +729,46 @@ impl Ui {
     }
 
     pub(crate) fn set_home_code_rain(&self, enabled: bool) {
-        let saved = {
-            let mut hub = self.hub();
-            let mut settings = hub.settings().clone();
+        self.save_setting_with(|settings| {
             if settings.home_code_rain == enabled {
-                return;
+                return false;
             }
             settings.home_code_rain = enabled;
-            hub.save_settings(&settings).map(|()| settings)
-        };
-        match saved {
-            Ok(settings) => {
-                self.clear_task_failure("task.issue_settings");
-                self.settings.set(settings);
-            }
-            Err(error) => {
-                self.task_failed_with("task.issue_settings", "task.reason_io");
-                self.notice
-                    .set(t!("notice.save_settings_failed", error = error.to_string()));
-            }
-        }
+            true
+        });
     }
 
     pub(crate) fn set_theme(&self, theme: Theme) {
-        let saved = {
-            let mut hub = self.hub();
-            let mut settings = hub.settings().clone();
-            if settings.theme == theme.id() {
-                return;
-            }
-            settings.theme = theme.id().to_owned();
-            hub.save_settings(&settings).map(|()| settings)
-        };
-        match saved {
-            Ok(settings) => {
-                self.clear_task_failure("task.issue_settings");
-                apply_theme(theme.palette(self.custom_theme));
-                self.settings.set(settings);
-            }
-            Err(error) => {
-                self.task_failed_with("task.issue_settings", "task.reason_io");
-                self.notice
-                    .set(t!("notice.save_settings_failed", error = error.to_string()));
-            }
+        if self
+            .save_setting_with(|settings| {
+                if settings.theme == theme.id() {
+                    return false;
+                }
+                settings.theme = theme.id().to_owned();
+                true
+            })
+            .is_some()
+        {
+            apply_theme(theme.palette(self.custom_theme));
         }
     }
 
     pub fn set_ui_scale(&self, level: u8) {
-        let result = {
-            let mut hub = self.hub();
-            let mut settings = hub.settings().clone();
+        match self.persist_settings(|settings| {
             if settings.ui_scale == level {
-                Ok(settings)
-            } else {
-                settings.ui_scale = level;
-                match hub.save_settings(&settings) {
-                    Ok(()) => Ok(hub.settings().clone()),
-                    Err(error) => Err(error.to_string()),
-                }
+                return false;
             }
-        };
-        match result {
-            Ok(settings) => {
-                self.clear_task_failure("task.issue_settings");
-                self.zoom.set(settings.ui_scale);
-                self.settings.set(settings);
+            settings.ui_scale = level;
+            true
+        }) {
+            Ok(saved) => {
+                if saved.is_none() {
+                    self.clear_task_failure("task.issue_settings");
+                }
+                self.zoom.set(self.settings.with(|s| s.ui_scale));
                 self.notice.set(t!("notice.ui_scale_set", level = level));
             }
             Err(error) => {
-                self.task_failed_with("task.issue_settings", "task.reason_io");
                 self.notice
                     .set(t!("notice.save_settings_failed", error = error));
             }

@@ -27,7 +27,7 @@ pub(super) fn export(ui: &Ui, name: &str) -> Text {
     )
 }
 
-pub(super) fn editor(ui: &Ui) -> AnyElement {
+pub(super) fn draft_panel(ui: &Ui) -> AnyElement {
     let ui = ui.clone();
     let z = ui.zoom;
     let draft = ui.profiles.cupkg;

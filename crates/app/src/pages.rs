@@ -24,4 +24,4 @@ pub use multiplayer::multiplayer;
 pub use profiles::profiles;
 pub use remote::cur;
 pub use settings::settings;
-pub(crate) use settings::{language_button, zoom_button};
+pub(crate) use settings::{browse_store_folder, language_button, zoom_button};

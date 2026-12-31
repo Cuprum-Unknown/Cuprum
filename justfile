@@ -12,16 +12,19 @@ installer_shell := if os() == "windows" { "niu" } else { "sh" }
 # only on a Mac. Linux links go through wild via ~/.cargo/config.toml.
 
 # Release tuning, shared by every packaged build. nsh compiles inside its own
-# generated workspace (.nsh/rust), so the profile travels as cargo env
+# generated workspace (.nsh/rust-describe), so the profile travels as cargo env
 # overrides rather than a [profile.release] table:
-# Thin LTO keeps link times manageable. Strip release symbols to shrink
-# distributed binaries. Unwinding lets nsh display component panics.
-export CARGO_PROFILE_RELEASE_OPT_LEVEL := "3"
+# Size optimization (-Os) + Thin LTO keeps distributed binaries compact while
+# keeping link times and LLVM memory manageable. Unwinding lets nsh display
+# component panics.
+export CARGO_PROFILE_RELEASE_OPT_LEVEL := "s"
+export CARGO_PROFILE_RUNNER_OPT_LEVEL := "s"
 export CARGO_PROFILE_RELEASE_LTO := "thin"
-# NSH 0.8 sets LTO explicitly in the generated runner profile.
 export CARGO_PROFILE_RUNNER_LTO := "thin"
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS := "1"
+export CARGO_PROFILE_RUNNER_CODEGEN_UNITS := "1"
 export CARGO_PROFILE_RELEASE_STRIP := "symbols"
+export CARGO_PROFILE_RUNNER_STRIP := "symbols"
 
 default:
     @just --list
@@ -76,12 +79,8 @@ package-appimage:
 
 # Windows directory, .zip and Cuprum-setup.exe in dist/windows; cross-compiled.
 # NSIS (makensis) builds the installer; put it on PATH or set MAKENSIS.
-# Limit LLVM memory use in the Windows packaging build.
+# Limit parallel jobs to cap LLVM memory use during cross-compilation.
 [env("CARGO_BUILD_JOBS", "2")]
-[env("CARGO_PROFILE_RELEASE_LTO", "off")]
-[env("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "8")]
-[env("CARGO_PROFILE_RUNNER_LTO", "off")]
-[env("CARGO_PROFILE_RUNNER_CODEGEN_UNITS", "8")]
 package-windows:
     rm -rf dist/windows
     nsh package --target windows --out dist/windows
@@ -93,9 +92,9 @@ package-macos:
     rm -rf dist/macos
     nsh package --target macos --out dist/macos
 
-# run the app on this system with hot reload
+# run the app on this system (rebuilds and restarts on Rust changes)
 dev:
-    nsh dev
+    nsh run
 
 clean:
     cargo clean

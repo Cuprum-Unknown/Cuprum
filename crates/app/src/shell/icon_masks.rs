@@ -1,6 +1,6 @@
 //! 1-bit hard pixel icons (16x16 primary UI icons + 8x8 compact chrome glyphs).
 //!
-//! All 16x16 icons share a 1px-stroke terminal outline language inside a 12-14px
+//! All 16x16 icons share a 1px-stroke console outline language inside a 12-14px
 //! optical live area so sidebar rows, headers, and action buttons stay balanced
 //! across 1x/2x/3x integer zoom.
 
