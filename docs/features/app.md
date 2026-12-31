@@ -4,7 +4,7 @@
 
 ### A. 应用外壳与导航
 
-- **A1 (P0)** 左侧栏由 `shell/nav.rs` 的 `NAV` 表驱动：Hub Home（默认页）、模组组（模组浏览 / CUR / 已安装 / 模组档案，父节点只折叠/展开、不切页）、Multiplayer、Settings、About；折叠状态只在本次运行内保留（不落盘）。窗口逻辑宽度低于 440px 时自动收起为 44px 图标栏，拉宽回阈值以上时自动恢复；用户手动切换始终优先，不会在同区间缩放时被覆盖。折叠/展开是一次 NSH 原生布局动画（`animate_layout` + `LayoutTransition::spring`）：宽度在 176px 与 44px 之间插值，响应 220ms、阻尼比 0.8，快速连点从当前帧重新收敛，不再用定时器阶梯跳变。页面身份是稳定 id，不依赖索引；子页的页头与状态栏显示「模组 / <子页>」两段路径。Credits 不进侧栏，由 Hub Home 打开。每次切页重建页面实例（读最新设置，等价于“切页即刷新”）。
+- **A1 (P0)** 左侧栏由 `shell/nav.rs` 的 `NAV` 表驱动，采用扁平分组布局（无折叠父节点与树状连线）：顶部 Hub Home（默认页），`MODS` 分组（已安装 / 模组浏览 / CUR / 模组档案），`TOOLS` 分组（游戏翻译 / 多人游戏），底部沉底低频项（设置 / 关于 / 收起侧栏），最底端为启动坞。窗口逻辑宽度低于 440px 时自动收起为 44px 图标栏，拉宽回阈值以上时自动恢复；用户手动切换始终优先，不会在同区间缩放时被覆盖。切页与栏宽切换均为 0ms 瞬切。页面身份是稳定 id，不依赖索引；窗口最底端提供紧凑终端状态条。每次切页重建页面实例（读最新设置，等价于“切页即刷新”）。
 - **A2 (P0)** 标题栏：无系统边框，自绘 40px HUD 条——左侧品牌块、CUPRUM 与版本，中间留出拖窗区域，右侧任务、最小化/最大化/关闭；空白区可拖动窗口，按钮区不拖动。启动游戏在侧栏页脚，反馈问题在 About 页。
 - **A3 (P0)** 底部状态栏：单一 status 文本，由各页面与外壳写入（“Game folder detected.”、“Asked Steam to launch Casualties Unknown.”、“Could not launch: …” 等）。
 - **A4 (P1)** 侧栏底部显示 `v{version}`；3 秒内点击 5 次打开开发者控制台（Debug 页/窗口）。这是隐藏入口，不走设置。
@@ -54,11 +54,11 @@
 - **O3 (P0)** 字体：双拉丁像素栈 + 中日文回落——标题、品牌名与模组名使用内嵌 `Jersey 10`（度量归一化为 `Cuprum Display`，OFL），正文、控件与底部终端读数使用内嵌 `Terminus Bold` 拉丁子集（`Cuprum Terminus`，OFL），中日文字形统一回落内嵌「Fusion Pixel 12px」（OFL）；以 12px 为正文字号，次要信息与标题使用 10–16px，按界面倍率缩放。
 - **O4 (P0)** 缩放：1x / 2x / 3x，默认 2x。所有尺寸按整数倍放大，1px 描边在 2x/3x 下为 2px/3px（保持 1 逻辑像素）；图标 16×16 逻辑像素，只做整数倍。
 - **O5 (P0)** 共享面板使用 1px 弱描边和方角。标题左对齐，前置绿色短竖条，标题栏与正文以细线分隔。
-- **O6 (P0)** 普通按钮使用单线边框，悬停时高亮强调色边框，按下偏移 1px。输入框采用凹入式深底，Patina 保留浅底。选择框分别呈现勾选、部分勾选和未选。
+- **O6 (P0)** 普通按钮使用单线边框，悬停时高亮强调色边框，按下通过 `translate` 偏移 1px。输入框采用凹入式深底。选择框分别呈现勾选、部分勾选和未选。
 - **O7 (P0)** 已安装列表按内容和窗口宽度调整行高。选中行以左缘竖条、浅色底和勾选标记共同指示。竖向滚动条悬停显示，宽度随缩放变化。
 - **O8 (P0)** 状态文字旁使用像素指示灯。已禁用项降低文字亮度，警告用琥珀色，破坏性操作使用红色。档案统计和已知进度的任务使用 16 格进度条。
 - **O9 (P1)** 图标：16×16 单色 1-bit 像素图集，运行时按 token 着色；不使用矢量图标与字体图标（上游 0.0.9-pre.2 引入的 material icons 不复刻）。
-- **O10 (P1)** 动效：允许一次性入场（淡入/位移，≤450ms）、载入中指示（≤20Hz，只重绘指示本身）与低帧率脉冲（≤10Hz）；不做颜色补间，也不做手写阶梯/定时器补间；结构性布局变化只走 NSH 原生布局动画（`animate_layout`），目前仅侧栏折叠 176px ↔ 44px 一条，默认近临界 spring，`reduced motion` 下直接到终态。保留按下 1px 位移和悬停高亮。Animated RGB、色相旋转、20FPS 全量重绘全部取消。
+- **O10 (P1)** 动效：切页与按钮/列表悬停选中采用 0ms 瞬切硬反色，保留原生平滑滚动与按下 1px 机械位移；进度条采用 12 格离散实心方块，加载符为 6 FPS 步进块；弹窗遮罩支持 NSH 原生 WGSL 2×2 棋盘格 Dithering；主页支持可开关的 WGSL `Code rain` 动态背景（失焦/切页/`reduced-motion` 自动暂停）。不做颜色补间、Animated RGB 或色相旋转。
 - **O11 (P1)** tooltip 规范（沿用上游语义）：纯文本标签不弹；只有按钮与被截断文本可 hover；空白 tooltip 抑制；批量／破坏性按钮必须写清作用范围。样式为黑底 1px 白框、最多两行。
 - **O12 (P2)** 高对比模式：`bg #FFFFFF` / `text #000000` / `accent #007A33` / `warn #7A6A00` / `danger #B30000` / `link #005A7A`，其余 token 同步反转，供弱视与强光环境。
 - **O13 (P2)** 不复刻：四色派生（`Mix`／`Shift`）、WCAG 运行时自动改色、色轮取色器、四个自定义预设槽、Animated RGB、10–20 字号滑块、圆角卡片与柔和阴影、白色 tooltip 底。
@@ -73,7 +73,7 @@
 - **GitHub 下载** 在「服务与凭据」中启用或关闭 GH-Proxy 备用线路。默认关闭，保存成功后新任务生效，无需令牌。仅对[带 SHA-256 的公开 Release 资产](../core/network/overview.md)在连接失败时匿名重试一次。
 - **P4 (P1) Extras**：Enable easter eggs（“下次启动生效”）。
 - **P5 (P1) Diagnostics**：说明文字、Copy report、Open logs folder。
-- **P6 (P0)** 设置模型字段：gamePath、backupPath("Backups")、storePath、uiScale(2)、language("system"，跟随设备或 BCP 47 语言标签)、theme("copper")、dashboardListView、dashboardShowAdultMods、githubProxyFallback(false)、ignoredDependencyNames[]、homeOrder[]、setupCompleted(false，向导完成或跳过时置 true)、bridge、curSources[]。旧字段（downloadPath、protectedFilesPath、disableAutoDeleteImportedParentFiles、highContrastMode、easterEggs*、localModsShareColumn*、textSize、四个颜色、activeUiPreset、animatedRgbEnabled、customUiPresets、themeColoursInitialized、rebrandThemeInitialized、缓存兼容性字段）读取时忽略、保存时丢弃。
+- **P6 (P0)** 设置模型字段：`gamePath`、`backupPath`（`"Backups"`）、`storePath`、`uiScale`（`2`）、`language`（`"system"`，跟随设备或 BCP 47 语言标签）、`theme`（`"console"`）、`homeCodeRain`（`true`）、`dashboardListView`、`dashboardShowAdultMods`、`githubProxyFallback`（`false`）、`ignoredDependencyNames[]`、`homeOrder[]`、`setupCompleted`（`false`，向导完成或跳过时置 `true`）、`bridge`、`curSources[]`。旧字段（`downloadPath`、`protectedFilesPath`、`disableAutoDeleteImportedParentFiles`、`highContrastMode`、`easterEggs*`、`localModsShareColumn*`、`textSize`、四个颜色、`activeUiPreset`、`animatedRgbEnabled`、`customUiPresets`、`themeColoursInitialized`、`rebrandThemeInitialized`、缓存兼容性字段）读取时忽略、保存时丢弃。
 - **P7 (P0)** 容错：JSON 解析失败不覆盖原文件，本次用默认值；数值越界夹紧（界面缩放 1–3、缩放档位非法则回落 2x）。
 - **P8 (P1)** 写入用缩进 JSON，便于用户手改。
 - **P9 (P1)** 设置页顶部固定「重新运行设置向导 / Run setup again / セットアップを再実行」按钮，始终可见；点击重开向导，不弹确认、不清已保存的设置，向导内每步仍即时保存。

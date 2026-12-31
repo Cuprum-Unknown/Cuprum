@@ -20,7 +20,7 @@ BepInEx 本体使用专用的 `plan_install` 生成计划，经 `Hub::apply_inst
 
 ## 游戏进程
 
-- Linux 先看 `/proc/<pid>/exe` 是否落在游戏根内；Proton/Wine 的 exe 是 `wine64-preloader`，这时再看 `/proc/<pid>/cwd` 是否在游戏根内，且 `/proc/<pid>/cmdline` 第一个参数的文件名以 `.exe` 结尾并存在于该工作目录；命中即视为游戏运行。Windows 用隐藏窗口的 `tasklist` 查进程名，避免状态轮询反复闪出控制台；macOS 用 `pgrep`。
+- Linux 先看 `/proc/<pid>/exe` 是否落在游戏根内；Proton/Wine 的 exe 是 `wine64-preloader`，这时再看 `/proc/<pid>/cwd` 是否在游戏根内，且 `/proc/<pid>/cmdline` 第一个参数的文件名以 `.exe` 结尾并存在于该工作目录；命中即视为游戏运行。Windows 直接调用 `kernel32::CreateToolhelp32Snapshot` / `Process32FirstW` / `Process32NextW` 枚举进程名（`casualtiesunknown.exe`，不拉起外部子进程）；macOS 用 `pgrep`。
 
 ## 布局
 
@@ -65,14 +65,14 @@ BepInEx 本体使用专用的 `plan_install` 生成计划，经 `Hub::apply_inst
 
 本地模组页的手选文件入口调用 `Hub::prepare_local_import`。它按同样的规则准备 ZIP、7z、RAR 或裸 DLL，并通过任务中心预览和确认。文件名去扩展后按现有规则规范化为模组 ID，版本沿用载荷检测与回退规则。原文件由用户保管，准备失败或取消时只清理 staging。
 
-Nexus 自动安装使用 `<AppData>/Cache/Downloads/<stamp>-<pid>`，保留资产文件名。Nexus 页面的手动下载使用设置中的下载目录。Hub 把已下载资产解包或复制到 `<AppData>/Staging/<nanos>-<pid>`。`install::plan_package` 提取可部署载荷，Hub 据此生成 `PackagePlan`。属于其他已装模组的同 GUID DLL 会从计划剔除，并在预览里列为警告。取消或准备失败时清理 staging。
+应用内部下载统一落盘 `<AppData>/Cache/Downloads/<stamp>-<pid>`，解包暂存于 `<AppData>/Staging/<nanos>-<pid>`。`install::plan_package` 提取可部署载荷，Hub 据此生成 `PackagePlan`。属于其他已装模组的同 GUID DLL 会从计划剔除，并在预览里列为警告。取消或准备失败时清理 staging。
 
-任务中心展示确认范围。用户确认后，`Hub::apply_package` 入库、复核已确认目标、部署到 Plugins 并保存账本，最后提交档案。 [普通包部署](../packages/overview.md#流程) · [各入口的提交顺序](../profiles/overview.md#部署与提交)
+任务中心展示确认范围。用户确认后，`Hub::apply_package` 持部署锁复核计划、将载荷导入 Store，再经[档案 v2](../profiles/overview.md#部署与提交)发布并切换运行目录。 [普通包部署](../packages/overview.md#流程)
 
-已安装条目的 Nexus 更新不回退到 GitHub。CUR 和 Thunderstore 各自使用来源专用的精确版本预览流程。已有的 `github:` 来源值不迁移，也不会发起独立 GitHub 装包或更新。
+已移除个人 Nexus API Key 直连下载；Nexus 浏览页与更新统一通过普通浏览器打开 `?tab=files` 下载页后走本地导入。CUR 和 Thunderstore 各自使用来源专用的精确版本预览流程。已有的 `github:` 来源值不迁移，也不会发起独立 GitHub 装包或更新。
 
 `apply_install` 先查游戏进程。BepInEx 确认执行若遇到 `GameRunning`，本次执行结束并提示游戏仍在运行，保留计划供再次确认。`apply_upgrade` 在写入前备份全部替换目标，逐文件提交，失败时按逆序尝试回滚，并报告回滚失败。备份保留在配置的备份目录。
 
-BepInEx 本体由 `Hub::prepare_bepinex` 下载并校验固定发行版的 SHA-256，解包后按本体白名单生成专用计划。仅 LTS 的 GitHub Release 可用[备用线路](../github/overview.md)，实验版保持直连。确认后经 `apply_install` 执行，再由 `finish_bepinex` 确保 `BepInEx/plugins` 存在。取消时清理 staging。
+BepInEx 本体由 `Hub::prepare_bepinex` 下载并校验固定发行版的 SHA-256，解包后按本体白名单生成专用计划。仅 LTS 的 GitHub Release 可用[备用线路](../network/overview.md)，实验版保持直连。确认后经 `apply_install` 执行，再由 `finish_bepinex` 确保 `BepInEx/plugins` 存在。取消时清理 staging。
 
-不做：后台自动安装、把归档送进收件箱再确认。已禁用或没有可用更新来源的行不显示更新入口；Nexus Standard 的 403 仍按失败展示。
+不做：后台自动安装、把归档送进收件箱再确认。已禁用或没有可用更新来源的行不显示更新入口。

@@ -7,7 +7,7 @@
 ## 输入输出
 
 - `app_data_root()`：绝对路径，末尾拼 Cuprum；不创建目录。Linux 用 XDG `data_local_dir`，macOS 用 `data_local_dir`（即 `~/Library/Application Support`），Windows 用本地 AppData。
-- `open_url(url)`：spawn 系统 handler（Linux `xdg-open`、macOS `open`、Windows `cmd /C start`）并立即返回 Child；stdin/stdout/stderr 置空。
+- `open_url(url)`：调用系统 handler 打开链接。Linux（`xdg-open`）与 macOS（`open`）spawn 子进程并返回 `Ok(Some(Child))`（stdin/stdout/stderr 置空）；Windows 直接调用 `shell32::ShellExecuteW("open", url)`（不经 `cmd.exe`，避免元字符解析与控制台黑框）并返回 `Ok(None)`。
 - `steam_executable()`：Linux 用 PATH 里的 `steam`；macOS 用 `open`（Steam 没有可执行的 `-applaunch` 入口）；Windows 先在候选 Steam 根找 `steam.exe`，再退回 PATH。
 - `steam_app_launch(app_id)`：Linux spawn `steam -applaunch {app_id}`；macOS spawn `open steam://rungameid/{app_id}`；Windows 直接起 `steam.exe -applaunch`。
 

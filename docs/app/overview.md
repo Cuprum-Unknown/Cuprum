@@ -2,17 +2,17 @@
 
 [联合安装任务卡](../../crates/app/src/app_state/tasks/joint_preview.rs)仅对新增或变化的版本冲突列出原要求与目标版本，显示风险并用「强制安装」替代普通确认。单项、多选或全部启用遇到新的直接冲突时，任务卡列出待启用项，点击「强制启用」才执行。关闭任务卡不改变档案。
 
-运行入口为 `crates/app/src/lib.rs` 的 `App`，使用 `nsh.json` 声明的 Rust 模式。依赖版本以 [Cargo.toml](../../crates/app/Cargo.toml) 为准；CLI 使用对应版本。NSH 0.9 起，Linux／Windows 的直接 Cargo 构建需显式启用 `webp`，以保留目录封面解码。页面、共享控件、导航和任务状态分别从这些入口查找：
+运行入口为 `crates/app/src/lib.rs` 的 `App`，使用 `nsh.json` 声明的 Rust 模式。依赖版本以 [Cargo.toml](../../crates/app/Cargo.toml) 为准（当前 NSH 0.12）；CLI 使用对应版本。平台依赖关闭默认特性并显式启用 `webp`（Linux／Windows 封面解码）与 `shader`（WGSL 字符雨与棋盘格遮罩）。页面、共享控件、导航和任务状态分别从这些入口查找：
 
 | 任务 | 源码 |
 | --- | --- |
 | 新页面、导航与键盘操作 | [导航表](../../crates/app/src/shell/nav.rs)、[页面入口](../../crates/app/src/pages.rs)、[外壳约定](shell/overview.md) |
 | UI 布局、动效和主题 | [设计记录](../../DESIGN.md)、[共享组件](../../crates/app/src/components.rs)、[调色板](palette/overview.md) |
 | 页面共享状态与后台工作 | [Ui](../../crates/app/src/app_state/state.rs)、[app_state 模块表](../../crates/app/src/app_state.rs) |
-| GitHub 下载 | [服务与凭据](../../crates/app/src/pages/settings/services.rs) 提供独立的 GH-Proxy 开关，[设置操作](../../crates/app/src/app_state/github.rs) 保存成功后刷新界面。无需配置令牌。 |
+| GitHub 备用线路与 Gist 云备份 | [服务与凭据](../../crates/app/src/pages/settings/services.rs)提供 GH-Proxy 开关与 GitHub OAuth Device Flow 登录，[github.rs](../../crates/app/src/app_state/github.rs)管理登录、Secret Gist 备份/恢复/删除与设置刷新。 |
 | 设置向导 | [欢迎页和进度条](../../crates/app/src/setup/navigation.rs)与[步骤切换](../../crates/app/src/setup.rs)共用当前步骤。欢迎页独立显示，后续六步的内容可滚动，底部保留导航。 |
 | 设置向导的档案步骤 | [档案初始化](../../crates/app/src/setup/profile.rs)显示活动档案或预览新空档案，确认后创建并启用，成功后刷新档案与模组。已保存档案的切换留在模组档案页。 |
-| 安装确认、依赖和任务卡 | [安装状态](../../crates/app/src/app_state/install.rs)、[任务卡数据](../../crates/app/src/app_state/tasks.rs)、[部署语义](../core/profiles/overview.md#部署与提交) |
+| 安装确认、批量队列与任务卡 | [安装状态](../../crates/app/src/app_state/install.rs)、[任务卡数据](../../crates/app/src/app_state/tasks.rs)、[批量队列与任务日志](../../crates/app/src/app_state/task_logs.rs)、[原地确认单](../../crates/app/src/shell/pacman_modal.rs)、[部署语义](../core/profiles/overview.md#部署与提交) |
 | 模组浏览、CUR 与详情 | [平台目录页](../../crates/app/src/pages/mod_browser.rs)、[CUR 页面约定](pages/remote/overview.md)、[Nexus 详情](../../crates/app/src/pages/mod_browser/nexus/detail.rs) |
 | 关于与回声洞 | [关于页面约定](pages/about/overview.md) |
 | 联机与桥控制 | [桥轮询](../../crates/app/src/app_state/bridge.rs)、[联机控制](../../crates/app/src/app_state/multiplayer_bridge.rs)、[协议](../bridge/protocol.md) |

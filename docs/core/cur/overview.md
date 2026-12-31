@@ -23,7 +23,7 @@ CuprumBridge 0.1.1 / 0.1.2 / 0.1.3 已全部迁移至 `Cuprum-Store` 的 `cur/pa
 
 ## `.cupkg` 锁定版本暂存
 
-Hub 的在线补齐适配器（[cupkg.rs](../../../crates/core/src/hub/cur/cupkg.rs)）接受精确的官方 `cur:<namespace>/<name>` 与版本键。它直连 `raw.githubusercontent.com` 获取官方 v3 目录与该不可变修订的分包分片，校验分片 SHA-256 并排除已撤销配方，核对 `depends`/`provides`/`conflicts` 与锁定声明一致；对 `https` 来源按 `Network::cur_source(url, true)` 直连下载（`github.com` 可按设置走[备用线路](../github/overview.md)）并经 `assemble` 校验导入调用方的临时 Store，不改写浏览缓存或活动档案。需要 `manual` 来源的锁定配方报错提示需单独提供文件。
+Hub 的在线补齐适配器（[cupkg.rs](../../../crates/core/src/hub/cur/cupkg.rs)）接受精确的官方 `cur:<namespace>/<name>` 与版本键。它直连 `raw.githubusercontent.com` 获取官方 v3 目录与该不可变修订的分包分片，校验分片 SHA-256 并排除已撤销配方，核对 `depends`/`provides`/`conflicts` 与锁定声明一致；对 `https` 来源按 `Network::cur_source(url, true)` 直连下载（`github.com` 可按设置走[备用线路](../network/overview.md)）并经 `assemble` 校验导入调用方的临时 Store，不改写浏览缓存或活动档案。需要 `manual` 来源的锁定配方报错提示需单独提供文件。
 
 ## 可选元包：本地 `.cupkg` 快照
 

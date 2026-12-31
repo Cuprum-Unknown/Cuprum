@@ -8,6 +8,8 @@
   Theme.toml                     # 可选的本地主题
   Store/mods/<modId>/<version>/  # payload/ 与 entry.json
   Profiles-v2.json
+  profiles-v2.lock               # 档案目录写入锁
+  deployment.lock                # 全局部署事务锁
   Localizations.json             # 按安装 ID 和目标名记录受管第三方译本
   Localization-pending.json      # 单个译本未完成事务
   Toggle-v2.json                 # 仅启停事务期间存在
@@ -23,14 +25,18 @@
   GithubSourcesCache.json        # 旧来源缓存，仅离线读取
   Sources/manifest.json          # 旧来源清单，仅离线读取
   Cache/Thunderstore/packages.json
-  Cache/GistRestore/<stem>.cupkg # Gist 恢复临时档案清单
-  Backups/<备份目录>/
+  Cache/CurCatalog-v3.json           # 官方 CUR v3 目录缓存
+  Cache/CurCatalog-v3-<id>.json      # 第三方只读 CUR v3 目录缓存
+  Cache/GistRestore/<stem>.cupkg     # Gist 恢复临时档案清单
   Cache/Downloads/<stamp>-<pid>/<asset 文件名>
+  cache/game-icon.png                # 从本机游戏提取的缓存图标（含 .stamp）
+  CurDescriptionImages/              # CUR Markdown 描述图片缓存（最多 64 文件）
+  Backups/<备份目录>/
   Staging/<nanos>-<pid>/
   IconCache/<sha256 前 32>.img
   Logs/Log yyyy-MM-dd_HH-mm-ss.log
   Crash Reports/...
-  GithubOAuth.dat / GithubOAuth.key  # GitHub OAuth 令牌（AES-256-GCM）
+  GithubOAuth.dat / GithubOAuth.key  # GitHub OAuth 令牌（CUK9 + AES-256-GCM）
   GithubGistState.json               # GitHub 登录名与绑定 Secret Gist ID
 ```
 

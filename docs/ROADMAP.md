@@ -1,6 +1,6 @@
 # Cuprum 路线图
 
-更新于 2026-12-28。新任务先从[功能索引](FEATURES.md)进入，具体约束随模块文档维护。旧方案和回归记录可从[归档索引](archive/README.md)查阅。
+更新于 2026-12-31。新任务先从[功能索引](FEATURES.md)进入，具体约束随模块文档维护。旧方案和回归记录可从[归档索引](archive/README.md)查阅。
 
 ## 旧部署及废弃接口清理（已批准）
 
@@ -14,7 +14,7 @@
 - 0.2.0-pre.2 重点验证强制安装后的档案操作、旧部署升级和 Store 清理、Thunderstore 资源目录及批量启停。
 - 0.2.0-pre.3 重点验证统一 CUR v3 声明式配方、多目标域部署、本地配方与第三方只读源、Win32 安装器、Linux 安装脚本及窄窗口自适应。发布说明见[中文](releases/v0.2.0-pre.3.zh-CN.md)和[英文](releases/v0.2.0-pre.3.en.md)。
 - 0.2.0-pre.4 重点验证 CUR 主从分栏工作区、游戏翻译与关于页重设、切档运行目录复用与历史 `BepInEx/core` 清理、全结构翻译覆盖率检测、CUR 下载 DNS 固定与依赖例外求解修复。发布说明见[中文](releases/v0.2.0-pre.4.zh-CN.md)和[英文](releases/v0.2.0-pre.4.en.md)；实机验收见[验证指南](TEST-PLAN.md)。
-- 0.2.0 正式版目标日期为 2027-01-01。跟踪 [cupkg](https://github.com/Cuprum-Unknown/Cuprum/issues/1) 和[翻译管理](https://github.com/Cuprum-Unknown/Cuprum/issues/2)。
+- 0.2.0 正式版（目标日期 2027-01-01）收口以上全部预览能力，并合入 UNI-HEALTH 像素终端重设（`Console` / `One Dark`）、Store 到运行目录只读硬链接、Hub 只读快照无锁后台任务、移除个人 Nexus API 直连、GitHub Secret Gist 云备份、历史遗留清理（`deployment.lock`、`CUK9`）以及 Windows 平台安全加固（`ShellExecuteW`、`same_file` 兼容、安装器按 PID 隔离进度与外置 `target-dir` 支持）。跟踪 [cupkg](https://github.com/Cuprum-Unknown/Cuprum/issues/1) 和[翻译管理](https://github.com/Cuprum-Unknown/Cuprum/issues/2)。
 
 ### Hub 只读快照与无锁后台网络/部署（已实现）
 
@@ -23,7 +23,7 @@
 - 影响：消除下载和联网期间的 UI 冻结，不引入额外互斥锁或死锁风险，不改变 `deployment_lock()` 文件锁、确认复核或既有公开接口。
 - 替代：换用 `RwLock<Hub>` 会在长读锁期间阻塞 UI 写锁，拆分多把细粒度锁风险过高且易引入锁顺序问题，均不采用。
 
-### 移除个人 Nexus API 直连并接入 GitHub Gist 档案云备份（已批准，0.2.0）
+### 移除个人 Nexus API 直连并接入 GitHub Gist 档案云备份（已实现，0.2.0）
 
 - 现状：公开版本依赖用户粘贴个人 Nexus API Key 直连下载不符合 Nexus API 可接受使用政策；同时档案换机或重装只能手动导出 `.cupkg` 文件。
 - 改法：① 移除 `api.nexusmods.com` 个人 Key 存取/校验、直连下载与 Nexus 批量直连队列，保留只读社区目录浏览、普通浏览器打开 Nexus 下载页（`?tab=files`）和本地归档导入；② 在 `crates/core` 新增基于现有 `Network` 与本机 AES-256-GCM 封装的 GitHub OAuth Device Flow（仅申请最小 `gist` 权限、无 client secret）与私密 Secret Gist 备份服务，将每个档案导出为纯 JSON `.cupkg` 清单存入单份私密 Gist（绝不上传二进制模组与本机路径），恢复时下载清单并直接进入既有 `.cupkg` 导入预览与在线补齐流程。
@@ -50,14 +50,14 @@
 - 清理额外检查旧档案与待恢复事务；单列历史文件逻辑大小，写时复制卷的实际释放量可能更低。历史精简中断时允许用原清单与 Store 重新构建，拒绝直接选用残缺目录。
 - 验收：临时目录检查清理、回滚、改写隔离、切档、启停、冲突和失败恢复；不改真实用户部署。替代方案为仅优化支持写时复制的卷，普通卷仍会累积全量副本。
 
-### 运行目录复用与历史加载器清理（已批准）
+### 运行目录复用与历史加载器清理（已实现，0.2.0）
 
 - 现状：除同档案纯启停外，每次切档都会新建运行目录并全量复制 `BepInEx/core`；历史精简只删 `plugins/` 和 `disabled/` 中的 Store 插件副本，历史目录中的 `BepInEx/core`、已删除档案的残留目录和未启用成功的 `unselected` 目录均长期累积。
 - 改法：① 历史精简在写入 `compacted` 标记后一并清理历史目录中的 `game/BepInEx/core/`（逐文件校验摘要后移除并清理空子目录），并将已删除档案的残留目录与非活动 `unselected` 目录纳入存储清理预览，确认后逐文件核对摘要并自底向上移除；② 同档案重建（安装、更新、卸载、回滚等）在 Doorstop 提交成功后自动精简被取代的上一代目录中的可重建插件与 `BepInEx/core/` 副本（失败仅记日志并留待存储清理重试，不回滚已提交切换，不触碰其他档案或用户数据），同时修复 Nexus 下载在暂存后未清理 `Cache/Downloads/` 临时目录的泄漏；③ 切档时若目标档案存在最新未精简的完整运行目录，且条目、确认例外、Store、CUR 多目标载荷及游戏根 `BepInEx/core` 完全一致并通过完整性与依赖校验，则直接切换 Doorstop 复用该目录，仅在失配时重建。
 - 影响：显著减少重复的 `BepInEx/core` 与插件副本占用，不改变现有档案格式、Doorstop 提交点或确认边界；`compacted` 目录继续保留 `generation.json`、`deployment.json`、配置与用户数据以供回滚重建。
 - 替代：仅靠硬链接或 CoW 共享 `BepInEx/core` 仍会累积历史目录与孤立副本，且受文件系统限制；本方案先解决目录膨胀与清理闭环。
 
-### Store 到运行目录的只读硬链接（已批准）
+### Store 到运行目录的只读硬链接（已实现，0.2.0）
 
 - 现状：此前为避免可写文件写穿 Store，所有模组部署一刀切走 `io::copy` 独占复制，导致 NTFS / ext4 上 Store 与每个运行目录重复占用空间且构建较慢。
 - 改法：普通受管模组从 Store 发布到运行目录（`plugins/`、`disabled/` 补建、CUR `patchers/` 与 `sprites/`）时，除常见可写文本配置（`.cfg`/`.ini`/`.json`/`.toml`/`.xml`/`.txt`）继续独立复制外，其余不可变文件同卷优先 `fs::hard_link` 并设置只读保护，跨卷、达到链接上限或文件系统不支持硬链接时自动回退复制；`BepInEx/core`、`BepInEx/config`、`legacy:preserved-directory` 与运行期继承数据保持独立复制。删除 Store、暂存或清理运行目录时兼容清除只读属性。
@@ -160,10 +160,10 @@
 - v1 继续按原格式读写模组。P2 只验证翻译载荷的暂存、校验和入库，等确认原生加载规则后再评审游戏写入和混合包格式。
 - 沿用[超集设计原则](../AGENTS.md#架构与格式)，旧格式在边界转换，不为每一代建立平行模型。当前不引入第二套格式或部署流程。
 
-### Cuprum UNI-HEALTH 1-bit 像素终端风 UI、任务流与联机重构（已批准）
+### Cuprum UNI-HEALTH 1-bit 像素终端风 UI、任务流与联机重构（已实现，0.2.0）
 
-- 现状：当前桌面界面保留 5 套主题（含浅色 Patina），侧栏存在折叠父节点与行间横线，模组档案页有通栏维护按钮与常驻创建区，单包安装需跨区去任务抽屉二次确认，任务中心无核心任务日志旁路，EasyTier 成员表缺少直连/中继与延迟遥测。
-- 改法：① 主题收敛为 `Console`（纯黑 `#000000` + 纯白硬框 + `#FF690B` 信号橙 + 临床绿 `#52D16B` / 冷青 `#38BDF8` / 危急红 `#FF3030`）与护眼 `One Dark`，保留 `Theme.toml` 覆盖，历史 `"copper"`/`"patina"`/`"tokyonight"`/`"light"` 静默回退到 `Console`；② 控件去平滑动效（保留原生平滑滚动）、硬反色、外焦框、离散方块进度条、4–8 FPS 步进加载与 `16×16` 1-bit 像素图标，主页支持 NSH 原生 WGSL `Code rain` 动态背景（切页/失焦/`reduced-motion` 自动暂停，设置页可关）；③ 侧栏扁平分组 + 低频项沉底 + 底部启动坞与紧凑终端状态条；模组档案页单行工具栏 + `维护` 菜单 + 按需新建栏 + 行内 `···` 菜单；④ 扩展 `crates/core/src/easytier/status.rs` 解析通道类型与延迟，联机页按闲置/联机态互斥切换并把权限警示收束为顶部条件条（维持 R10 不自提权）；⑤ 在 `crates/core/src/logs.rs` 增加零依赖只读任务日志旁路（`thread_local!` 任务标签），任务中心支持取消/重试/脱敏诊断复制，无冲突白名单单包直达执行、批量勾选与高风险操作原地弹出 `pacman` 风格事务确认单。
+- 现状：此前桌面界面保留 5 套主题（含浅色 Patina），侧栏存在折叠父节点与行间横线，模组档案页有通栏维护按钮与常驻创建区，单包安装需跨区去任务抽屉二次确认，任务中心无核心任务日志旁路，EasyTier 成员表缺少直连/中继与延迟遥测。
+- 改法：① 主题收敛为 `Console`（纯黑 `#000000` + 中性钢灰硬框 + `#32E67F` 终端绿主强调 + 临床绿 `#3BE882` / 终端青 `#38D6F0` / 琥珀黄 `#F5C042` / 危急红 `#FF5555`）与护眼 `One Dark`，保留 `Theme.toml` 覆盖，历史 `"copper"`/`"patina"`/`"tokyonight"`/`"light"` 静默回退到 `Console`；② 控件去平滑动效（保留原生平滑滚动）、硬反色、外焦框、离散方块进度条、6 FPS 步进加载与 `16×16` 1-bit 像素图标，主页支持 NSH 原生 WGSL `Code rain` 动态背景（切页/失焦/`reduced-motion` 自动暂停，设置页可关）；③ 侧栏扁平分组 + 低频项沉底 + 底部启动坞与紧凑终端状态条；模组档案页单行工具栏 + `维护` 菜单 + 按需新建栏 + 行内 `···` 菜单；④ 扩展 `crates/core/src/easytier/status.rs` 解析通道类型与延迟，联机页按闲置/联机态互斥切换并把权限警示收束为顶部条件条（维持 R10 不自提权）；⑤ 在 `crates/core/src/logs.rs` 增加零依赖只读任务日志旁路（`thread_local!` 任务标签），任务中心支持取消/重试/脱敏诊断复制，无冲突白名单单包直达执行、批量勾选与高风险操作原地弹出 `pacman` 风格事务确认单。
 - 影响：显著强化《未知伤亡》终端辨识度、降低日常操作摩擦与可访问性风险；零新增外部 crate 依赖；`crates/core` 仍完全独立于 UI，不突破既有破坏性确认与 R10 安全边界。
 - 替代：引入 `tracing`/`tracing-subscriber` 改造日志链需增依赖并重写大量 `core` 日志调用，本轮不采用；跳过卸载/切档确认会破坏安全边界，改用原地 `Enter` 确认单兼顾效率与安全。
 

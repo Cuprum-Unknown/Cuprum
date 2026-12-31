@@ -46,7 +46,7 @@ Nexus 保留像素网格与紧凑列表，在「排序与视图」菜单切换�
 ### M. Nexus 浏览器入口与 GitHub OAuth 凭据存储
 
 - 个人 Nexus API Key 直连下载（旧 M1–M6）已因 Nexus API 可接受使用政策合规要求移除，仅保留只读社区目录与普通浏览器打开 Nexus 下载页（`?tab=files`）。未来如获批正式 Nexus OAuth 客户端身份再单独评审接入。
-- 本机加密凭据存储（`CHK1` + 12B nonce + 16B tag + AES-256-GCM，Unix 目录 0700、文件 0600，原子写盘）由 `crates/core/src/secret_store.rs` 提供，供 GitHub OAuth Device Flow 令牌使用，界面明示本机保护边界。
+- 本机加密凭据存储（`CUK9` + 12B nonce + 16B tag + AES-256-GCM，Unix 目录 0700、文件 0600，原子写盘）由 `crates/core/src/secret_store.rs` 提供，供 GitHub OAuth Device Flow 令牌使用，界面明示本机保护边界。
 
 ### N. Steam 启动
 

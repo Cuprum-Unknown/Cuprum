@@ -12,7 +12,7 @@
 
 安装预览、运行目录构建、停用项定位和清单校验共用[部署目录映射](../../../crates/core/src/profiles/deployment/directories.rs)。[内置表](../../../crates/core/src/profiles/deployment/thunderstore_directories.json)只改变 Plugins 下的单层目录名，保留 Store、档案和依赖身份；CUR v3 配方也可在 Store 清单中声明单段安全 `plugin_directory` 覆盖目录名，`metapack` 条目不生成磁盘插件单元，仅参与依赖求解与档案记录。单 DLL 保留文件名。若目标与其他部署单元或未托管目录重名（忽略大小写），部署停止，保留原文件。
 
-[部署协调器](../../../crates/core/src/hub/deployment_transaction/runtime.rs)统一编排 v2 构建、校验、发布和选择；档案目录负责档案与选择记录的读写。切档、单包与整合包共用部署事务锁，磁盘锁文件仍为 `Thunderstore.lock`。
+[部署协调器](../../../crates/core/src/hub/deployment_transaction/runtime.rs)统一编排 v2 构建、校验、发布和选择；档案目录负责档案与选择记录的读写。切档、单包与整合包共用部署事务锁，磁盘锁文件为 `deployment.lock`。
 
 v2 在本次独占的运行暂存目录中直接创建 Plugins，复用世代部署的 Store 校验、目标布局与载荷物化逻辑：普通受管模组除 `.cfg`/`.ini`/`.json`/`.toml`/`.xml`/`.txt` 继续独立复制外，其余文件同卷优先从 Store 建立只读硬链接（跨卷或不支持时回退复制）；`BepInEx/core`、`BepInEx/config`、`legacy:preserved-directory` 与继承的用户数据始终独立复制。暂存目录内的普通文件复制不再逐文件 `fsync`，由清单与 Doorstop 的原子替换及目录同步保证发布一致性。已在同次持锁事务内验证的活动运行副本不重复全量哈希；暂存区最终校验对刚经 Store 验证并建立只读同 inode 硬链接的受管文件复用 inode 一致性校验，继续对独立复制文件做摘要校验，并保持结构、GUID、依赖和取消检查。从上一代继承的 `legacy:preserved-directory` 直接从上一代复制，不先从 Store 预拷再删。活动副本、Store 和待发布副本分别验证，失败时仅清理本次暂存。不再读取旧式独立世代、旧活动标记或旧联合事务。
 
