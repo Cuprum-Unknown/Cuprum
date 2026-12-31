@@ -4,20 +4,22 @@ use std::path::PathBuf;
 use std::process::Child;
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::Graphics::Gdi::{DeleteObject, HBRUSH, HGDIOBJ, InvalidateRect};
+use windows::Win32::Graphics::Gdi::{DeleteObject, HBRUSH, HFONT, HGDIOBJ, InvalidateRect};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SetFocus, VK_ESCAPE, VK_RETURN, VK_SPACE, VK_TAB,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, EC_LEFTMARGIN, EC_RIGHTMARGIN, GetWindowTextW, HICON, KillTimer, SW_HIDE,
-    SW_SHOW, SendMessageW, SetTimer, SetWindowTextW, ShowWindow, WM_SETFONT,
+    DestroyWindow, EC_LEFTMARGIN, EC_RIGHTMARGIN, GetWindowTextW, HICON, KillTimer, SW_MINIMIZE,
+    SendMessageW, SetTimer, SetWindowTextW, ShowWindow, WM_SETFONT,
 };
 use windows::core::PCWSTR;
 
-use crate::paint::{self, Fonts, Rect};
+use crate::paint::{self, Fonts};
 use crate::platform;
-use crate::text::Strings;
+use crate::text::{Lang, Strings};
 
+mod layout;
+mod pages;
 mod view;
 mod window;
 pub use window::run;
@@ -59,7 +61,10 @@ enum Focus {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Hit {
+    Minimize,
     Close,
+    SidebarOptions,
+    SidebarLicense,
     Directory,
     Browse,
     Desktop,
@@ -76,24 +81,6 @@ struct BrowseRequest {
     title: &'static str,
 }
 
-struct Layout {
-    w: i32,
-    h: i32,
-    title: Rect,
-    close: Rect,
-    tabs: Rect,
-    panel: Rect,
-    inner: Rect,
-    edit: Rect,
-    browse: Rect,
-    desktop: Rect,
-    agree: Rect,
-    license: Rect,
-    license_box: Rect,
-    primary: Rect,
-    secondary: Rect,
-}
-
 struct State {
     hwnd: HWND,
     edit_hwnd: HWND,
@@ -104,6 +91,7 @@ struct State {
     dpi: i32,
     width: i32,
     height: i32,
+    lang: Lang,
     copy: &'static Strings,
     page: Page,
     dir: String,
@@ -117,6 +105,7 @@ struct State {
     progress: f32,
     target: f32,
     stage: usize,
+    tick: u32,
     child: Option<Child>,
     core_path: Option<PathBuf>,
     core: &'static [u8],
@@ -132,66 +121,23 @@ impl State {
         (value as f32 * self.scale()).round() as i32
     }
 
-    fn layout(&self) -> Layout {
-        let m = |value: i32| self.px(value);
-        let w = self.width;
-        let h = self.height;
-        let panel = Rect::new(m(24), m(84), w - m(48), h - m(84) - m(76));
-        let inner = Rect::new(
-            panel.x + m(24),
-            panel.y + m(24),
-            panel.w - m(48),
-            panel.h - m(48),
-        );
-        let edit = Rect::new(inner.x, panel.y + m(114), inner.w - m(92) - m(8), m(32));
-        let browse = Rect::new(edit.right() + m(8), edit.y, m(92), m(32));
-        let primary = Rect::new(w - m(24) - m(112), h - m(24) - m(34), m(112), m(34));
-        let secondary = Rect::new(primary.x - m(8) - m(96), primary.y, m(96), m(34));
-        let license_button = Rect::new(m(24), primary.y, m(118), m(34));
-        let license_box = Rect::new(inner.x, panel.y + m(56), inner.w, panel.h - m(56) - m(24));
-        Layout {
-            w,
-            h,
-            title: Rect::new(0, 0, w, m(34)),
-            close: Rect::new(w - m(38), 0, m(38), m(34)),
-            tabs: Rect::new(0, m(34), w, m(34)),
-            panel,
-            inner,
-            edit,
-            browse,
-            desktop: Rect::new(inner.x, panel.y + m(164), inner.w, m(24)),
-            agree: Rect::new(inner.x, panel.y + m(258), inner.w, m(24)),
-            license: license_button,
-            license_box,
-            primary,
-            secondary,
+    fn stroke(&self) -> i32 {
+        self.px(1).max(1)
+    }
+
+    fn ui_body_font(&self) -> HFONT {
+        if self.lang == Lang::En {
+            self.fonts.mono
+        } else {
+            self.fonts.body
         }
     }
 
-    fn place_edit(&self) {
-        let l = self.layout();
-        let inset = self.px(2);
-        self.place_child(self.edit_hwnd, l.edit, self.page == Page::Options, inset);
-        self.place_child(
-            self.license_hwnd,
-            l.license_box,
-            self.page == Page::License,
-            inset,
-        );
-    }
-
-    fn place_child(&self, hwnd: HWND, rect: Rect, visible: bool, inset: i32) {
-        // SAFETY: hwnd is a valid child window; moving/hiding is safe.
-        unsafe {
-            let _ = windows::Win32::UI::WindowsAndMessaging::MoveWindow(
-                hwnd,
-                rect.x + inset,
-                rect.y + inset,
-                (rect.w - inset * 2).max(1),
-                (rect.h - inset * 2).max(1),
-                true,
-            );
-            let _ = ShowWindow(hwnd, if visible { SW_SHOW } else { SW_HIDE });
+    fn ui_title_font(&self) -> HFONT {
+        if self.lang == Lang::En {
+            self.fonts.display
+        } else {
+            self.fonts.title
         }
     }
 
@@ -233,64 +179,25 @@ impl State {
         }
     }
 
-    fn hit(&self, x: i32, y: i32) -> Hit {
-        let l = self.layout();
-        if l.close.contains(x, y) {
-            return Hit::Close;
-        }
-        match self.page {
-            Page::Options => {
-                if l.browse.contains(x, y) {
-                    Hit::Browse
-                } else if l.edit.contains(x, y) {
-                    Hit::Directory
-                } else if l.desktop.contains(x, y) {
-                    Hit::Desktop
-                } else if l.agree.contains(x, y) {
-                    Hit::Agree
-                } else if l.license.contains(x, y) {
-                    Hit::License
-                } else if l.primary.contains(x, y) {
-                    Hit::Primary
-                } else if l.secondary.contains(x, y) {
-                    Hit::Secondary
-                } else {
-                    Hit::None
-                }
-            }
-            Page::License => {
-                if l.primary.contains(x, y) {
-                    Hit::Primary
-                } else {
-                    Hit::None
-                }
-            }
-            Page::Done => {
-                if l.primary.contains(x, y) {
-                    Hit::Primary
-                } else if l.secondary.contains(x, y) {
-                    Hit::Secondary
-                } else {
-                    Hit::None
-                }
-            }
-            Page::Failed | Page::Blocked(_) => {
-                if l.primary.contains(x, y) {
-                    Hit::Primary
-                } else {
-                    Hit::None
-                }
-            }
-            Page::Installing => Hit::None,
-        }
-    }
-
     fn activate_hit(&mut self, hit: Hit) -> Option<BrowseRequest> {
+        if hit == Hit::Minimize {
+            self.minimize();
+            return None;
+        }
         if self.page == Page::Installing {
             return None;
         }
         match hit {
+            Hit::Minimize => self.minimize(),
             Hit::Close => self.close(),
+            Hit::SidebarOptions => self.close_license(),
+            Hit::SidebarLicense => {
+                if self.page == Page::License {
+                    self.close_license();
+                } else if self.page == Page::Options {
+                    self.open_license();
+                }
+            }
             Hit::Browse => return Some(self.prepare_browse()),
             Hit::Desktop => {
                 self.desktop = !self.desktop;
@@ -319,6 +226,13 @@ impl State {
             }
         }
         None
+    }
+
+    fn minimize(&self) {
+        // SAFETY: hwnd is a valid top-level window handle.
+        unsafe {
+            let _ = ShowWindow(self.hwnd, SW_MINIMIZE);
+        }
     }
 
     fn prepare_browse(&self) -> BrowseRequest {
@@ -535,8 +449,9 @@ impl State {
                 self.progress = 0.0;
                 self.target = 0.04;
                 self.stage = 0;
+                self.tick = 0;
                 self.place_edit();
-                // SAFETY: hwnd is valid and the timer is killed in on_finished/drop.
+                // SAFETY: hwnd is valid and the timer is killed in finish_install/drop.
                 unsafe {
                     let _ = SetTimer(Some(self.hwnd), TIMER_ID, 50, None);
                 }
@@ -557,6 +472,7 @@ impl State {
         if self.page != Page::Installing {
             return;
         }
+        self.tick = self.tick.wrapping_add(1);
         if let Some(value) = platform::read_progress() {
             let target = f32::from(value) / 100.0;
             if target > self.target {
@@ -644,15 +560,14 @@ impl State {
             SendMessageW(
                 self.license_hwnd,
                 WM_SETFONT,
-                Some(WPARAM(new_fonts.body.0 as usize)),
+                Some(WPARAM(new_fonts.mono.0 as usize)),
                 Some(LPARAM(0)),
             );
-            let margin = self.px(8);
             SendMessageW(
                 self.edit_hwnd,
                 windows::Win32::UI::Controls::EM_SETMARGINS,
                 Some(WPARAM((EC_LEFTMARGIN | EC_RIGHTMARGIN) as usize)),
-                Some(LPARAM((margin | (margin << 16)) as isize)),
+                Some(LPARAM(0)),
             );
         }
         self.fonts = new_fonts;

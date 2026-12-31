@@ -145,7 +145,6 @@ pub fn old_inno_installed() -> bool {
 pub fn pick_folder(hwnd: HWND, current: &str, title: &str) -> Option<String> {
     // SAFETY: COM is initialized on this UI thread; dialog and shell item interfaces
     // are used according to their COM contracts, and CoTaskMemFree releases the name.
-    // SAFETY: Win32 handles and buffers are valid for this call.
     unsafe {
         let dialog: IFileOpenDialog =
             CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
@@ -269,8 +268,12 @@ pub fn destroy_icon(icon: HICON) {
     }
 }
 
+fn progress_name() -> String {
+    format!("cuprum-setup-progress-{}.txt", std::process::id())
+}
+
 pub fn progress_path() -> PathBuf {
-    std::env::temp_dir().join("cuprum-setup-progress.txt")
+    std::env::temp_dir().join(progress_name())
 }
 
 pub fn read_progress() -> Option<u8> {
@@ -299,6 +302,7 @@ pub fn spawn_core(core: &Path, dir: &str, desktop: bool) -> Result<Child, String
     if desktop {
         command.arg("/DESKTOP=1");
     }
+    command.arg(format!("/PROGRESS={}", progress_name()));
     command.raw_arg(format!("/D={dir}"));
     command.spawn().map_err(|error| error.to_string())
 }

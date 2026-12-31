@@ -1,23 +1,6 @@
-//! Installer copy, palette and the small pixel-art mark.
+//! Installer trilingual copy and system UI language detection.
 
 use windows::Win32::Globalization::GetUserDefaultUILanguage;
-
-pub const WINDOW_BG: u32 = color(0x131415);
-pub const SURFACE: u32 = color(0x1B1C1D);
-pub const ELEVATED: u32 = color(0x242526);
-pub const FAINT_LINE: u32 = color(0x353330);
-pub const STRONG_LINE: u32 = color(0x77716A);
-pub const TEXT: u32 = color(0xEEE8DE);
-pub const MUTED: u32 = color(0xB4ADA3);
-pub const GREEN: u32 = color(0xA0E4BC);
-pub const GREEN_BG: u32 = color(0x22372F);
-pub const GREEN_HOVER: u32 = color(0x2A4639);
-pub const COPPER: u32 = color(0xFFB980);
-pub const RED: u32 = color(0xF09893);
-
-const fn color(hex: u32) -> u32 {
-    ((hex >> 16) & 0xff) | (hex & 0xff00) | ((hex & 0xff) << 16)
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Lang {
@@ -221,18 +204,3 @@ pub fn strings(lang: Lang) -> &'static Strings {
         Lang::Ja => &JA,
     }
 }
-
-pub const MARK: [&str; 12] = [
-    "....GGGG....",
-    "..GGCCGGGG..",
-    ".GCCCCGCCGG.",
-    ".GCCCCCCCCG.",
-    "..GCCCCCC...",
-    "..GGCCCCC...",
-    "...GGCCC....",
-    "....GGG.....",
-    ".....G......",
-    "............",
-    "............",
-    "............",
-];

@@ -65,15 +65,21 @@ VIAddVersionKey /LANG=1033 "LegalCopyright" "Copyright (C) 2026 Naro-Xeno"
 
 !insertmacro MUI_LANGUAGE "English"
 
+Var ProgressFile
+
 !macro SetProgress VALUE
   Push $9
-  FileOpen $9 "$TEMP\cuprum-setup-progress.txt" w
+  FileOpen $9 "$TEMP\$ProgressFile" w
   FileWrite $9 "${VALUE}"
   FileClose $9
   Pop $9
 !macroend
 
 Function .onInit
+  ${GetOptions} $CMDLINE "/PROGRESS=" $ProgressFile
+  StrCmp $ProgressFile "" 0 +2
+    StrCpy $ProgressFile "cuprum-setup-progress.txt"
+
   ; Inno Setup installs are tracked under a different uninstall key. Leave them
   ; untouched and ask the user to remove the old copy first.
   ReadRegStr $0 HKCU "${INNO_UNINSTALL_KEY}" "UninstallString"

@@ -29,6 +29,7 @@ use windows::core::PCWSTR;
 use crate::paint::{self, Fonts};
 use crate::platform;
 use crate::text;
+use crate::theme;
 
 use super::{
     Blocked, BrowseRequest, EDIT_ID, ES_AUTOVSCROLL, ES_MULTILINE, ES_READONLY, Focus, Hit,
@@ -55,7 +56,7 @@ fn run_browse(request: BrowseRequest) {
     }
 }
 
-pub fn run(core: &'static [u8], icon: &[u8], font: &[u8], license: &str) -> Result<(), String> {
+pub fn run(core: &'static [u8], icon: &[u8], fonts: &[&[u8]], license: &str) -> Result<(), String> {
     let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
     if platform::has_silent_arg(&args) {
         return match platform::run_silent(core, &args[1..]) {
@@ -65,7 +66,9 @@ pub fn run(core: &'static [u8], icon: &[u8], font: &[u8], license: &str) -> Resu
     }
 
     platform::init_process();
-    platform::load_font(font);
+    for font in fonts {
+        platform::load_font(font);
+    }
 
     let lang = text::detect_language();
     let copy = text::strings(lang);
@@ -98,8 +101,8 @@ pub fn run(core: &'static [u8], icon: &[u8], font: &[u8], license: &str) -> Resu
 
     let dpi = platform::system_dpi();
     let scale = dpi as f32 / 96.0;
-    let width = (720.0 * scale).round() as i32;
-    let height = (480.0 * scale).round() as i32;
+    let width = (740.0 * scale).round() as i32;
+    let height = (500.0 * scale).round() as i32;
     // SAFETY: Win32 handles and buffers are valid for this call.
     let screen_w = unsafe {
         windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
@@ -207,7 +210,7 @@ pub fn run(core: &'static [u8], icon: &[u8], font: &[u8], license: &str) -> Resu
     };
 
     // SAFETY: brush is created and owned by the state; it is freed in Drop.
-    let edit_brush = unsafe { CreateSolidBrush(COLORREF(text::ELEVATED)) };
+    let edit_brush = unsafe { CreateSolidBrush(COLORREF(theme::BG)) };
     let state = Box::new(State {
         hwnd,
         edit_hwnd,
@@ -218,6 +221,7 @@ pub fn run(core: &'static [u8], icon: &[u8], font: &[u8], license: &str) -> Resu
         dpi,
         width,
         height,
+        lang,
         copy,
         page,
         dir,
@@ -231,6 +235,7 @@ pub fn run(core: &'static [u8], icon: &[u8], font: &[u8], license: &str) -> Resu
         progress: 0.0,
         target: 0.0,
         stage: 0,
+        tick: 0,
         child: None,
         core_path: None,
         core,
@@ -267,7 +272,7 @@ pub fn run(core: &'static [u8], icon: &[u8], font: &[u8], license: &str) -> Resu
             );
         }
     }
-    // SAFETY: both window handles and the font handle are valid.
+    // SAFETY: both window handles and font handles are valid.
     unsafe {
         SendMessageW(
             edit_hwnd,
@@ -278,15 +283,14 @@ pub fn run(core: &'static [u8], icon: &[u8], font: &[u8], license: &str) -> Resu
         SendMessageW(
             license_hwnd,
             WM_SETFONT,
-            Some(WPARAM(state.fonts.body.0 as usize)),
+            Some(WPARAM(state.fonts.mono.0 as usize)),
             Some(LPARAM(0)),
         );
-        let margin = state.px(8);
         SendMessageW(
             edit_hwnd,
             windows::Win32::UI::Controls::EM_SETMARGINS,
             Some(WPARAM((EC_LEFTMARGIN | EC_RIGHTMARGIN) as usize)),
-            Some(LPARAM((margin | (margin << 16)) as isize)),
+            Some(LPARAM(0)),
         );
     }
     state.place_edit();
@@ -387,8 +391,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 WM_ERASEBKGND => LRESULT(1),
                 WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC => {
                     let hdc = HDC(wparam.0 as *mut c_void);
-                    let _ = SetTextColor(hdc, COLORREF(text::TEXT));
-                    let _ = SetBkColor(hdc, COLORREF(text::ELEVATED));
+                    let _ = SetTextColor(hdc, COLORREF(theme::TEXT));
+                    let _ = SetBkColor(hdc, COLORREF(theme::BG));
                     LRESULT(state.edit_brush.0 as isize)
                 }
                 WM_PAINT => {
@@ -462,6 +466,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     }
                     let layout = state.layout();
                     if layout.title.contains(point.x, point.y)
+                        && !layout.minimize.contains(point.x, point.y)
                         && !layout.close.contains(point.x, point.y)
                     {
                         return LRESULT(HTCAPTION as isize);
@@ -499,10 +504,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     LRESULT(0)
                 }
                 WM_LBUTTONDOWN => {
-                    if state.page != Page::Installing {
-                        let x = (lparam.0 & 0xffff) as u16 as i16 as i32;
-                        let y = ((lparam.0 >> 16) & 0xffff) as u16 as i16 as i32;
-                        match state.hit(x, y) {
+                    let x = (lparam.0 & 0xffff) as u16 as i16 as i32;
+                    let y = ((lparam.0 >> 16) & 0xffff) as u16 as i16 as i32;
+                    let hit = state.hit(x, y);
+                    if hit == Hit::Minimize {
+                        state.pressed = Some(Hit::Minimize);
+                        state.invalidate();
+                        action = PostAction::Capture;
+                    } else if state.page != Page::Installing {
+                        match hit {
                             Hit::Directory => {
                                 state.pressed = None;
                                 state.focus = Focus::Directory;
@@ -527,7 +537,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                         state.invalidate();
                         let x = (lparam.0 & 0xffff) as u16 as i16 as i32;
                         let y = ((lparam.0 >> 16) & 0xffff) as u16 as i16 as i32;
-                        if state.page != Page::Installing && state.hit(x, y) == pressed {
+                        let matches = state.hit(x, y) == pressed;
+                        if matches && (pressed == Hit::Minimize || state.page != Page::Installing) {
                             action = PostAction::ReleaseAndClick(pressed);
                         } else {
                             action = PostAction::ReleaseOnly;

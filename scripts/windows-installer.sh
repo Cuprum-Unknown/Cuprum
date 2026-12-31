@@ -117,7 +117,18 @@ case "$(uname -s 2>/dev/null || echo unknown)" in
         cargo build --release -p cuprum-installer --target x86_64-pc-windows-msvc
         ;;
 esac
-ui="$root/target/x86_64-pc-windows-msvc/release/cuprum-installer.exe"
+target_dir=${CARGO_TARGET_DIR:-}
+if [ -z "$target_dir" ]; then
+    meta=$(cargo metadata --format-version 1 --no-deps 2>/dev/null || true)
+    rest=${meta#*'"target_directory":"'}
+    if [ "$rest" != "$meta" ]; then
+        target_dir=${rest%%'"'*}
+    fi
+fi
+if [ -z "$target_dir" ]; then
+    target_dir="$root/target"
+fi
+ui="$target_dir/x86_64-pc-windows-msvc/release/cuprum-installer.exe"
 if [ ! -f "$ui" ]; then
     echo "cargo did not produce $ui" >&2
     exit 1
