@@ -742,7 +742,7 @@ dependencies = [
 
 [[package]]
 name = "cuprum"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "cuprum-core",
  "env_logger",
@@ -757,7 +757,7 @@ dependencies = [
 
 [[package]]
 name = "cuprum-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "aes-gcm",
  "chrono",
@@ -778,7 +778,7 @@ dependencies = [
 
 [[package]]
 name = "cuprum-installer"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "windows",
 ]
