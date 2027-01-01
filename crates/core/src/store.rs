@@ -56,6 +56,12 @@ impl StoreEntry {
             !self.files.is_empty()
         }
     }
+
+    pub fn is_localization_only(&self) -> bool {
+        self.is_v2_layout()
+            && !self.files.is_empty()
+            && self.files.iter().all(|file| file.path.starts_with("lang/"))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

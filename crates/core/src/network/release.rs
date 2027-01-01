@@ -1,6 +1,7 @@
-//! Optional anonymous fallback for pinned public GitHub release archives.
+//! Optional anonymous GH-Proxy-first routing for pinned public GitHub release archives
+//! and public `raw.githubusercontent.com` assets.
 
-use super::{DownloadProgress, Network, NetworkError, Path, Url, io};
+use super::{DownloadProgress, Fetch, Network, NetworkError, Path, Url, io};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -9,6 +10,10 @@ pub(crate) const GH_PROXY: &str = "gh-proxy.org";
 pub(crate) struct ReleaseAsset<'a> {
     pub url: &'a str,
     pub sha256: &'a str,
+}
+
+fn gh_proxy_url(url: &str) -> String {
+    format!("https://{GH_PROXY}/{url}")
 }
 
 impl Network {
@@ -27,21 +32,59 @@ impl Network {
         progress: &mut dyn FnMut(DownloadProgress),
         cancel: Option<&AtomicBool>,
     ) -> Result<u64, NetworkError> {
-        let mut download = |network: &Self, url: &str| {
-            network.download_with_timeout_control(
-                url,
-                destination,
-                max_bytes,
-                timeout,
-                progress,
-                cancel,
-            )
+        let mut download = |via_proxy: bool, url: &str| {
+            if via_proxy {
+                let proxy = Self::same_host_direct(GH_PROXY)?;
+                proxy
+                    .download_with_timeout_control(
+                        url,
+                        destination,
+                        max_bytes,
+                        timeout,
+                        progress,
+                        cancel,
+                    )
+                    .map_err(NetworkError::without_url_parameters)
+            } else {
+                self.download_with_timeout_control(
+                    url,
+                    destination,
+                    max_bytes,
+                    timeout,
+                    progress,
+                    cancel,
+                )
+            }
         };
-        let direct = download(self, asset.url);
-        fallback(direct, self.github_proxy, &asset, cancel, |url| {
-            download(&Self::same_host_direct(GH_PROXY)?, url)
-                .map_err(NetworkError::without_url_parameters)
-        })
+        route_release(self.github_proxy, &asset, cancel, &mut download)
+    }
+
+    pub(crate) fn get_raw_github(
+        &self,
+        url: &str,
+        no_cache: bool,
+        max_bytes: u64,
+    ) -> Result<Fetch, NetworkError> {
+        let fetch_one = |network: &Self, target: &str| {
+            if no_cache {
+                network.get_with_headers(target, &[("Cache-Control", "no-cache")], max_bytes)
+            } else {
+                network.get(target, None, None, max_bytes)
+            }
+        };
+        if self.github_proxy && public_raw_github_url(url) {
+            let proxied = (|| {
+                let proxy = Self::same_host_direct(GH_PROXY)?;
+                fetch_one(&proxy, &gh_proxy_url(url)).map_err(NetworkError::without_url_parameters)
+            })();
+            match proxied {
+                Ok(fetch) => Ok(fetch),
+                Err(error) if proxy_fallback_eligible(&error) => fetch_one(self, url),
+                Err(error) => Err(error),
+            }
+        } else {
+            fetch_one(self, url)
+        }
     }
 }
 
@@ -49,29 +92,73 @@ const PROXY_RELEASE_EXTENSIONS: &[&str] = &[
     ".zip", ".7z", ".rar", ".dll", ".json", ".cfg", ".toml", ".png", ".ogg", ".wav",
 ];
 
-fn fallback(
-    direct: Result<u64, NetworkError>,
+fn has_blocked_escape(part: &str) -> bool {
+    let lower = part.to_ascii_lowercase();
+    ["%2f", "%5c", "%3f", "%23", "%25", "%00", "%0d", "%0a"]
+        .iter()
+        .any(|escape| lower.contains(escape))
+}
+
+pub(crate) fn public_raw_github_url(raw: &str) -> bool {
+    let Ok(url) = Url::parse(raw) else {
+        return false;
+    };
+    if url.as_str() != raw
+        || !raw.starts_with("https://raw.githubusercontent.com/")
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return false;
+    }
+    let parts: Vec<_> = url.path().split('/').collect();
+    let ["", owner, repo, reference, rest @ ..] = parts.as_slice() else {
+        return false;
+    };
+    if rest.is_empty()
+        || crate::sources::Repo::parse(&format!("{owner}/{repo}")).is_err()
+        || reference.is_empty()
+    {
+        return false;
+    }
+    let tail_valid = std::iter::once(*reference)
+        .chain(rest.iter().copied())
+        .all(|part| !part.is_empty() && part != "." && part != ".." && !has_blocked_escape(part));
+    if !tail_valid {
+        return false;
+    }
+    let lower_file = rest[rest.len() - 1].to_ascii_lowercase();
+    PROXY_RELEASE_EXTENSIONS
+        .iter()
+        .any(|ext| lower_file.ends_with(ext))
+}
+
+fn route_release(
     enabled: bool,
     asset: &ReleaseAsset<'_>,
     cancel: Option<&AtomicBool>,
-    retry: impl FnOnce(&str) -> Result<u64, NetworkError>,
+    mut attempt: impl FnMut(bool, &str) -> Result<u64, NetworkError>,
 ) -> Result<u64, NetworkError> {
-    let Err(error) = direct else { return direct };
-    if !enabled
-        || cancel.is_some_and(|flag| flag.load(Ordering::Relaxed))
-        || !connection_failure(&error)
-        || !asset.public_release_asset()
-    {
-        return Err(error);
+    if !enabled || !asset.public_release_asset() {
+        return attempt(false, asset.url);
     }
     // Never forward a CDN redirect (it may contain signed parameters) or API headers.
-    retry(&format!("https://{GH_PROXY}/{}", asset.url))
+    let error = match attempt(true, &gh_proxy_url(asset.url)) {
+        Ok(written) => return Ok(written),
+        Err(error) => error,
+    };
+    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) || !proxy_fallback_eligible(&error) {
+        return Err(error);
+    }
+    attempt(false, asset.url)
 }
 
 impl ReleaseAsset<'_> {
     fn public_release_asset(&self) -> bool {
         if self.sha256.len() != 64 || !self.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
             return false;
+        }
+        if public_raw_github_url(self.url) {
+            return true;
         }
         let Ok(url) = Url::parse(self.url) else {
             return false;
@@ -93,13 +180,16 @@ impl ReleaseAsset<'_> {
             && PROXY_RELEASE_EXTENSIONS
                 .iter()
                 .any(|ext| lower_file.ends_with(ext))
-            && ![tag, file].iter().any(|part| {
-                let lower = part.to_ascii_lowercase();
-                ["%2f", "%5c", "%3f", "%23", "%25", "%00", "%0d", "%0a"]
-                    .iter()
-                    .any(|escape| lower.contains(escape))
-            })
+            && ![tag, file].iter().any(|part| has_blocked_escape(part))
     }
+}
+
+fn proxy_fallback_eligible(error: &NetworkError) -> bool {
+    connection_failure(error)
+        || matches!(
+            error,
+            NetworkError::HttpStatus { status, .. } if *status == 429 || (500..=599).contains(status)
+        )
 }
 
 fn connection_failure(error: &NetworkError) -> bool {
@@ -113,8 +203,8 @@ fn connection_failure(error: &NetworkError) -> bool {
     while let Some(error) = cause {
         if error
             .downcast_ref::<reqwest::Error>()
-            .is_some_and(reqwest::Error::is_timeout)
-            || error.to_string() == "dns error"
+            .is_some_and(|error| error.is_timeout() || error.is_connect())
+            || error.to_string().to_ascii_lowercase().contains("dns error")
             || error.downcast_ref::<io::Error>().is_some_and(|error| {
                 matches!(
                     error.kind(),
@@ -124,6 +214,8 @@ fn connection_failure(error: &NetworkError) -> bool {
                         | io::ErrorKind::HostUnreachable
                         | io::ErrorKind::NetworkUnreachable
                         | io::ErrorKind::TimedOut
+                        | io::ErrorKind::UnexpectedEof
+                        | io::ErrorKind::BrokenPipe
                 )
             })
         {
@@ -151,35 +243,62 @@ mod tests {
     }
 
     #[test]
-    fn retry_uses_only_the_original_public_url_and_propagates_the_result() {
-        let result = fallback(Err(disconnected()), true, &ASSET, None, |url| {
+    fn proxy_first_skips_direct_on_success_and_falls_back_on_eligible_errors() {
+        let result = route_release(true, &ASSET, None, |via_proxy, url| {
+            assert!(via_proxy, "unexpected direct fallback");
             assert_eq!(url, format!("https://gh-proxy.org/{}", ASSET.url));
             Ok(42)
         });
         assert!(matches!(result, Ok(42)));
-        let failed = fallback(Err(disconnected()), true, &ASSET, None, |_| {
-            Err(disconnected())
-        });
-        assert!(matches!(failed, Err(NetworkError::Read { .. })));
+
+        for err in [
+            disconnected(),
+            NetworkError::Read {
+                url: ASSET.url.into(),
+                source: io::ErrorKind::UnexpectedEof.into(),
+            },
+            NetworkError::Read {
+                url: ASSET.url.into(),
+                source: io::ErrorKind::BrokenPipe.into(),
+            },
+            NetworkError::HttpStatus {
+                url: ASSET.url.into(),
+                status: 429,
+            },
+            NetworkError::HttpStatus {
+                url: ASSET.url.into(),
+                status: 503,
+            },
+        ] {
+            let mut pending = Some(err);
+            let fallback = route_release(true, &ASSET, None, |via_proxy, url| {
+                if via_proxy {
+                    assert_eq!(url, format!("https://gh-proxy.org/{}", ASSET.url));
+                    Err(pending.take().unwrap())
+                } else {
+                    assert_eq!(url, ASSET.url);
+                    Ok(7)
+                }
+            });
+            assert!(matches!(fallback, Ok(7)));
+        }
     }
 
     #[test]
-    fn success_disabled_cancelled_and_policy_errors_never_retry() {
-        let unexpected = |_: &str| -> Result<u64, NetworkError> { panic!("unexpected retry") };
-        assert!(matches!(
-            fallback(Ok(1), true, &ASSET, None, unexpected),
-            Ok(1)
-        ));
-        assert!(fallback(Err(disconnected()), false, &ASSET, None, unexpected).is_err());
+    fn disabled_uses_direct_and_cancelled_or_policy_errors_never_fall_back() {
+        let direct = route_release(false, &ASSET, None, |via_proxy, url| {
+            assert!(!via_proxy, "unexpected proxy call");
+            assert_eq!(url, ASSET.url);
+            Ok(9)
+        });
+        assert!(matches!(direct, Ok(9)));
+
         let cancelled = AtomicBool::new(true);
         assert!(
-            fallback(
-                Err(disconnected()),
-                true,
-                &ASSET,
-                Some(&cancelled),
-                unexpected
-            )
+            route_release(true, &ASSET, Some(&cancelled), |via_proxy, _| {
+                assert!(via_proxy, "unexpected direct");
+                Err(disconnected())
+            })
             .is_err()
         );
         for error in [
@@ -189,11 +308,7 @@ mod tests {
             },
             NetworkError::HttpStatus {
                 url: ASSET.url.into(),
-                status: 429,
-            },
-            NetworkError::HttpStatus {
-                url: ASSET.url.into(),
-                status: 503,
+                status: 404,
             },
             NetworkError::TooLarge {
                 url: ASSET.url.into(),
@@ -208,7 +323,14 @@ mod tests {
                 source: io::ErrorKind::Interrupted.into(),
             },
         ] {
-            assert!(fallback(Err(error), true, &ASSET, None, unexpected).is_err());
+            let mut pending = Some(error);
+            assert!(
+                route_release(true, &ASSET, None, |via_proxy, _| {
+                    assert!(via_proxy, "unexpected direct");
+                    Err(pending.take().unwrap())
+                })
+                .is_err()
+            );
         }
     }
 
@@ -245,13 +367,16 @@ mod tests {
     }
 
     #[test]
-    fn only_pinned_public_release_assets_are_eligible() {
+    fn only_pinned_public_release_assets_and_raw_files_are_eligible() {
         assert!(ASSET.public_release_asset());
         for ok_url in [
             "https://github.com/zxq2001/GrayplanetsDelight/releases/download/v2.2.0/GrayplanetsDelight.dll",
             "https://github.com/owner/repo/releases/download/v1.0/pack.7z",
             "https://github.com/owner/repo/releases/download/v1.0/pack.rar",
             "https://github.com/owner/repo/releases/download/v1.0/zh-CN.json",
+            "https://raw.githubusercontent.com/Cuprum-Unknown/Cuprum-Store/cur-v3/cur/v3/catalog.json",
+            "https://raw.githubusercontent.com/owner/repo/main/assets/icon.png",
+            "https://raw.githubusercontent.com/owner/repo/refs/heads/main/pack.zip",
         ] {
             assert!(
                 ReleaseAsset {
@@ -262,8 +387,25 @@ mod tests {
                 "{ok_url}"
             );
         }
+        assert!(public_raw_github_url(
+            "https://raw.githubusercontent.com/Cuprum-Unknown/Cuprum-Store/cur-v3/cur/v3/catalog.json"
+        ));
         for sha256 in ["", "1234", &"x".repeat(64)] {
             assert!(!ReleaseAsset { sha256, ..ASSET }.public_release_asset());
+        }
+        for bad_raw in [
+            "http://raw.githubusercontent.com/a/b/main/index.json",
+            "https://raw.githubusercontent.com.evil/a/b/main/index.json",
+            "https://raw.githubusercontent.com/a/b/main/index.json?token=1",
+            "https://raw.githubusercontent.com/a/b/main/index.json#frag",
+            "https://raw.githubusercontent.com/a/b/main/../index.json",
+            "https://raw.githubusercontent.com/a/b/main/..%2Findex.json",
+            "https://raw.githubusercontent.com/a/b/main/index%3fa.json",
+            "https://raw.githubusercontent.com/a/b/main/app.exe",
+            "https://raw.githubusercontent.com/a/b/main",
+            "https://api.github.com/repos/a/b/releases/latest",
+        ] {
+            assert!(!public_raw_github_url(bad_raw), "{bad_raw}");
         }
         for url in [
             "http://github.com/a/b/releases/download/v1/app.zip",
@@ -271,7 +413,6 @@ mod tests {
             "https://user:pass@github.com/a/b/releases/download/v1/app.zip",
             "https://github.com:8443/a/b/releases/download/v1/app.zip",
             "https://api.github.com/repos/a/b/releases/latest",
-            "https://raw.githubusercontent.com/a/b/main/index.json",
             "https://github.com/a/b/releases/download/v1/app.zip?token=private",
             "https://github.com/a/b/releases/download/v1/app.zip#part",
             "https://github.com/a/b/releases/download/v1/app%3ftoken.zip",

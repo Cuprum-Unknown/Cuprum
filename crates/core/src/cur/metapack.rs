@@ -151,7 +151,7 @@ mod tests {
 
     const KEY: &str = "cur:demo/starter@1.0.0";
     const FILE: &str = "starter-1.0.0.cupkg";
-    const MANIFEST: &[u8] = b" {\"format\":1,\"entries\":[{\"embedded\":false}]}\r\n";
+    const MANIFEST: &[u8] = b" {\"format\":3,\"entries\":[{\"embedded\":false}]}\r\n";
 
     fn release(bytes: &[u8]) -> Value {
         json!({
@@ -236,8 +236,10 @@ mod tests {
         let path = dir.join(FILE);
         for bad in [
             "PK\x03\x04",
-            r#"{"format":1,"entries":[{"embedded":true}]}"#,
+            r#"{"format":1,"entries":[{"embedded":false}]}"#,
             r#"{"format":2,"entries":[]}"#,
+            r#"{"format":3,"entries":[{"embedded":true}]}"#,
+            r#"{"format":3,"entries":[],"localizations":[]}"#,
             r#"{"format":1,"entries":[]}{}"#,
             r#"[1,[]]"#,
         ] {

@@ -147,26 +147,7 @@ impl Hub {
         &self,
         recipe: &Recipe,
     ) -> Result<(), HubError> {
-        let mod_id = recipe.store_id();
-        let version = recipe.version_key();
-        let Some(payload) = self.store.resolve(&mod_id, &version) else {
-            return Err(HubError::Plan(format!(
-                "Missing stored localization payload for {mod_id}@{version}"
-            )));
-        };
-        let Some(manifest) = self.store.read_entry(&mod_id, &version) else {
-            return Err(HubError::Plan(format!(
-                "Missing stored localization manifest for {mod_id}@{version}"
-            )));
-        };
-        let lang_file = manifest
-            .files
-            .iter()
-            .find(|file| file.path.starts_with("lang/"))
-            .ok_or_else(|| HubError::Plan("CUR localization contains no lang/ file".into()))?;
-        let staged = payload.join(&lang_file.path);
-        let plan = self.plan_localization(&staged, None)?;
-        self.apply_localization(&plan)
+        self.apply_cur_localization(&recipe.store_id(), &recipe.package.id, &recipe.version_key())
     }
 
     pub(super) fn load_remote_deps_for_recipe(
@@ -252,11 +233,13 @@ impl Hub {
                     SourceOrigin::Https { url } => {
                         fs::create_dir_all(&downloads_dir).map_err(HubError::Io)?;
                         let max_bytes = source_max_bytes(source)?;
-                        let is_github = reqwest::Url::parse(url)
-                            .ok()
-                            .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
-                            .as_deref()
-                            == Some("github.com");
+                        let is_github = matches!(
+                            reqwest::Url::parse(url)
+                                .ok()
+                                .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
+                                .as_deref(),
+                            Some("github.com" | "raw.githubusercontent.com")
+                        );
                         let network = Network::cur_source(url, false)?
                             .with_github_proxy(is_github && self.settings.github_proxy_fallback);
                         let ext = match source.kind {

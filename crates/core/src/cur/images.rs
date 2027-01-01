@@ -26,7 +26,7 @@ fn bounded_png(bytes: &[u8]) -> bool {
     (1..=2048).contains(&w) && (1..=2048).contains(&h)
 }
 
-pub fn fetch(app_data: &Path, source: &str) -> Option<String> {
+pub fn fetch(app_data: &Path, source: &str, github_proxy: bool) -> Option<String> {
     if !allowed(source) {
         return None;
     }
@@ -43,8 +43,9 @@ pub fn fetch(app_data: &Path, source: &str) -> Option<String> {
         if std::fs::read_dir(&root).ok()?.count() >= MAX_FILES {
             return None;
         }
-        let network = Network::same_host(HOST).ok()?;
-        let Fetch::Fetched { body, .. } = network.get(url.as_str(), None, None, MAX_BYTES).ok()?
+        let network = Network::same_host(HOST).ok()?.with_github_proxy(github_proxy);
+        let Fetch::Fetched { body, .. } =
+            network.get_raw_github(url.as_str(), false, MAX_BYTES).ok()?
         else {
             return None;
         };
@@ -68,14 +69,15 @@ mod tests {
         let source = "https://raw.githubusercontent.com/test/example/main/invalid.png";
         let path = cache.join(format!("{:x}.png", Sha256::digest(source)));
         std::fs::write(&path, b"invalid").unwrap();
-        assert!(fetch(&root, source).is_none());
+        assert!(fetch(&root, source, false).is_none());
         for n in 0..MAX_FILES - 1 {
             std::fs::write(cache.join(format!("{n}.png")), b"fixture").unwrap();
         }
         assert!(
             fetch(
                 &root,
-                "https://raw.githubusercontent.com/test/example/main/other.png"
+                "https://raw.githubusercontent.com/test/example/main/other.png",
+                false
             )
             .is_none()
         );
@@ -86,7 +88,7 @@ mod tests {
     fn unsafe_origin_fails_without_creating_cache() {
         let root =
             std::env::temp_dir().join(format!("cuprum-cur-image-test-{}", std::process::id()));
-        assert!(fetch(&root, "file:///private.png").is_none());
+        assert!(fetch(&root, "file:///private.png", false).is_none());
         assert!(!root.exists());
     }
 

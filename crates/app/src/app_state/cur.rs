@@ -413,6 +413,16 @@ impl Ui {
         self.preview_cur_impl(None, catalog, BRIDGE_ID.into(), version, false);
     }
 
+    pub(super) fn preview_cur_package(
+        &self,
+        source: Option<CurSourceConfig>,
+        catalog: Arc<RepoCatalog>,
+        id: String,
+        version: String,
+    ) {
+        self.preview_cur_impl(source, catalog, id, version, false);
+    }
+
     fn preview_cur_impl(
         &self,
         source: Option<CurSourceConfig>,
@@ -497,6 +507,9 @@ impl Ui {
                     ui.cur_manual_files.set(BTreeMap::new());
                     ui.refresh_mods_quiet();
                     ui.profiles_refresh();
+                    if !ui.settings.with(|s| s.game_path.trim().is_empty()) {
+                        ui.refresh_languages();
+                    }
                     ui.record_task_history(
                         "cur-apply",
                         t!("cur.transaction"),

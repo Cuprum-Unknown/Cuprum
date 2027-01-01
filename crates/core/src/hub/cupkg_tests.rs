@@ -480,27 +480,54 @@ fn local_json_rejects_staging_drift_and_conflicting_store_contents() {
 }
 
 #[test]
-fn v1_keeps_plugin_wire_format_and_rejects_unrecognized_kinds() {
+fn v3_wire_format_rejects_legacy_versions_and_unrecognized_kinds() {
     use crate::profiles::cupkg::{Locked, Manifest, PackageKind};
     let p = Pair::new("local");
     p.export(&[]);
     let (raw, _) = cupkg_archive::read(&p.package).unwrap();
     let manifest: Manifest = serde_json::from_slice(&raw).unwrap();
     let mut value: Value = serde_json::from_slice(&raw).unwrap();
-    let item = &mut value["entries"][0];
-    assert!(item.get("kind").is_none());
-    assert_eq!(item["plugin"], "example.dll");
+    assert_eq!(value["format"], 3);
+    assert_eq!(value["entries"][0]["payload"]["kind"], "mod");
+    assert_eq!(value["entries"][0]["payload"]["plugin"], "example.dll");
     assert_eq!(serde_json::to_vec_pretty(&manifest).unwrap(), raw);
+
+    for old_format in [1u32, 2u32, 4u32] {
+        let mut legacy = value.clone();
+        legacy["format"] = old_format.into();
+        let parsed: Manifest = serde_json::from_value(legacy).unwrap();
+        assert!(parsed.validate().is_err(), "format={old_format}");
+    }
+
+    let item = &mut value["entries"][0];
     for kind in ["localization", "skin", "unknown"] {
-        item["kind"] = kind.into();
+        item["payload"]["kind"] = kind.into();
         assert!(serde_json::from_value::<Locked>(item.clone()).is_err());
     }
     let files = vec![
         ("Config.json".into(), b"{}".to_vec()),
         ("sub/a.DLL".into(), b"dll".to_vec()),
     ];
-    let package = Locked::local("1", vec!["sub".into()], &files).unwrap();
+    let package =
+        Locked::local_package("1", vec!["sub".into()], &files, false, None, None).unwrap();
     assert!(matches!(package.kind, PackageKind::Mod { plugin } if plugin == "a.DLL"));
+
+    let script_files = vec![
+        ("README.md".into(), b"hi".to_vec()),
+        ("scripts/main.lua".into(), b"return 1".to_vec()),
+    ];
+    let script_pkg = Locked::local_package(
+        "1",
+        vec!["scripts".into()],
+        &script_files,
+        false,
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(
+        matches!(script_pkg.kind, PackageKind::Payload { entry } if entry == "scripts/main.lua")
+    );
 }
 
 #[test]
@@ -527,7 +554,7 @@ fn translations_require_separate_grants_and_separate_installation() {
     p.sender.apply_cupkg_controlled(&export, None).unwrap();
     let (raw, mut files) = cupkg_archive::read(&p.package).unwrap();
     let manifest: Value = serde_json::from_slice(&raw).unwrap();
-    assert_eq!(manifest["format"], 2);
+    assert_eq!(manifest["format"], 3);
     assert_eq!(files[&1][0].0, "zh-CN.json");
     let import = p.receiver.plan_cupkg_import(&p.package, "").unwrap();
     assert_eq!(import.items.len(), 1);

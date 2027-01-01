@@ -238,6 +238,12 @@ fn validate_target_files(target: InstallTarget, files: &[PackageFile]) -> Result
     Ok(())
 }
 
+fn is_script_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("lua") || ext.eq_ignore_ascii_case("js"))
+}
+
 fn validate_kind_invariants(
     kind: PackageKind,
     files_by_target: &BTreeMap<InstallTarget, Vec<PackageFile>>,
@@ -245,14 +251,14 @@ fn validate_kind_invariants(
     let total: usize = files_by_target.values().map(Vec::len).sum();
     match kind {
         PackageKind::Mod | PackageKind::Patch | PackageKind::Fork => {
-            let has_dll = [InstallTarget::Plugins, InstallTarget::Patchers]
+            let has_entrypoint = [InstallTarget::Plugins, InstallTarget::Patchers]
                 .into_iter()
                 .filter_map(|t| files_by_target.get(&t))
                 .flatten()
-                .any(|file| is_dll_file(&file.relative));
-            if !has_dll {
+                .any(|file| is_dll_file(&file.relative) || is_script_file(&file.relative));
+            if !has_entrypoint {
                 return Err(format!(
-                    "CUR {kind:?} package must assemble at least one plugin or patcher DLL"
+                    "CUR {kind:?} package must assemble at least one plugin/patcher DLL or script (.lua/.js)"
                 ));
             }
         }
@@ -566,6 +572,88 @@ directory = "AliceTextures"
         assert_eq!(assembled.plugin_directory.as_deref(), Some("AliceTextures"));
         assert_eq!(assembled.plugin_files().len(), 1);
         assert_eq!(assembled.plugin_files()[0].relative, Path::new("icon.png"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn assembles_pure_script_mods_and_rejects_non_code_mods() {
+        let dir = temp_dir("cur-assemble-scripts");
+        for (ext, content) in [("lua", b"print('hi')".as_slice()), ("js", b"console.log(1)")] {
+            let file_name = format!("main.{ext}");
+            let script_path = dir.join(&file_name);
+            fs::write(&script_path, content).unwrap();
+            let sha = sha256_hex(content);
+            let toml = format!(
+                r#"
+[package]
+id = "cur:local/bark/demo-{ext}"
+version = "1.0.0"
+kind = "mod"
+name = "Bark Demo {ext}"
+upstream = "https://github.com/bark/demo"
+license = "MIT"
+
+[[sources]]
+id = "script"
+kind = "file"
+filename = "{file_name}"
+sha256 = "{sha}"
+[sources.origin]
+type = "https"
+url = "https://github.com/bark/demo/releases/download/v1/{file_name}"
+
+[[install]]
+from = "script"
+target = "plugins"
+directory = "BarkDemo"
+"#
+            );
+            let recipe = Recipe::parse_toml(&toml).unwrap();
+            let assembled = assemble(
+                &recipe,
+                &BTreeMap::from([("script".to_owned(), script_path)]),
+                &dir.join(format!("s-{ext}")),
+            )
+            .unwrap();
+            assert_eq!(assembled.plugin_files().len(), 1);
+            assert_eq!(assembled.plugin_files()[0].relative, Path::new(&file_name));
+        }
+
+        let txt_path = dir.join("readme.txt");
+        fs::write(&txt_path, b"not code").unwrap();
+        let txt_sha = sha256_hex(b"not code");
+        let bad_toml = format!(
+            r#"
+[package]
+id = "cur:local/bark/not-code"
+version = "1.0.0"
+kind = "mod"
+name = "Not Code"
+upstream = "https://github.com/bark/not-code"
+license = "MIT"
+
+[[sources]]
+id = "txt"
+kind = "file"
+filename = "readme.txt"
+sha256 = "{txt_sha}"
+[sources.origin]
+type = "https"
+url = "https://github.com/bark/not-code/releases/download/v1/readme.txt"
+
+[[install]]
+from = "txt"
+target = "plugins"
+"#
+        );
+        let bad_recipe = Recipe::parse_toml(&bad_toml).unwrap();
+        let err = assemble(
+            &bad_recipe,
+            &BTreeMap::from([("txt".to_owned(), txt_path)]),
+            &dir.join("s-txt"),
+        )
+        .unwrap_err();
+        assert!(err.contains(".lua/.js"), "unexpected error: {err}");
         fs::remove_dir_all(dir).unwrap();
     }
 }

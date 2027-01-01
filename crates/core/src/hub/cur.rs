@@ -124,7 +124,8 @@ impl Hub {
         before: &Profile,
         check: impl FnMut() -> Result<(), HubError>,
     ) -> Result<Vec<Recipe>, HubError> {
-        let network = crate::network::Network::same_host(registry::REGISTRY_HOST)?;
+        let network = crate::network::Network::same_host(registry::REGISTRY_HOST)?
+            .with_github_proxy(self.settings.github_proxy_fallback);
         let all = fetch_reachable(catalog, root_id, Some(before), check, |pkg_id| {
             registry::fetch_package(&network, catalog, pkg_id)
         })?;

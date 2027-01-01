@@ -75,11 +75,37 @@ impl Hub {
             .v2_installation()?
             .is_some_and(|id| ledger.get(&id).is_some_and(|s| !s.is_empty()));
         if has_records {
+            let mut cur_sources = BTreeSet::new();
+            let mut cur_lang_files = BTreeSet::new();
+            for entry in &plan.target.entries {
+                if let Some(source) = entry
+                    .source
+                    .as_deref()
+                    .filter(|s| crate::cur::valid_id(s))
+                    && let Some(stored) = self.store.read_entry(&entry.mod_id, &entry.version)
+                    && stored.is_localization_only()
+                {
+                    cur_sources.insert(source.to_ascii_lowercase());
+                    for file in &stored.files {
+                        if let Some(name) = file.path.strip_prefix("lang/") {
+                            cur_lang_files.insert(name.to_owned());
+                        }
+                    }
+                }
+            }
             for row in self.localizations()? {
                 if row.status != LocalizationStatus::Managed || row.language.is_err() {
                     continue;
                 }
                 let owned = row.owned.ok_or(ProfileError::PlanChanged)?;
+                if owned
+                    .cur_source
+                    .as_deref()
+                    .is_some_and(|src| cur_sources.contains(&src.to_ascii_lowercase()))
+                    || (owned.cur_source.is_none() && cur_lang_files.contains(&owned.file))
+                {
+                    continue;
+                }
                 let included = selected.remove(&owned.sha256);
                 plan.translations.push(CupkgTranslation {
                     file: owned.file.clone(),

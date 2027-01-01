@@ -1,7 +1,7 @@
 //! The only module allowed to perform HTTP. UI code never calls it directly.
 
 mod release;
-pub(crate) use release::{GH_PROXY, ReleaseAsset};
+pub(crate) use release::{GH_PROXY, ReleaseAsset, public_raw_github_url};
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};

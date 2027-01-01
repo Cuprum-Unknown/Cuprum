@@ -391,3 +391,77 @@ fn unjournaled_staging_does_not_block_or_become_owned() {
     assert_eq!(fs::read(previous.join("new")).unwrap(), b"partial");
     assert_eq!(fs::read(plan.path()).unwrap(), sample("A"));
 }
+
+#[test]
+fn cur_localization_tracks_origin_updates_in_place_and_migrates_legacy_ledger() {
+    let f = Fixture::new();
+    let source = "cur:dodo23333/cu-chinese-wiki-translations";
+    let mod_id = "cur.dodo23333.cu-chinese-wiki-translations";
+
+    // 1. Legacy pre-provenance install (cur_source: None) with matching filename
+    let legacy_file = f.root.join("wiki_translations_official.json");
+    fs::write(&legacy_file, sample("V1")).unwrap();
+    let manual = f.hub.plan_localization(&legacy_file, None).unwrap();
+    f.hub.apply_localization(&manual).unwrap();
+    let initial_slot = f
+        .hub
+        .localizations()
+        .unwrap()
+        .into_iter()
+        .find(|r| r.status == LocalizationStatus::Managed)
+        .unwrap();
+    assert!(initial_slot.cur_source.is_none());
+
+    // 2. Store v1 with identical bytes -> backfills cur_source/cur_version idempotently
+    let v1_dir = f.root.join("cur-v1");
+    fs::create_dir_all(v1_dir.join("lang")).unwrap();
+    fs::write(v1_dir.join("lang/wiki_translations_official.json"), sample("V1")).unwrap();
+    f.hub
+        .store
+        .import_dir_with_layout(&v1_dir, mod_id, "2.2.8", source, None, Some(2))
+        .unwrap();
+    f.hub
+        .apply_cur_localization(mod_id, source, "2.2.8")
+        .unwrap();
+    // Re-applying identical version is idempotent
+    f.hub
+        .apply_cur_localization(mod_id, source, "2.2.8")
+        .unwrap();
+
+    let after_v1: Vec<_> = f
+        .hub
+        .localizations()
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.status == LocalizationStatus::Managed)
+        .collect();
+    assert_eq!(after_v1.len(), 1);
+    assert_eq!(after_v1[0].file, initial_slot.file);
+    assert_eq!(after_v1[0].cur_source.as_deref(), Some(source));
+    assert_eq!(after_v1[0].cur_version.as_deref(), Some("2.2.8"));
+
+    // 3. Upgrade to v2 -> replaces the exact same target slot in-place
+    let v2_dir = f.root.join("cur-v2");
+    fs::create_dir_all(v2_dir.join("lang")).unwrap();
+    fs::write(v2_dir.join("lang/wiki_translations_official.json"), sample("V2")).unwrap();
+    f.hub
+        .store
+        .import_dir_with_layout(&v2_dir, mod_id, "2.2.9", source, None, Some(2))
+        .unwrap();
+    f.hub
+        .apply_cur_localization(mod_id, source, "2.2.9")
+        .unwrap();
+
+    let after_v2: Vec<_> = f
+        .hub
+        .localizations()
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.status == LocalizationStatus::Managed)
+        .collect();
+    assert_eq!(after_v2.len(), 1);
+    assert_eq!(after_v2[0].file, initial_slot.file);
+    assert_eq!(after_v2[0].cur_source.as_deref(), Some(source));
+    assert_eq!(after_v2[0].cur_version.as_deref(), Some("2.2.9"));
+    assert_eq!(fs::read(f.lang.join(&after_v2[0].file)).unwrap(), sample("V2"));
+}

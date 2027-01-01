@@ -285,7 +285,23 @@ fn unofficial_card(ui: &Ui, row: Localization, enabled: bool) -> View {
         Ok(info) => display_name(&info.name),
         Err(_) => row.file.clone(),
     };
-    let file_label = row.file.clone();
+    let file_label = match (&row.cur_source, &row.cur_version) {
+        (Some(src), Some(ver)) => format!("{} · {src} @ {ver}", row.file),
+        (Some(src), None) => format!("{} · {src}", row.file),
+        _ => row.file.clone(),
+    };
+    let remote_cur_source = row
+        .cur_source
+        .as_deref()
+        .filter(|src| !cuprum_core::cur::is_local_id(src))
+        .map(str::to_owned);
+    let checking_this = remote_cur_source.as_deref().is_some_and(|src| {
+        ui.languages
+            .checking_cur
+            .with(|active| active.as_deref() == Some(src))
+    });
+    let any_checking = ui.languages.checking_cur.with(Option::is_some);
+    let action_enabled = enabled && !any_checking;
 
     let mut top = wrap_row(&z, 8.0).justify_between().child(
         wrap_row(&z, 6.0)
@@ -298,19 +314,36 @@ fn unofficial_card(ui: &Ui, row: Localization, enabled: bool) -> View {
         let update = ui.clone();
         let old = row.clone();
         let target = row.clone();
+        let update_btn = if let Some(cur_source) = remote_cur_source {
+            let cur_version = row.cur_version.clone();
+            button(
+                &z,
+                move || {
+                    if checking_this {
+                        t!("lang.checking_update")
+                    } else {
+                        t!("common.update")
+                    }
+                },
+                action_enabled,
+                move || update.check_cur_localization_update(cur_source.clone(), cur_version.clone()),
+            )
+        } else {
+            button(
+                &z,
+                move || t!("common.update"),
+                action_enabled,
+                move || update.pick_language(Some(old.clone())),
+            )
+        };
         top = top.child(
             wrap_row(&z, 6.0)
-                .child(button(
-                    &z,
-                    move || t!("common.update"),
-                    enabled,
-                    move || update.pick_language(Some(old.clone())),
-                ))
+                .child(update_btn)
                 .child(
                     danger_button(
                         &z,
                         move || t!("lang.remove"),
-                        enabled,
+                        action_enabled,
                         move || {
                             let target = target.clone();
                             remove

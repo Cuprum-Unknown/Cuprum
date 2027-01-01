@@ -16,6 +16,7 @@ pub struct CurRegistry {
     cache: PathBuf,
     cache_dir: PathBuf,
     logs: Arc<Logs>,
+    github_proxy: bool,
 }
 
 impl Hub {
@@ -25,6 +26,7 @@ impl Hub {
             cache: cache_dir.join("CurCatalog-v3.json"),
             cache_dir,
             logs: Arc::clone(&self.logs),
+            github_proxy: self.settings.github_proxy_fallback,
         }
     }
 
@@ -86,7 +88,7 @@ impl Hub {
 
 impl CurRegistry {
     pub fn fetch_catalog(&self) -> Result<RepoCatalog, HubError> {
-        let network = Network::same_host(REGISTRY_HOST)?;
+        let network = Network::same_host(REGISTRY_HOST)?.with_github_proxy(self.github_proxy);
         self.refresh_with(|| fetch_catalog_bytes(&network))
     }
 
@@ -117,17 +119,23 @@ impl CurRegistry {
     }
 
     pub fn fetch_package(&self, catalog: &RepoCatalog, id: &str) -> Result<Vec<Recipe>, HubError> {
-        fetch_package(&Network::same_host(REGISTRY_HOST)?, catalog, id)
+        let network = Network::same_host(REGISTRY_HOST)?.with_github_proxy(self.github_proxy);
+        fetch_package(&network, catalog, id)
     }
 
     pub fn fetch_repo_catalog(&self, source: &CurSourceConfig) -> Result<RepoCatalog, HubError> {
         source.validate().map_err(HubError::CurRegistry)?;
-        let network = Network::cur_source(&source.catalog_url, false)?;
-        let body = fetched(network.get_with_headers(
-            &source.catalog_url,
-            &[("Cache-Control", "no-cache")],
-            MAX_INDEX_BYTES,
-        )?)?;
+        let network =
+            Network::cur_source(&source.catalog_url, false)?.with_github_proxy(self.github_proxy);
+        let body = fetched(if crate::network::public_raw_github_url(&source.catalog_url) {
+            network.get_raw_github(&source.catalog_url, true, MAX_INDEX_BYTES)?
+        } else {
+            network.get_with_headers(
+                &source.catalog_url,
+                &[("Cache-Control", "no-cache")],
+                MAX_INDEX_BYTES,
+            )?
+        })?;
         let catalog = RepoCatalog::parse(Some(&source.id), &body).map_err(|error| {
             HubError::CurRegistry(format!("Invalid CUR repository {}: {error}", source.id))
         })?;
@@ -170,8 +178,12 @@ impl CurRegistry {
             .ok_or_else(|| {
                 HubError::CurRegistry(format!("Package {id} is not in repository {}", source.id))
             })?;
-        let network = Network::cur_source(&url, false)?;
-        let body = fetched(network.get(&url, None, None, MAX_INDEX_BYTES)?)?;
+        let network = Network::cur_source(&url, false)?.with_github_proxy(self.github_proxy);
+        let body = fetched(if crate::network::public_raw_github_url(&url) {
+            network.get_raw_github(&url, false, MAX_INDEX_BYTES)?
+        } else {
+            network.get(&url, None, None, MAX_INDEX_BYTES)?
+        })?;
         catalog.parse_package(id, &body).map_err(|error| {
             HubError::CurRegistry(format!(
                 "Invalid CUR v3 shard {id} in {}: {error}",
@@ -186,11 +198,7 @@ impl CurRegistry {
 }
 
 pub(super) fn fetch_catalog_bytes(network: &Network) -> Result<Vec<u8>, HubError> {
-    fetched(network.get_with_headers(
-        CATALOG_URL,
-        &[("Cache-Control", "no-cache")],
-        MAX_INDEX_BYTES,
-    )?)
+    fetched(network.get_raw_github(CATALOG_URL, true, MAX_INDEX_BYTES)?)
 }
 
 pub(super) fn parse_catalog(body: &[u8]) -> Result<RepoCatalog, HubError> {
@@ -206,7 +214,7 @@ pub(super) fn fetch_package(
     let url = catalog.official_package_url(id).ok_or_else(|| {
         HubError::CurRegistry(format!("Package {id} is not in the CUR catalogue"))
     })?;
-    let body = fetched(network.get(&url, None, None, MAX_INDEX_BYTES)?)?;
+    let body = fetched(network.get_raw_github(&url, false, MAX_INDEX_BYTES)?)?;
     catalog.parse_package(id, &body).map_err(|error| {
         HubError::CurRegistry(format!(
             "Invalid CUR package index {id} at {}: {error}",

@@ -16,6 +16,13 @@
 - 0.2.0-pre.4 重点验证 CUR 主从分栏工作区、游戏翻译与关于页重设、切档运行目录复用与历史 `BepInEx/core` 清理、全结构翻译覆盖率检测、CUR 下载 DNS 固定与依赖例外求解修复。发布说明见[中文](releases/v0.2.0-pre.4.zh-CN.md)和[英文](releases/v0.2.0-pre.4.en.md)；实机验收见[验证指南](TEST-PLAN.md)。
 - 0.2.0 正式版（目标日期 2027-01-01）收口以上全部预览能力，并合入 UNI-HEALTH 像素终端重设（`Console` / `One Dark`）、Store 到运行目录只读硬链接、Hub 只读快照无锁后台任务、移除个人 Nexus API 直连、GitHub Secret Gist 云备份、历史遗留清理（`deployment.lock`、`CUK9`）以及 Windows 平台安全加固（`ShellExecuteW`、`same_file` 兼容、安装器按 PID 隔离进度与外置 `target-dir` 支持）。跟踪 [cupkg](https://github.com/Cuprum-Unknown/Cuprum/issues/1) 和[翻译管理](https://github.com/Cuprum-Unknown/Cuprum/issues/2)。
 
+### `.cupkg` v3 多形态包模型、CUR 翻译闭环更新与纯脚本模组支持（已批准，破坏性变更）
+
+- 现状：`.cupkg` v1/v2 强制每个 `entries[]` 项提供 `.dll` 插件名（`Missing plugin DLL`），且导入链路丢失 `metapack`、`no_plugin_unit` 及 Store v2 的 `layout_version`/`plugin_directory`，导致 CUR `localization`、`assets`、`metapack` 与未来的 Bark 纯脚本模组（`.lua`/`.js`）无法完整导出/导入；同时 CUR 翻译缺少来源记录与原地替换逻辑，在「游戏翻译」页无法直接检查 CUR 更新。
+- 改法：① `.cupkg` 升级为 `format: 3`，**破坏性移除 v1/v2 清单兼容**（明确拒绝 `format != 3` 及未知载荷类型）；以统一 `PackageKind` 枚举（`mod` / `payload` / `metapack`，以及仅用于本地附件分组的 `localization`）与完整布局元数据表达所有包形态，CUR 翻译正常锁定在 `entries[]` 中并在导入后自动部署，不再重复出现在手工附件区；② `Localizations.json` 为受管译本记录可选 `cur_source`/`cur_version`，CUR 翻译升级原地替换旧槽位且幂等，「游戏翻译」页对接 CUR 在线更新检查；③ CUR 装配层允许 `mod`/`patch`/`fork` 以 `.lua`/`.js` 纯脚本作为有效入口（含 `.dll` 时仍强制 PE 校验）。
+- 影响：旧版 v1/v2 `.cupkg` 与旧版 Secret Gist 备份需重新导出/上传；不改 Profile v2 / Store v2 磁盘格式，零新增依赖。发布说明须明确注明 `.cupkg` 破坏性变更。
+- 替代：保留 v1/v2 兼容或按白名单跳过非 DLL 条目会引入历史包袱或破坏整合包完整性，均不采用。
+
 ### Hub 只读快照与无锁后台网络/部署（已实现）
 
 - 现状：`crates/app` 多个后台下载与联网 worker 在整个 HTTP/解包/部署期间持有 `Arc<Mutex<Hub>>`，导致下载期间界面点击切主题、切语言、保存设置、打开链接等同步 `self.hub()` 操作冻结 UI 线程。

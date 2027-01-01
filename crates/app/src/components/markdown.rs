@@ -71,14 +71,16 @@ fn render_image(ui: Ui, source: String, alt: String) -> View {
                 move || {
                     let source = source.clone();
                     let root = std::path::PathBuf::from(&ui.app_data);
+                    let github_proxy = ui.settings.get_untracked().github_proxy_fallback;
                     let key = source.clone();
                     loading.set(true);
                     ui.spawn_worker(async move {
-                        let loaded =
-                            blocking(move || cuprum_core::cur::images::fetch(&root, &source))
-                                .await
-                                .ok()
-                                .flatten();
+                        let loaded = blocking(move || {
+                            cuprum_core::cur::images::fetch(&root, &source, github_proxy)
+                        })
+                        .await
+                        .ok()
+                        .flatten();
                         if let Some(path) = loaded {
                             paths.update(|entries| {
                                 entries.insert(key, path);

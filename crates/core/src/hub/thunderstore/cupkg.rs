@@ -180,6 +180,9 @@ fn locked_release_requires_all_dependencies_with_exact_multiplicity() {
         sha256: "a".repeat(64),
         embedded: false,
         directories: vec![],
+        no_plugin_unit: false,
+        layout_version: None,
+        plugin_directory: None,
         kind: crate::profiles::cupkg::PackageKind::Mod {
             plugin: "SaveManager.dll".into(),
         },

@@ -39,6 +39,10 @@ pub(super) struct Owned {
     pub file: String,
     pub sha256: String,
     pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cur_source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cur_version: Option<String>,
 }
 
 impl Owned {
@@ -61,6 +65,16 @@ impl Owned {
                 return Err(invalid("Invalid localization digest"));
             }
         }
+        if let Some(source) = &self.cur_source
+            && !crate::cur::valid_id(source)
+        {
+            return Err(invalid("Invalid localization CUR source"));
+        }
+        if let Some(version) = &self.cur_version
+            && !crate::cur::valid_version(version)
+        {
+            return Err(invalid("Invalid localization CUR version"));
+        }
         Ok(())
     }
 }
@@ -80,6 +94,8 @@ pub struct Localization {
     pub file: String,
     pub status: LocalizationStatus,
     pub language: std::result::Result<LanguageInfo, String>,
+    pub cur_source: Option<String>,
+    pub cur_version: Option<String>,
     pub(super) owned: Option<Owned>,
     installation: Option<String>,
 }
@@ -161,7 +177,7 @@ pub(super) fn local(file: &str, bytes: &[u8]) -> Result<Locked> {
     PackageKind::Localization { file: file.into() }
         .validate()
         .map_err(invalid)?;
-    Locked::local(REVISION, vec![], &[(file.into(), bytes.to_vec())]).map_err(invalid)
+    Locked::local_localization(REVISION, vec![], &[(file.into(), bytes.to_vec())]).map_err(invalid)
 }
 
 pub(super) fn validate_attachment(file: &str, bytes: &[u8], expected: &str) -> Result<()> {
@@ -240,6 +256,7 @@ impl Hub {
         let en = read(&lang.join("EN.json"))
             .and_then(|bytes| language::parse(&bytes))
             .ok();
+        let active_cur_lang = self.active_cur_localization_files();
         let mut rows = vec![];
         for item in fs::read_dir(&lang).map_err(HubError::Io)? {
             let path = item.map_err(HubError::Io)?.path();
@@ -266,25 +283,176 @@ impl Hub {
             let language = bytes
                 .and_then(|b| language::inspect(&b, en.as_ref()))
                 .map_err(|e| e.to_string());
+            let (cur_source, cur_version) = match &record {
+                Some(r) if r.cur_source.is_some() => (r.cur_source.clone(), r.cur_version.clone()),
+                Some(r) if status == LocalizationStatus::Managed => active_cur_lang
+                    .get(&r.file)
+                    .map(|(src, ver)| (Some(src.clone()), Some(ver.clone())))
+                    .unwrap_or((None, None)),
+                _ => (None, None),
+            };
             rows.push(Localization {
                 file,
                 status,
                 language,
+                cur_source,
+                cur_version,
                 owned: record,
                 installation: installation.clone(),
             });
         }
         for (file, record) in owned {
+            let cur_source = record.cur_source.clone();
+            let cur_version = record.cur_version.clone();
             rows.push(Localization {
                 file,
                 status: LocalizationStatus::Missing,
                 language: Err("Missing file".into()),
+                cur_source,
+                cur_version,
                 owned: Some(record),
                 installation: installation.clone(),
             });
         }
         rows.sort_by(|a, b| a.file.cmp(&b.file));
         Ok(rows)
+    }
+
+    fn active_cur_localization_files(&self) -> BTreeMap<String, (String, String)> {
+        let mut map = BTreeMap::new();
+        let Ok(profiles) = self.desktop_profiles() else {
+            return map;
+        };
+        let Some(active) = profiles.into_iter().find(|p| p.active) else {
+            return map;
+        };
+        for entry in active.entries.iter().filter(|e| e.enabled) {
+            let Some(source) = entry.source.as_deref().filter(|s| crate::cur::valid_id(s)) else {
+                continue;
+            };
+            let Some(stored) = self.store.read_entry(&entry.mod_id, &entry.version) else {
+                continue;
+            };
+            if !stored.is_localization_only() {
+                continue;
+            }
+            for file in &stored.files {
+                if let Some(name) = file.path.strip_prefix("lang/") {
+                    map.insert(
+                        name.to_owned(),
+                        (source.to_owned(), entry.version.clone()),
+                    );
+                }
+            }
+        }
+        map
+    }
+
+    pub(super) fn apply_cur_localization(
+        &self,
+        mod_id: &str,
+        source: &str,
+        version: &str,
+    ) -> Result<()> {
+        let Some(payload) = self.store.resolve(mod_id, version) else {
+            return Err(HubError::Plan(format!(
+                "Missing stored localization payload for {mod_id}@{version}"
+            )));
+        };
+        let Some(manifest) = self.store.read_entry(mod_id, version) else {
+            return Err(HubError::Plan(format!(
+                "Missing stored localization manifest for {mod_id}@{version}"
+            )));
+        };
+        let lang_file = manifest
+            .files
+            .iter()
+            .find(|file| file.path.starts_with("lang/"))
+            .ok_or_else(|| HubError::Plan("CUR localization contains no lang/ file".into()))?;
+        let staged = payload.join(&lang_file.path);
+        let file_name = staged
+            .file_name()
+            .and_then(|s| s.to_str())
+            .ok_or_else(|| invalid("Invalid file name"))?;
+        let bytes = read(&staged)?;
+        let content = digest(&bytes);
+
+        let rows = self.localizations()?;
+        let existing = rows
+            .iter()
+            .find(|row| {
+                row.status == LocalizationStatus::Managed
+                    && row
+                        .owned
+                        .as_ref()
+                        .and_then(|o| o.cur_source.as_deref())
+                        .is_some_and(|s| s.eq_ignore_ascii_case(source))
+            })
+            .or_else(|| {
+                rows.iter().find(|row| {
+                    row.status == LocalizationStatus::Managed
+                        && row
+                            .owned
+                            .as_ref()
+                            .is_some_and(|o| o.cur_source.is_none() && o.file == file_name)
+                })
+            })
+            .or_else(|| {
+                rows.iter().find(|row| {
+                    row.status == LocalizationStatus::Managed
+                        && row.owned.as_ref().is_some_and(|o| o.content == content)
+                })
+            });
+
+        if let Some(row) = existing
+            && let Some(owned) = &row.owned
+            && owned.content == content
+        {
+            if owned.cur_source.as_deref() == Some(source)
+                && owned.cur_version.as_deref() == Some(version)
+            {
+                return Ok(());
+            }
+            return self.update_localization_cur_origin(&row.file, owned, source, version);
+        }
+
+        let mut plan = self.language_plan_with_cur(
+            Some((file_name, &bytes)),
+            existing,
+            Some((source, version)),
+        )?;
+        plan.source = Some(staged);
+        self.apply_localization(&plan)
+    }
+
+    fn update_localization_cur_origin(
+        &self,
+        target: &str,
+        expected: &Owned,
+        source: &str,
+        version: &str,
+    ) -> Result<()> {
+        let _lock = self.deployment_lock()?;
+        self.check_pending_install()?;
+        let Some(installation) = self.v2_installation()? else {
+            return Err(ProfileError::PlanChanged.into());
+        };
+        let mut ledger = self.localization_ledger()?;
+        let entries = ledger.entry(installation).or_default();
+        if entries.get(target) != Some(expected) {
+            return Err(ProfileError::PlanChanged.into());
+        }
+        let mut updated = expected.clone();
+        updated.cur_source = Some(source.to_owned());
+        updated.cur_version = Some(version.to_owned());
+        updated.validate()?;
+        entries.insert(target.to_owned(), updated);
+        let bytes = serde_json::to_vec(&ledger)?;
+        if bytes.len() > 8 * 1024 * 1024 {
+            return Err(invalid("Localization ledger is full"));
+        }
+        crate::atomic::replace(&self.app_data.join("Localizations.json"), &bytes)
+            .map_err(HubError::Io)
     }
 
     pub fn plan_localization(
@@ -311,6 +479,15 @@ impl Hub {
         input: Option<(&str, &[u8])>,
         replace: Option<&Localization>,
     ) -> Result<LocalizationPlan> {
+        self.language_plan_with_cur(input, replace, None)
+    }
+
+    fn language_plan_with_cur(
+        &self,
+        input: Option<(&str, &[u8])>,
+        replace: Option<&Localization>,
+        cur_origin: Option<(&str, &str)>,
+    ) -> Result<LocalizationPlan> {
         self.check_pending_install()?;
         let (game, lang) = self.retail()?;
         let installation = self.v2_installation()?;
@@ -328,11 +505,15 @@ impl Hub {
             if entries.is_some_and(|map| map.values().any(|r| r.content == content)) {
                 return Err(invalid("This translation is already registered"));
             }
-            Some(Owned {
+            let record = Owned {
                 file: file.into(),
                 sha256: locked.sha256,
                 content,
-            })
+                cur_source: cur_origin.map(|(src, _)| src.to_owned()),
+                cur_version: cur_origin.map(|(_, ver)| ver.to_owned()),
+            };
+            record.validate()?;
+            Some(record)
         } else {
             None
         };

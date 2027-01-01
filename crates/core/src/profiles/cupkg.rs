@@ -11,10 +11,10 @@ use std::collections::BTreeSet;
 
 mod payload;
 pub(crate) use payload::PackageKind;
-use payload::first_plugin;
+use payload::classify_files;
 
 const GAME: &str = "CasualtiesUnknown";
-const VERSION: u32 = 1;
+const VERSION: u32 = 3;
 const MAX_ENTRIES: usize = 1024;
 
 pub(crate) fn validate_reference_manifest(bytes: &[u8]) -> Result<(), String> {
@@ -22,6 +22,8 @@ pub(crate) fn validate_reference_manifest(bytes: &[u8]) -> Result<(), String> {
     struct ReferenceManifest {
         format: u32,
         entries: Vec<Entry>,
+        #[serde(default)]
+        localizations: Option<serde::de::IgnoredAny>,
     }
     #[derive(Deserialize)]
     struct Entry {
@@ -33,8 +35,11 @@ pub(crate) fn validate_reference_manifest(bytes: &[u8]) -> Result<(), String> {
     }
     let manifest: ReferenceManifest =
         serde_json::from_slice(bytes).map_err(|e| format!("invalid JSON: {e}"))?;
-    if manifest.format != VERSION || manifest.entries.iter().any(|entry| entry.embedded) {
-        return Err("expected a plain .cupkg v1 without embeds".to_owned());
+    if manifest.format != VERSION
+        || manifest.localizations.is_some()
+        || manifest.entries.iter().any(|entry| entry.embedded)
+    {
+        return Err("expected a plain .cupkg v3 without embeds or attachments".to_owned());
     }
     Ok(())
 }
@@ -77,11 +82,18 @@ pub(crate) struct Locked {
     pub automatic: bool,
     pub dependencies: Vec<String>,
     pub cur: Option<cur::Relations>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub sha256: String,
     pub embedded: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub directories: Vec<String>,
-    #[serde(rename = "plugin", with = "payload::v1")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_plugin_unit: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout_version: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin_directory: Option<String>,
+    #[serde(rename = "payload", with = "payload::v3")]
     pub kind: PackageKind,
 }
 
@@ -119,17 +131,20 @@ impl Manifest {
     }
 
     pub fn attach(&mut self, translation: Translation) {
-        self.format = 2;
+        self.format = VERSION;
         self.localizations
             .get_or_insert_with(Vec::new)
             .push(translation);
     }
 
     pub fn validate(&self) -> Result<(), String> {
-        let attachments = match (self.format, &self.localizations) {
-            (VERSION, None) => &[][..],
-            (2, Some(items)) if !items.is_empty() => items.as_slice(),
-            _ => return Err("Unsupported .cupkg format or localization group".into()),
+        if self.format != VERSION {
+            return Err(format!("Unsupported .cupkg format: {}", self.format));
+        }
+        let attachments = match &self.localizations {
+            None => &[][..],
+            Some(items) if !items.is_empty() => items.as_slice(),
+            Some(_) => return Err("Empty localization attachment group".into()),
         };
         if self.game != GAME || !matches!(self.bepinex, 5 | 6) {
             return Err("Unsupported .cupkg format, game or BepInEx version".into());
@@ -157,8 +172,8 @@ impl Manifest {
             }
         }
         for (i, entry) in self.entries.iter().enumerate() {
-            if !matches!(entry.kind, PackageKind::Mod { .. }) {
-                return Err("v1 requires a plugin DLL".into());
+            if matches!(entry.kind, PackageKind::Localization { .. }) {
+                return Err("Localization attachments cannot enter profile entries".into());
             }
             entry
                 .validate()
@@ -183,46 +198,73 @@ pub(crate) fn valid_name(name: &str) -> bool {
 impl Locked {
     pub fn from_entry(
         entry: &ProfileEntry,
-        stored: &StoreEntry,
+        stored: Option<&StoreEntry>,
         embedded: bool,
     ) -> Result<Self, String> {
         let source = entry.source.as_deref().ok_or("Missing source")?;
-        if source != stored.source {
-            return Err("Source does not match Store".into());
-        }
-        let lock = Self {
-            source: source.into(),
-            version: entry.version.clone(),
-            enabled: entry.enabled,
-            automatic: entry.automatic,
-            dependencies: entry.dependencies.clone(),
-            cur: entry.cur.clone(),
-            sha256: payload_digest(stored)?,
-            embedded,
-            directories: if embedded {
-                stored.directories.clone().unwrap_or_default()
-            } else {
-                vec![]
-            },
-            kind: PackageKind::Mod {
-                plugin: first_plugin(stored.files.iter().map(|f| f.path.as_str()))
-                    .ok_or("Missing plugin DLL")?
-                    .into(),
-            },
+        let lock = if entry.metapack {
+            if embedded {
+                return Err("Metapacks cannot be embedded".into());
+            }
+            Self {
+                source: source.into(),
+                version: entry.version.clone(),
+                enabled: entry.enabled,
+                automatic: entry.automatic,
+                dependencies: entry.dependencies.clone(),
+                cur: entry.cur.clone(),
+                sha256: String::new(),
+                embedded: false,
+                directories: vec![],
+                no_plugin_unit: false,
+                layout_version: None,
+                plugin_directory: None,
+                kind: PackageKind::Metapack,
+            }
+        } else {
+            let stored = stored.ok_or("Missing Store manifest")?;
+            if source != stored.source {
+                return Err("Source does not match Store".into());
+            }
+            Self {
+                source: source.into(),
+                version: entry.version.clone(),
+                enabled: entry.enabled,
+                automatic: entry.automatic,
+                dependencies: entry.dependencies.clone(),
+                cur: entry.cur.clone(),
+                sha256: payload_digest(stored)?,
+                embedded,
+                directories: if embedded {
+                    stored.directories.clone().unwrap_or_default()
+                } else {
+                    vec![]
+                },
+                no_plugin_unit: entry.no_plugin_unit,
+                layout_version: stored.layout_version,
+                plugin_directory: stored.plugin_directory.clone(),
+                kind: classify_files(stored.files.iter().map(|f| f.path.as_str()))
+                    .ok_or("Empty package payload")?,
+            }
         };
         lock.validate()?;
         Ok(lock)
     }
 
     pub fn matches(&self, entry: &StoreEntry) -> bool {
+        if matches!(self.kind, PackageKind::Metapack) {
+            return false;
+        }
         self.source == entry.source
             && self.kind.matches(entry)
+            && self.layout_version == entry.layout_version
+            && self.plugin_directory == entry.plugin_directory
             && payload_digest(entry).is_ok_and(|d| d == self.sha256)
     }
 
     pub fn resolve(&self, mod_id: String) -> Result<ProfileEntry, String> {
-        if !matches!(self.kind, PackageKind::Mod { .. }) {
-            return Err("Only plugin packages can enter a mod profile".into());
+        if matches!(self.kind, PackageKind::Localization { .. }) {
+            return Err("Localization attachments cannot enter a mod profile".into());
         }
         Ok(ProfileEntry {
             mod_id,
@@ -232,8 +274,8 @@ impl Locked {
             dependencies: self.dependencies.clone(),
             source: Some(self.source.clone()),
             cur: self.cur.clone(),
-            metapack: false,
-            no_plugin_unit: false,
+            metapack: matches!(self.kind, PackageKind::Metapack),
+            no_plugin_unit: self.no_plugin_unit,
         })
     }
 
@@ -241,15 +283,41 @@ impl Locked {
         if self.version.len() > 128
             || !is_valid_name(&self.version)
             || !install::is_safe_component(&self.version)
-            || self.sha256.len() != 64
-            || !self
-                .sha256
-                .bytes()
-                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
         {
             return Err("Invalid version or SHA-256".into());
         }
         self.kind.validate()?;
+        if matches!(self.kind, PackageKind::Metapack) {
+            if !self.sha256.is_empty()
+                || self.embedded
+                || !self.directories.is_empty()
+                || self.no_plugin_unit
+                || self.layout_version.is_some()
+                || self.plugin_directory.is_some()
+                || !cur::valid_id(&self.source)
+            {
+                return Err("Invalid metapack entry".into());
+            }
+        } else {
+            if self.sha256.len() != 64
+                || !self
+                    .sha256
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            {
+                return Err("Invalid version or SHA-256".into());
+            }
+            if let Some(version) = self.layout_version
+                && version != 2
+            {
+                return Err("Unsupported Store layout version".into());
+            }
+            if let Some(dir) = &self.plugin_directory
+                && (!is_valid_name(dir) || !install::is_safe_component(dir))
+            {
+                return Err("Invalid plugin directory name".into());
+            }
+        }
         if self.embedded && self.source != "local"
             || !self.embedded && !self.directories.is_empty()
             || self.directories.len() > 4096
@@ -259,7 +327,7 @@ impl Locked {
                 .any(|dir| cupkg_archive::validate_path(dir).is_err())
             || self.directories.windows(2).any(|pair| pair[0] >= pair[1])
         {
-            return Err("Only explicitly authorized local plugins may be embedded".into());
+            return Err("Only explicitly authorized local packages may be embedded".into());
         }
         if self.dependencies.len() > 64 || !self.valid_origin() {
             return Err("Unsupported source or invalid dependency declaration".into());
@@ -274,6 +342,9 @@ impl Locked {
                 && self.directories.is_empty()
                 && self.dependencies.is_empty()
                 && self.cur.is_none()
+                && !self.no_plugin_unit
+                && self.layout_version.is_none()
+                && self.plugin_directory.is_none()
                 && !self.automatic;
         }
         if cur::valid_id(source) {

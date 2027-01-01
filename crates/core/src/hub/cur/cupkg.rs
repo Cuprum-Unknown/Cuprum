@@ -25,7 +25,8 @@ impl Hub {
                 "Invalid locked CUR identity or version".into(),
             ));
         }
-        let network = Network::same_host_direct(registry::REGISTRY_HOST)?;
+        let network = Network::same_host_direct(registry::REGISTRY_HOST)?
+            .with_github_proxy(self.settings.github_proxy_fallback);
         let catalog = registry::parse_catalog(&registry::fetch_catalog_bytes(&network)?)?;
         let recipes = registry::fetch_package(&network, &catalog, &locked.source)?;
         let recipe = locked_recipe(&recipes, locked)?;
@@ -47,11 +48,13 @@ impl Hub {
                     SourceOrigin::Https { url } => {
                         fs::create_dir_all(&downloads_dir).map_err(HubError::Io)?;
                         let max_bytes = super::local::source_max_bytes(source)?;
-                        let is_github = reqwest::Url::parse(url)
-                            .ok()
-                            .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
-                            .as_deref()
-                            == Some("github.com");
+                        let is_github = matches!(
+                            reqwest::Url::parse(url)
+                                .ok()
+                                .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
+                                .as_deref(),
+                            Some("github.com" | "raw.githubusercontent.com")
+                        );
                         let net = Network::cur_source(url, true)?
                             .with_github_proxy(is_github && self.settings.github_proxy_fallback);
                         let ext = match source.kind {

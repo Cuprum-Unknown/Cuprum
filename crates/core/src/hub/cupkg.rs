@@ -93,13 +93,17 @@ impl CupkgPlan {
     }
 
     fn item(&mut self, entry: &Locked) {
+        let label = match &entry.kind {
+            crate::profiles::cupkg::PackageKind::Metapack => "metapack".into(),
+            _ => format!("{} · {}", entry.kind.name(), &entry.sha256[..12]),
+        };
         self.items.push(CupkgItem {
             source: entry.source.clone(),
             version: entry.version.clone(),
             enabled: entry.enabled,
             automatic: entry.automatic,
             embedded: entry.embedded,
-            label: format!("{} · {}", entry.kind.name(), &entry.sha256[..12]),
+            label,
         });
     }
 
@@ -175,8 +179,11 @@ impl Hub {
         let mut blockers = Vec::new();
         for entry in mods {
             let result = (|| {
+                if entry.metapack {
+                    return Locked::from_entry(entry, None, false);
+                }
                 let (_, stored) = verified(&self.store, &entry.mod_id, &entry.version)?;
-                Locked::from_entry(entry, &stored, false)
+                Locked::from_entry(entry, Some(&stored), false)
             })();
             match result {
                 Ok(locked) => manifest.entries.push(locked),
@@ -184,7 +191,7 @@ impl Hub {
             }
         }
         if mod_count == 0 {
-            blockers.push("This profile has no plugin mods to back up".into());
+            blockers.push("This profile has no mods to back up".into());
         }
         if blockers.is_empty() {
             self.complete_cupkg_thunderstore(&mut manifest.entries)?;
@@ -234,16 +241,42 @@ impl Hub {
         cancel: Option<&AtomicBool>,
     ) -> Result<()> {
         check_cancel(cancel)?;
-        let _lock = if plan.downloads.is_empty() {
+        let offline = plan.downloads.is_empty();
+        let _lock = if offline {
             Some(self.deployment_lock()?)
         } else {
             None
         };
-        self.cupkg_plan(
+        let applied = self.cupkg_plan(
             &plan.path,
             plan.request.clone(),
             Some(Confirmation { plan, cancel }),
         )?;
+        drop(_lock);
+        if offline && matches!(plan.request, Request::Import { .. }) {
+            self.apply_profile_cur_localizations(&applied.target, cancel)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn apply_profile_cur_localizations(
+        &self,
+        profile: &Profile,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<()> {
+        for entry in profile.entries.iter().filter(|entry| entry.enabled) {
+            let Some(source) = entry.source.as_deref().filter(|s| crate::cur::valid_id(s)) else {
+                continue;
+            };
+            let Some(stored) = self.store.read_entry(&entry.mod_id, &entry.version) else {
+                continue;
+            };
+            if !stored.is_localization_only() {
+                continue;
+            }
+            check_cancel(cancel)?;
+            self.apply_cur_localization(&entry.mod_id, source, &entry.version)?;
+        }
         Ok(())
     }
 
@@ -355,8 +388,11 @@ impl Hub {
         let mut remaining = archive::MAX_PAYLOAD;
         for (i, entry) in mods.enumerate() {
             let result = (|| {
+                if entry.metapack {
+                    return Locked::from_entry(entry, None, embed.contains(&i));
+                }
                 let (root, stored) = verified(&self.store, &entry.mod_id, &entry.version)?;
-                let locked = Locked::from_entry(entry, &stored, embed.contains(&i))?;
+                let locked = Locked::from_entry(entry, Some(&stored), embed.contains(&i))?;
                 if locked.embedded {
                     payloads.insert(i, collect_payload(&root, &stored, &mut remaining)?);
                 }
@@ -372,7 +408,7 @@ impl Hub {
         self.export_translations(plan, &mut manifest, &mut payloads, &mut remaining)?;
         if count == 0 {
             plan.blockers
-                .push("This profile has no plugin mods to export".into());
+                .push("This profile has no mods to export".into());
         }
         // Never shift authorization indices when a preceding entry failed validation.
         if plan.blockers.is_empty() {
@@ -422,6 +458,19 @@ impl Hub {
             let mut ids = BTreeSet::new();
             for (i, lock) in manifest.entries.iter().enumerate() {
                 plan.item(lock);
+                if matches!(lock.kind, crate::profiles::cupkg::PackageKind::Metapack) {
+                    if payloads.contains_key(&i) {
+                        return Err(HubError::Plan("Metapack cannot carry embedded files".into()));
+                    }
+                    let id = crate::cur::store_id(&lock.source);
+                    if !ids.insert(id.to_lowercase()) {
+                        plan.blockers.push(format!("Duplicate mod: {id}"));
+                    }
+                    plan.target
+                        .entries
+                        .push(lock.resolve(id).map_err(HubError::Plan)?);
+                    continue;
+                }
                 let staged = stage_embedded(&scratch, &temporary, lock, payloads.remove(&i))?;
                 let id = match (resolve(&self.store, &inventory, lock), staged) {
                     (Ok(Some(id)), _) => id,

@@ -23,12 +23,16 @@ CuprumBridge 0.1.1 / 0.1.2 / 0.1.3 已全部迁移至 `Cuprum-Store` 的 `cur/pa
 
 ## `.cupkg` 锁定版本暂存
 
-Hub 的在线补齐适配器（[cupkg.rs](../../../crates/core/src/hub/cur/cupkg.rs)）接受精确的官方 `cur:<namespace>/<name>` 与版本键。它直连 `raw.githubusercontent.com` 获取官方 v3 目录与该不可变修订的分包分片，校验分片 SHA-256 并排除已撤销配方，核对 `depends`/`provides`/`conflicts` 与锁定声明一致；对 `https` 来源按 `Network::cur_source(url, true)` 直连下载（`github.com` 可按设置走[备用线路](../network/overview.md)）并经 `assemble` 校验导入调用方的临时 Store，不改写浏览缓存或活动档案。需要 `manual` 来源的锁定配方报错提示需单独提供文件。
+Hub 的在线补齐适配器（[cupkg.rs](../../../crates/core/src/hub/cur/cupkg.rs)）接受精确的官方 `cur:<namespace>/<name>` 与版本键。它从 `raw.githubusercontent.com` 获取官方 v3 目录与该不可变修订的分包分片（启用 GH-Proxy 时优先经 `gh-proxy.org` 并可在失败时回退直连），校验分片 SHA-256 并排除已撤销配方，核对 `depends`/`provides`/`conflicts` 与锁定声明一致；对 `https` 来源按 `Network::cur_source(url, true)` 下载（`github.com` 与 `raw.githubusercontent.com` 可按设置走[GH-Proxy 优先线路](../network/overview.md)）并经 `assemble` 校验导入调用方的临时 Store，不改写浏览缓存或活动档案。需要 `manual` 来源的锁定配方报错提示需单独提供文件。
 
 ## 可选元包：本地 `.cupkg` 快照
 
-[metapack](../../../crates/core/src/cur/metapack.rs) 只读用户已下载到本地的独立 JSON 索引和同目录的[纯 JSON 清单](../profiles/cupkg.md)，不联网读取，不入 Store、不部署。索引和所选清单各限 2 MiB，拒绝符号链接、Windows 重解析点及多重硬链接。
+[metapack](../../../crates/core/src/cur/metapack.rs) 只读用户已下载到本地的独立 JSON 索引和同目录的[纯 v3 JSON 清单](../profiles/cupkg.md)，不联网读取，不入 Store、不部署。索引和所选清单各限 2 MiB，拒绝符号链接、Windows 重解析点及多重硬链接。
+
+## 配方装配与纯脚本模组
+
+[assemble](../../../crates/core/src/cur/assemble.rs) 对 `mod` / `patch` / `fork` 校验 `plugins` 或 `patchers` 中至少包含一个 `.dll`、`.lua` 或 `.js` 入口（以支持 Bark 纯脚本模组）；凡包含 `.dll` 仍强制核对 Windows PE `MZ` 头。`assets` 继续禁止 `.dll` 及常见可执行扩展名；`localization` 仅允许单个顶层 `.json` 并经 CUR 事务或 `.cupkg` 导入原地安装/更新至 `Lang/`。
 
 ## Markdown 描述与图片加载
 
-可选的 `package.description` 为最大 16 KiB UTF-8 Markdown 字符串。GUI 使用 NSH TextView 展示，不执行脚本或 CSS，链接仅经 HTTPS 浏览器入口打开。图片默认折叠，点击后才经 core 网络层从 `raw.githubusercontent.com` 加载 PNG（最大 2 MiB、2048×2048），缓存于 `CurDescriptionImages`（最多 64 文件）。
+可选的 `package.description` 为最大 16 KiB UTF-8 Markdown 字符串。GUI 使用 NSH TextView 展示，不执行脚本或 CSS，链接仅经 HTTPS 浏览器入口打开。图片默认折叠，点击后才经 core 网络层从 `raw.githubusercontent.com` 加载 PNG（启用 GH-Proxy 时优先经 `gh-proxy.org`，失败时回退直连；最大 2 MiB、2048×2048），缓存于 `CurDescriptionImages`（最多 64 文件）。

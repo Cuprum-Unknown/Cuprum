@@ -70,7 +70,7 @@
 - **P1 (P0) Folders**：Game folder（路径显示 + Detect + Browse + Rescan，缺少可执行文件时提示）、Content library folder（内容库目录）。
 - **P2 (P1) Appearance**：界面缩放三档（1x / 2x / 3x，默认 2x，改后即时生效）；主题选中后当前视图立即换色，并在下次启动时恢复选择。界面语言支持跟随系统、简体中文、英语和日语。切换后，语言提示、凭据状态及目录缺省文案使用切换后的语言。下次启动时，首条提示也使用已选语言。
 - **P3 (P1) GitHub 账号与 Gist 云备份**：采用 GitHub OAuth Device Flow（仅 `gist` 权限），支持私密 Gist 备份、列出、恢复（走 `.cupkg` 预览确认）与删除档案。个人 Nexus API Key 已移除。
-- **GitHub 下载** 在「服务与凭据」中启用或关闭 GH-Proxy 备用线路。默认关闭，保存成功后新任务生效，无需令牌。仅对[带 SHA-256 的公开 Release 资产](../core/network/overview.md)在连接失败时匿名重试一次。
+- **GitHub 下载** 在「服务与凭据」中启用或关闭 GH-Proxy 加速。默认关闭，保存成功后新任务生效，无需令牌。启用后对[带 SHA-256 的公开 Release 资产和公开 `raw.githubusercontent.com` 资源](../core/network/overview.md)优先经 `gh-proxy.org` 请求，在连接失败、超时、HTTP 429 或 5xx 时回退直连。
 - **P4 (P1) Extras**：Enable easter eggs（“下次启动生效”）。
 - **P5 (P1) Diagnostics**：说明文字、Copy report、Open logs folder。
 - **P6 (P0)** 设置模型字段：`gamePath`、`backupPath`（`"Backups"`）、`storePath`、`uiScale`（`2`）、`language`（`"system"`，跟随设备或 BCP 47 语言标签）、`theme`（`"console"`）、`homeCodeRain`（`true`）、`dashboardListView`、`dashboardShowAdultMods`、`githubProxyFallback`（`false`）、`ignoredDependencyNames[]`、`homeOrder[]`、`setupCompleted`（`false`，向导完成或跳过时置 `true`）、`bridge`、`curSources[]`。旧字段（`downloadPath`、`protectedFilesPath`、`disableAutoDeleteImportedParentFiles`、`highContrastMode`、`easterEggs*`、`localModsShareColumn*`、`textSize`、四个颜色、`activeUiPreset`、`animatedRgbEnabled`、`customUiPresets`、`themeColoursInitialized`、`rebrandThemeInitialized`、缓存兼容性字段）读取时忽略、保存时丢弃。

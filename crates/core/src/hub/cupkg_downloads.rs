@@ -81,7 +81,9 @@ impl Hub {
         let _lock = self.deployment_lock()?;
         self.cupkg_plan(&plan.path, plan.request.clone(), None)?
             .check(plan)?;
-        self.publish_cupkg(&ready, manifest, temporary, cancel)
+        self.publish_cupkg(&ready, manifest, temporary, cancel)?;
+        drop(_lock);
+        self.apply_profile_cur_localizations(&ready.target, cancel)
     }
 }
 
