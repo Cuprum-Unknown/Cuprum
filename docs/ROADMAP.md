@@ -23,6 +23,34 @@
 - 影响：旧版 v1/v2 `.cupkg` 与旧版 Secret Gist 备份需重新导出/上传；不改 Profile v2 / Store v2 磁盘格式，零新增依赖。发布说明须明确注明 `.cupkg` 破坏性变更。
 - 替代：保留 v1/v2 兼容或按白名单跳过非 DLL 条目会引入历史包袱或破坏整合包完整性，均不采用。
 
+### 原生 `BepInEx/plugins` 与 `BepInEx/config` 只读迁移及分层 TS/CUR 身份识别（已批准）
+
+- 现状：已有手动模组的玩家在首次初始化档案或空档案时无法一键迁入原有插件与配置，易产生“模组丢失”困惑，且手动导入会丢失与 CUR / Thunderstore 正规包的身份关联。
+- 改法：新增只读扫描与预览流程，收集原生 `BepInEx/plugins`（单 DLL、`.dll.disabled`、子目录，跳过符号链接与不安全路径）并提取 PE GUID、版本与 SHA-256，按置信度分级识别：强匹配（`package_identities.json` 或 Store 已有 TS/CUR）默认建议迁移、候选匹配（归一化名/DLL 茎名/元数据缓存唯一命中，CUR 优先）默认本地导入且可勾选切换、其余按 `local:` 入库；选定迁移的项走常规 CUR/TS 联合安装（不给本地 DLL 贴牌）；同时支持只读扫描与复制原生 `BepInEx/config`（新建档案复制到新运行目录并保留必要 `BepInEx.cfg` 项，导入已有档案默认仅补全缺失配置）。
+- 影响：原游戏目录 `BepInEx/plugins` 与 `BepInEx/config` 全程只读零改动，不改 Profile v2 / Store v2 格式与 Resolvo 校验边界，零新增依赖。
+- 替代：直接接管或原地移动原目录会破坏原版回退路径并引入旧部署双轨负担，给本地 DLL 直接贴牌伪装远程包会破坏 Store 摘要可信性，均不采用。
+
+### 停用档案托管 / 还原原生 Doorstop 启动（已批准）
+
+- 现状：启用档案隔离后缺少显式退出托管的安全入口，用户想切回原目录手动模组或原版 Steam 启动只能手动修改或删除 `doorstop_config.ini`。
+- 改法：在 `doorstop.rs` 与 `Hub` 新增预览与执行入口（`preview_restore_native_launch` / `restore_native_launch`），持 `deployment.lock` 与 `.cuprum-doorstop.lock`，校验游戏未运行、无待恢复事务（`Toggle-v2.json`、`Localization-pending.json`）且当前 Doorstop 确由 Cuprum 托管后，优先将 `doorstop_config.ini.cuprum-original`（普通文件、非符号链接）原子写回并删除备份，无备份时仅改回 `[General]` 的 `target_assembly = BepInEx\core\BepInEx.Preloader.dll`（UTF-16 LE BOM 原子写回），最后清理锁文件。
+- 影响：可随时无损退回原生启动，不删除任何档案、Store、DevMods 或游戏目录文件，再次激活任意档案即可切回托管；零新增依赖。
+- 替代：直接删除 `doorstop_config.ini` 会使原生 BepInEx 无法加载，要求用户验证或重装游戏成本过高，均不采用。
+
+### 按档案独立管理的开发者模组（已批准）
+
+- 现状：普通受管模组经 Store v2 不可变入库、只读硬链接部署并受 Resolvo 严格依赖与漂移校验约束，开发者高频编译覆盖测试 DLL 流程繁琐且易被阻断。
+- 改法：在 `Settings` 增加默认关闭的 `developerMode` 总开关；每个档案拥有独立可写目录 `<appdata>/DevMods/<profileId>/`，在 `ProfileV2` 增加可选字段 `devMods: Vec<DevModEntry>`（`schemaVersion` 仍为 2）、在 `Generation` 增加可选字段 `devTargets: Vec<String>`；构建运行目录时先部署 `entries[]`，再将启用的 `devMods[]` 以可写独立副本叠加覆盖（先移除同名原目标以免写穿 Store 硬链接）；支持界面导入覆盖（`.dll`/`.zip`/`.7z`/`.rar`）与打开目录手改后同步；`devMods` 不进入 `CandidateUniverse`（豁免 Resolvo 与严格依赖/冲突检查），校验/启停/卸载对 `devTargets` 仅核对路径安全并跳过摘要漂移阻断；删除档案同步清理 `DevMods/<profileId>/`，`.cupkg` 导出不打包 `devMods`。
+- 影响：普通玩家零干扰，开发者可高频覆盖测试且不破坏 Store 不可变性与普通模组严格校验；不升 `Profiles-v2.json` 版本，零新增依赖。
+- 替代：放宽 Store 硬链接或全局关闭依赖/漂移校验会破坏普通模组一致性，在原游戏 `BepInEx/plugins` 开发则无法按档案隔离环境，均不采用。
+
+### Bridge v1.1 实时 BepInEx 日志与开发者模式日志页（已批准）
+
+- 现状：开发者排查模组报错需反复切出游戏翻看 `BepInEx/LogOutput.log`，既无实时流也缺少级别/来源/堆栈高亮与筛选；同时旧版已安装页将常规模组、开发者模组与 `CuprumBridge` 混排且噪音偏高。
+- 改法：① Bridge 线协议次版本升至 `1.1`（向后兼容 `1.0`），经 `hello`/`hello.ok` 协商 `caps: ["logs.v1"]`，新增只读命令 `logs.tail`（`Policy::Read`，命令表 15 → 16）与上行事件 `evt: logs.batch`；② 游戏侧保持双 DLL 布局（不引入 `patchers/`），`CuprumBridge.Plugin` 声明对 `net.cucorelib` 与 `CasualtiesMP` 的 `SoftDependency`，在静态构造器与 `Awake` 首行幂等挂载 `ILogListener` 并只读回填前置 `LogOutput.log`（4096 环形缓冲，后台推流不阻塞主线程）；③ 宿主新增 `bridge/logs.rs` 环形缓冲 `BridgeLogBuffer`（5000 条，按 `seq` 去重保序，游戏退出后保留至新会话或清空），桌面端在开发者模式下新增侧栏「BepInEx 日志」实时高亮页，已安装页改用分段 Tab 拆分为「模组 / 开发者模组 / 组件」。
+- 影响：旧版 `1.0` `CuprumBridge` 无损兼容（日志页提示升级）；单条 ≤ 4 KiB、单批 ≤ 64 条，不改双 DLL 安装与 CUR 打包规则；零新增第三方依赖。
+- 替代：引入 `BepInEx/patchers/` 第三颗 DLL 会扩大安装与打包边界；仅轮询磁盘 `LogOutput.log` 无法拿到实时结构化事件且跨 Wine/Proton 文件锁脆弱，均不采用。
+
 ### Hub 只读快照与无锁后台网络/部署（已实现）
 
 - 现状：`crates/app` 多个后台下载与联网 worker 在整个 HTTP/解包/部署期间持有 `Arc<Mutex<Hub>>`，导致下载期间界面点击切主题、切语言、保存设置、打开链接等同步 `self.hub()` 操作冻结 UI 线程。

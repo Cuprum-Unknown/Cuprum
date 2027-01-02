@@ -18,7 +18,7 @@ pub struct CommandSpec {
     pub policy: Policy,
 }
 
-pub const COMMANDS: [CommandSpec; 15] = [
+pub const COMMANDS: [CommandSpec; 16] = [
     CommandSpec {
         id: "mp.state",
         policy: Policy::Read,
@@ -78,6 +78,10 @@ pub const COMMANDS: [CommandSpec; 15] = [
     CommandSpec {
         id: "skin.reload",
         policy: Policy::Control,
+    },
+    CommandSpec {
+        id: "logs.tail",
+        policy: Policy::Read,
     },
 ];
 
@@ -182,9 +186,13 @@ mod tests {
 
     #[test]
     fn command_table_matches_protocol() {
-        assert_eq!(COMMANDS.len(), 15);
+        assert_eq!(COMMANDS.len(), 16);
         assert_eq!(
             find("mp.state").map(|command| command.policy),
+            Some(Policy::Read)
+        );
+        assert_eq!(
+            find("logs.tail").map(|command| command.policy),
             Some(Policy::Read)
         );
         assert_eq!(
@@ -263,7 +271,8 @@ mod tests {
         let permissions =
             Permissions::new(entries("cuprum.bridge", "skin.reload", Permission::Ask));
         let snapshot = permissions.snapshot(&guids(&["cuprum.bridge"]));
-        assert_eq!(snapshot.len(), 15);
+        assert_eq!(snapshot.len(), 16);
+        assert_eq!(snapshot.get("logs.tail"), Some(&Permission::Granted));
         assert_eq!(snapshot.get("skin.reload"), Some(&Permission::Ask));
         assert_eq!(snapshot.get("mp.kick"), Some(&Permission::Denied));
         assert!(!permissions.allows(find("skin.reload").unwrap(), &guids(&["cuprum.bridge"])));

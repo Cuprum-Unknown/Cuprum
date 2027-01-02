@@ -35,8 +35,10 @@ const VERSION: u32 = 1;
 pub struct Generation {
     format_version: u32,
     id: String,
-    profile: Profile,
+    profile: Box<Profile>,
     units: Vec<Unit>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    dev_targets: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,6 +71,16 @@ impl Generation {
     pub fn profile(&self) -> &Profile {
         &self.profile
     }
+
+    pub fn dev_targets(&self) -> &[String] {
+        &self.dev_targets
+    }
+
+    pub(crate) fn is_dev_target(&self, name: &str) -> bool {
+        self.dev_targets
+            .iter()
+            .any(|target| target.eq_ignore_ascii_case(name))
+    }
 }
 
 pub(crate) fn preview_plugins<'a>(
@@ -87,7 +99,7 @@ fn stage_plugins<'a>(
     id: &str,
     plugins: &Path,
 ) -> Result<Generation, ProfileError> {
-    stage_plugins_with_skip(profile, store_for, id, plugins, &BTreeSet::new())
+    stage_plugins_with_skip(profile, store_for, id, plugins, &BTreeSet::new(), None)
 }
 
 fn stage_plugins_with_skip<'a>(
@@ -96,6 +108,7 @@ fn stage_plugins_with_skip<'a>(
     id: &str,
     plugins: &Path,
     skip_resources: &BTreeSet<String>,
+    dev_mods_dir: Option<&Path>,
 ) -> Result<Generation, ProfileError> {
     at(plugins, fs::create_dir(plugins))?;
     let mut targets = BTreeSet::new();
@@ -150,14 +163,143 @@ fn stage_plugins_with_skip<'a>(
         units.push(unit);
     }
 
+    let mut dev_targets = Vec::new();
+    let mut dev_seen = BTreeSet::new();
+    if let Some(dev_dir) = dev_mods_dir {
+        for dev in profile.dev_mods.iter().filter(|entry| entry.enabled) {
+            if !is_safe_dev_name(&dev.name) {
+                return Err(invalid(
+                    &dev_dir.join(&dev.name),
+                    "unsafe dev mod target name",
+                ));
+            }
+            if !dev_seen.insert(dev.name.to_ascii_lowercase()) {
+                return Err(ProfileError::DuplicateTarget(plugins.join(&dev.name)));
+            }
+            let source = dev_dir.join(&dev.name);
+            let meta = match fs::symlink_metadata(&source) {
+                Ok(meta) => meta,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return at(&source, Err(error)),
+            };
+            if paths::is_link(&meta) || (!meta.is_file() && !meta.is_dir()) {
+                return Err(invalid(
+                    &source,
+                    "dev mod must be a regular file or directory",
+                ));
+            }
+            if let Some(existing) = paths::find_child(plugins, &dev.name) {
+                let existing_meta = at(&existing, fs::symlink_metadata(&existing))?;
+                if existing_meta.is_dir() && !paths::is_link(&existing_meta) {
+                    at(&existing, links::remove_dir_all(&existing))?;
+                } else {
+                    at(&existing, links::remove_file(&existing))?;
+                }
+            }
+            let target = plugins.join(&dev.name);
+            if meta.is_dir() {
+                links::copy_tree(&source, &target)?;
+                make_writable_tree(&target)?;
+            } else {
+                links::copy_file(&source, &target)?;
+                make_writable_file(&target)?;
+            }
+            dev_targets.push(dev.name.clone());
+        }
+    }
+
     let mut profile = profile.clone();
     profile.active = false;
     Ok(Generation {
         format_version: VERSION,
         id: id.to_owned(),
-        profile,
+        profile: Box::new(profile),
         units,
+        dev_targets,
     })
+}
+
+pub(super) fn is_safe_dev_name(name: &str) -> bool {
+    crate::install::is_safe_component(name)
+        && !name.contains(['\\', '/'])
+        && !name.chars().any(char::is_control)
+}
+
+fn make_writable_file(path: &Path) -> Result<(), ProfileError> {
+    let meta = at(path, fs::symlink_metadata(path))?;
+    if !paths::is_link(&meta) && meta.permissions().readonly() {
+        let mut permissions = meta.permissions();
+        links::ensure_writable(&mut permissions);
+        at(path, fs::set_permissions(path, permissions))?;
+    }
+    Ok(())
+}
+
+fn make_writable_tree(root: &Path) -> Result<(), ProfileError> {
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        make_writable_file(&dir)?;
+        for entry in at(&dir, fs::read_dir(&dir))? {
+            let entry = at(&dir, entry)?;
+            let path = entry.path();
+            let meta = at(&path, fs::symlink_metadata(&path))?;
+            if paths::is_link(&meta) {
+                return Err(invalid(&path, "dev mod cannot contain a symlink"));
+            }
+            if meta.is_dir() {
+                stack.push(path);
+            } else {
+                make_writable_file(&path)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn verify_dev_target_safe(path: &Path) -> Result<(), ProfileError> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return at(path, Err(error)),
+    };
+    if paths::is_link(&meta) {
+        return Err(invalid(path, "dev mod target cannot be a symlink"));
+    }
+    if meta.is_file() {
+        return Ok(());
+    }
+    if !meta.is_dir() {
+        return Err(invalid(path, "unexpected dev mod target type"));
+    }
+    let mut stack = vec![path.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in at(&dir, fs::read_dir(&dir))? {
+            let entry = at(&dir, entry)?;
+            let child = entry.path();
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                return Err(invalid(&child, "invalid dev mod filename"));
+            };
+            if !is_safe_dev_name(&name) {
+                return Err(invalid(&child, "unsafe dev mod filename"));
+            }
+            let child_meta = at(&child, fs::symlink_metadata(&child))?;
+            if paths::is_link(&child_meta) {
+                return Err(invalid(&child, "dev mod target cannot contain a symlink"));
+            }
+            if child_meta.is_dir() {
+                stack.push(child);
+            } else if !child_meta.is_file() {
+                return Err(invalid(&child, "unexpected dev mod entry type"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn is_dev_shadowed(target: &str, dev_targets: &[String]) -> bool {
+    dev_targets
+        .iter()
+        .any(|dev| dev.eq_ignore_ascii_case(target))
 }
 
 fn unit_from_manifest(store: &Store, id: &str, version: &str) -> Result<Unit, ProfileError> {
@@ -283,7 +425,7 @@ fn verify_plugins(
     units: &[Unit],
     profile: &Profile,
 ) -> Result<Vec<PathBuf>, ProfileError> {
-    verify_plugins_parallel(root, units, profile, true, &verify_unit)
+    verify_plugins_parallel(root, units, profile, &[], true, &verify_unit)
 }
 
 type PlannedUnit<'a> = (&'a Unit, PathBuf, bool);
@@ -292,6 +434,7 @@ fn plan_plugin_units<'a>(
     root: &Path,
     units: &'a [Unit],
     profile: &Profile,
+    dev_targets: &[String],
 ) -> Result<(BTreeSet<std::ffi::OsString>, Vec<PlannedUnit<'a>>), ProfileError> {
     require_directory(root)?;
     let mut expected = BTreeSet::new();
@@ -320,6 +463,13 @@ fn plan_plugin_units<'a>(
             return Err(invalid(&target, "unexpected mutable link"));
         }
         planned.push((unit, target, resource));
+    }
+    let mut dev_folded = BTreeSet::new();
+    for dev in dev_targets {
+        if !is_safe_dev_name(dev) || !dev_folded.insert(dev.to_lowercase()) {
+            return Err(ProfileError::DuplicateTarget(root.join(dev)));
+        }
+        expected.insert(std::ffi::OsString::from(dev));
     }
     Ok((expected, planned))
 }
@@ -383,13 +533,18 @@ fn verify_plugins_parallel(
     root: &Path,
     units: &[Unit],
     profile: &Profile,
+    dev_targets: &[String],
     check_guids: bool,
     verify: &(impl Fn(&Path, &Unit) -> Result<(), ProfileError> + Sync),
 ) -> Result<Vec<PathBuf>, ProfileError> {
-    let (expected, planned) = plan_plugin_units(root, units, profile)?;
+    let (expected, planned) = plan_plugin_units(root, units, profile, dev_targets)?;
 
     let check_one =
         |(unit, target, resource): &PlannedUnit<'_>| -> Result<Vec<(String, String)>, ProfileError> {
+            if is_dev_shadowed(&unit.target, dev_targets) {
+                verify_dev_target_safe(target)?;
+                return Ok(Vec::new());
+            }
             if *resource {
                 if check_guids {
                     mutable::resource_inventory(target)?;
@@ -449,6 +604,9 @@ fn verify_plugins_parallel(
     for result in per_unit {
         insert_unit_guids(&mut guids, result?)?;
     }
+    for dev in dev_targets {
+        verify_dev_target_safe(&root.join(dev))?;
+    }
     collect_unmanaged_entries(root, &expected)
 }
 
@@ -456,17 +614,25 @@ fn verify_plugins_with(
     root: &Path,
     units: &[Unit],
     profile: &Profile,
+    dev_targets: &[String],
     mut verify: impl FnMut(&Path, &Unit) -> Result<(), ProfileError>,
 ) -> Result<Vec<PathBuf>, ProfileError> {
-    let (expected, planned) = plan_plugin_units(root, units, profile)?;
+    let (expected, planned) = plan_plugin_units(root, units, profile, dev_targets)?;
     let mut guids = BTreeMap::new();
     for (unit, target, resource) in planned {
+        if is_dev_shadowed(&unit.target, dev_targets) {
+            verify_dev_target_safe(&target)?;
+            continue;
+        }
         if resource {
             mutable::resource_inventory(&target)?;
             continue;
         }
         verify(&target, unit)?;
         insert_unit_guids(&mut guids, collect_unit_guids(&target, unit))?;
+    }
+    for dev in dev_targets {
+        verify_dev_target_safe(&root.join(dev))?;
     }
     collect_unmanaged_entries(root, &expected)
 }

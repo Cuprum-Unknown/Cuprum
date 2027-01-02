@@ -161,7 +161,11 @@ impl Hub {
             HubError,
         > {
             let mut result = std::collections::BTreeMap::new();
-            for entry in profile.entries.iter().filter(|e| e.enabled) {
+            for entry in profile
+                .entries
+                .iter()
+                .filter(|e| e.enabled && e.has_plugin_unit())
+            {
                 let path =
                     profiles::entry_target(entry, &self.store, &plugins).ok_or_else(changed)?;
                 if result
@@ -223,14 +227,33 @@ impl Hub {
         &self,
         plugins: &std::path::Path,
     ) -> Result<(), HubError> {
+        let dev_targets: Vec<String> = plugins
+            .ancestors()
+            .nth(3)
+            .and_then(|root| {
+                crate::profiles::generations::runtime_image::snapshot(root, false).ok()
+            })
+            .map(|generation| generation.dev_targets().to_vec())
+            .unwrap_or_default();
         let mods = crate::mods::scan(
             plugins,
             &self.metadata,
             &self.catalogs,
             &self.settings.ignored_dependency_names,
         )?;
+        let is_dev = |item: &crate::mods::InstalledMod| {
+            item.source_path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| {
+                    dev_targets
+                        .iter()
+                        .any(|target| target.eq_ignore_ascii_case(name))
+                })
+        };
         let requirements = mods
             .iter()
+            .filter(|item| !is_dev(item))
             .flat_map(|item| {
                 let mut requirements = self.catalogs.dependencies.requirements_for(&[&item.name]);
                 requirements.extend(item.declared_dependencies.iter().cloned());

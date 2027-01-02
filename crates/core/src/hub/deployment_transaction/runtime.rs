@@ -72,6 +72,8 @@ impl Hub {
         if snapshot.profile().id != profile.id
             || snapshot.profile().entries != profile.entries
             || snapshot.profile().accepted_mismatches != profile.accepted_mismatches
+            || snapshot.profile().dev_mods != profile.dev_mods
+            || profile.dev_mods.iter().any(|dev| dev.enabled)
         {
             return Ok(false);
         }

@@ -118,7 +118,6 @@ pub(super) fn toolbar(
     visible: Memo<Vec<LocalModRow>>,
 ) -> View {
     let z = ui.zoom;
-    let keys = Keyboard::get();
     let refresh = ui.clone();
     let bulk = ui.clone();
     let monitor = ui.local_monitor;
@@ -129,12 +128,20 @@ pub(super) fn toolbar(
         .flex_shrink_0()
         .child(
             wrap_row(&z, 5.)
-                .element_ref(&keys.local.fallback)
-                .focusable(true)
-                .focus_visible(focus_ring(&z))
-                .label(move || t!("nav.local_mods"))
-                .child(pix(move || nav::title(nav::LOCAL), 14., TEXT, &z).max_w(percentage(1.0)))
-                .child(view().flex_1())
+                .items_center()
+                .child(selection.select_all_checkbox(&z))
+                .child(
+                    text_input(&z)
+                        .flex_1()
+                        .basis(scaled(&z, 104.))
+                        .min_w(px(0.0))
+                        .max_w(percentage(1.0))
+                        .value(filters.query)
+                        .placeholder(move || t!("local.search"))
+                        .on_change(move |s: &str| filters.query.set(s.to_owned())),
+                )
+                .child(filter(&z, "local-state", &STATE, filters.state))
+                .child(filter(&z, "local-source", &SOURCE, filters.origin))
                 .child(import_button(&z, ui))
                 .child(when(
                     move || selection.keys.with(|keys| keys.is_empty()) && !filters.active(),
@@ -161,21 +168,6 @@ pub(super) fn toolbar(
                     true,
                     move || monitor.update(|v| *v = !*v),
                 )),
-        )
-        .child(
-            wrap_row(&z, 5.)
-                .child(
-                    text_input(&z)
-                        .flex_1()
-                        .basis(scaled(&z, 104.))
-                        .min_w(px(0.0))
-                        .max_w(percentage(1.0))
-                        .value(filters.query)
-                        .placeholder(move || t!("local.search"))
-                        .on_change(move |s: &str| filters.query.set(s.to_owned())),
-                )
-                .child(filter(&z, "local-state", &STATE, filters.state))
-                .child(filter(&z, "local-source", &SOURCE, filters.origin)),
         )
         .child(selection.toolbar(ui, visible))
 }

@@ -32,16 +32,22 @@ impl Generation {
                 return Err(ProfileError::PlanChanged);
             }
         }
-        verify_plugins_with(plugins, &self.units, &self.profile, |path, unit| {
-            let Some(expected_unit) = expected.get(&(&unit.mod_id, &unit.version)) else {
-                return runtime_data::verify(path, unit);
-            };
-            if unit != expected_unit {
-                return Err(invalid(path, "deployment unit differs from Store manifest"));
-            }
-            drift.extend(verify_unit_drift(path, unit)?);
-            Ok(())
-        })?;
+        verify_plugins_with(
+            plugins,
+            &self.units,
+            &self.profile,
+            &self.dev_targets,
+            |path, unit| {
+                let Some(expected_unit) = expected.get(&(&unit.mod_id, &unit.version)) else {
+                    return runtime_data::verify(path, unit);
+                };
+                if unit != expected_unit {
+                    return Err(invalid(path, "deployment unit differs from Store manifest"));
+                }
+                drift.extend(verify_unit_drift(path, unit)?);
+                Ok(())
+            },
+        )?;
         if !drift.is_empty() {
             for retained in self
                 .units

@@ -4,7 +4,7 @@
 
 ## 实现状态（2026-11-20，实验性，不发布）
 
-Rust 宿主已落地：`proto.rs`（帧编解码）、`command.rs`（命令表与权限）、`session.rs`（连接读写、心跳、请求等待）、`handshake.rs`（hello 校验、共享 token）、`server.rs`（回环端口监听、`start_at` 可注入端口、单会话、最近握手失败、事件、审计）、`mp.rs`（`mp.state` 回包解析，含主机监听端口 `port`），以及 `hub/bridge_host.rs` 上的生命周期、状态快照、联机控制开关与游戏房间端口查询。
+Rust 宿主已落地：`proto.rs`（帧编解码，协议版本 `1.1`）、`command.rs`（16 条命令表与权限）、`logs.rs`（`BridgeLogBuffer` 5000 条环形缓冲、不可信日志解析与 `seq` 去重保序）、`session.rs`（连接读写、心跳、请求等待、`logs.batch` 直写日志缓冲）、`handshake.rs`（hello 校验、`caps` 协商与 `CAP_LOGS_V1 = "logs.v1"`、共享 token）、`server.rs`（回环端口监听、`start_at` 可注入端口、单会话、最近握手失败、事件、审计、共享日志缓冲）、`mp.rs`（`mp.state` 回包解析，含主机监听端口 `port`），以及 `hub/bridge_host.rs` 上的生命周期、状态快照、联机控制开关、游戏房间端口查询与 BepInEx 实时日志回填/查询接口。
 
 app 已接线（W2/W3）：`Ui::watch_bridge` 每 2 秒通过 `Hub::poll_bridge` 取一次快照。检测到游戏进程才启动桥、退出后停止。轮询在 Hub 锁外向采样时的连接请求 `mp.state`，回包只归入仍属同一连接的快照。状态栏显示未运行 / 未连接 / 已连接（pid）与最近一次握手失败；Local Mods 按 hello 的 guid 快照标“运行中已加载”；Multiplayer 页顶部卡片显示 `mp.state`。W4 接线：桥卡片可开关 `mp.host` / `mp.join` 授权；房间卡显示游戏内房间状态与地址，手动命令走两段式确认；`app_state::multiplayer_bridge` 负责自动状态机（房主一次、客人 3 次退避、`denied` / `invalid_params` 即停）。
 
@@ -18,14 +18,15 @@ app 已接线（W2/W3）：`Ui::watch_bridge` 每 2 秒通过 `Hub::poll_bridge`
 
 | 文件 | 职责 |
 |---|---|
-| `bridge/proto.rs` | 长度前缀帧、JSON `Message`、`ErrorBody`、`MAX_FRAME` |
-| `bridge/command.rs` | 15 条命令表、`Policy`、`Permission`、按 guid 解析权限、hello 快照 |
-| `bridge/session.rs` | 帧读取、`cmd.invoke` 发送与超时、pending 表、心跳、上行事件过滤 |
-| `bridge/handshake.rs` | 首帧 hello、共享 token 常量、proto / mods 校验、hello.ok / 拒绝 |
+| `bridge/proto.rs` | 长度前缀帧、JSON `Message`、`ErrorBody`、`MAX_FRAME`、协议版本 `1.1` |
+| `bridge/command.rs` | 16 条命令表（含 `logs.tail`）、`Policy`、`Permission`、按 guid 解析权限、hello 快照 |
+| `bridge/logs.rs` | `BridgeLogLevel` / `BridgeLogEntry` / `BridgeLogSnapshot` / `BridgeLogBuffer`（容量 5000，按 `seq` 去重保序）、`logs.batch` 与 `logs.tail` 不可信输入解析与截断 |
+| `bridge/session.rs` | 帧读取、`cmd.invoke` 发送与超时、pending 表、心跳、`logs.batch` 直写 `log_buffer` 与上行事件过滤 |
+| `bridge/handshake.rs` | 首帧 hello、共享 token 常量、proto / `caps`（`CAP_LOGS_V1`）/ mods 校验、hello.ok（返回 `caps: ["logs.v1"]`）/ 拒绝 |
 | `bridge/mp.rs` | `mp.state` 回包的 `MpState` 解析；`port` 宽容解析、`room_port()` 只在主机运行时给值 |
-| `bridge/server.rs` | 监听回环端口（生产固定 `41297`，测试可用 `start_at` 注入）、单会话、最近握手失败、事件、审计 |
+| `bridge/server.rs` | 监听回环端口（生产固定 `41297`，测试可用 `start_at` 注入）、单会话、最近握手失败、事件、审计、与 Hub 共享 `Arc<Mutex<BridgeLogBuffer>>` |
 | `bridge/install.rs` | 固定目标 `Plugins/CuprumBridge`、`PLUGIN_FILE` / `CORE_FILE`、payload 校验 |
-| `hub/bridge_host.rs` | 启停状态机、`poll_bridge`、`invoke_bridge`、`take_events`、桥安装状态读取 |
+| `hub/bridge_host.rs` | 启停状态机、`poll_bridge`（含锁外 `logs.tail` 首次回填）、`invoke_bridge`、`take_events`、日志快照/清空接口、桥安装状态读取 |
 
 ## 职责
 
@@ -48,11 +49,18 @@ app 已接线（W2/W3）：`Ui::watch_bridge` 每 2 秒通过 `Hub::poll_bridge`
 
 | policy | 命令 |
 |---|---|
-| read（默认允许） | `mp.state`、`save.list`、`save.current`、`skin.current`、`skin.list` |
+| read（默认允许） | `mp.state`、`save.list`、`save.current`、`skin.current`、`skin.list`、`logs.tail` |
 | control（默认拒绝） | `mp.host`、`mp.join`、`mp.leave`、`skin.apply`、`skin.reload` |
 | mutate（默认拒绝） | `mp.kick`、`save.save`、`save.load`、`save.backup`、`save.restore` |
 
-命令表只增不删；宿主对未注册命令回 `unknown_command`，无权限回 `denied`，都发生在发出 `cmd.invoke` 之前。
+命令表共 16 条，只增不删；宿主对未注册命令回 `unknown_command`，无权限回 `denied`，都发生在发出 `cmd.invoke` 之前。
+
+## 实时日志缓冲（`"logs.v1"`）
+
+- 握手时 `HelloParams.caps`（上限 64 项、每项 ≤ 128 字符）存入 `BridgeSessionInfo.caps`，通过 `supports_logs()` 判定是否支持 `CAP_LOGS_V1`（`"logs.v1"`）；宿主在 `hello.ok` 中声明 `caps: ["logs.v1"]`。
+- `Hub` 与 `BridgeServer` 共享同一份 `Arc<Mutex<BridgeLogBuffer>>`（固定容量 `5000` 条）。游戏退出且 `BridgeServer` 停止后，缓冲内容仍保留在 `Hub` 中供开发者排查崩溃前日志，直到不同 PID 的新游戏会话连接（同 PID 重连保留已有日志）或用户主动清空。
+- `session::read_loop` 收到 `evt: logs.batch` 时直接解析（单批 ≤ 64 条、`source` ≤ 128 字符、`message` ≤ 4096 字符、未知级别归一为 `Info`）并写入 `log_buffer`，不堆积 `events` mpsc 队列。
+- `Hub::poll_bridge` 检测到已连接且 `supports_logs()` 的新会话后，在 Hub 锁外执行一次 `logs.tail { after_seq, limit: 2000 }` 回填早挂载与前置启动日志，并按 `seq` 去重保序合并进 `BridgeLogBuffer`。
 
 ## 权限
 
@@ -72,7 +80,10 @@ app 已接线（W2/W3）：`Ui::watch_bridge` 每 2 秒通过 `Hub::poll_bridge`
 - `set_bridge_control(bool) -> Result<(), HubError>`：只改上述两条并写回 `Settings.json`；桥在运行时立刻 `BridgeServer::set_permissions`，已连会话的下一条命令即按新权限判定；写一条 `Bridge` 活动日志；状态未变时为空操作。
 - `invoke_bridge(command, params) -> Result<Value, HubError>`：2 秒超时，不重试；未连接为 `NotConnected`。
 - `game_host(address) / game_join(address) -> Result<Value, HubError>`：包一层 `mp.host` / `mp.join`，参数是 app 拼好的 `address`，复用同一超时与权限判定。
-- `take_events() -> Vec<HubEvent>`：std mpsc 排空；事件为 `SessionStarted`、`SessionEnded { pid, reason }`、`ClientEvent { pid, method, params }`（仅 `game.state` / `mods.loaded` / `mods.changed`）。
+- `take_events() -> Vec<HubEvent>`：std mpsc 排空；事件为 `SessionStarted`、`SessionEnded { pid, reason }`、`ClientEvent { pid, method, params }`（仅 `game.state` / `mods.loaded` / `mods.changed`；`logs.batch` 直写日志缓冲，不进此队列）。
+- `bridge_logs_revision() -> u64`：返回 `BridgeLogBuffer` 当前单调递增版本号，供 UI 轻量轮询判断是否有新日志。
+- `bridge_logs_snapshot() -> BridgeLogSnapshot`：返回当前缓冲快照（`pid`、`revision`、`entries`、`dropped`、`early_hook`、`pre_hook_seeded`）。
+- `clear_bridge_logs()`：清空 `BridgeLogBuffer` 并推进 `revision`。
 
 ## 安装链路
 
@@ -120,7 +131,8 @@ app 已接线（W2/W3）：`Ui::watch_bridge` 每 2 秒通过 `Hub::poll_bridge`
 - 坏 token、proto.major 不符、第二连接 `duplicate_pid` / `busy`、第二宿主 `PortInUse`；
 - 握手失败进 `last_error`、成功后清空；
 - 半截帧、超大帧、超时、心跳丢失、断线重连；
-- 未知命令、默认权限拒绝、显式授权允许；运行中改权限对已连会话当场生效。
+- 未知命令、默认权限拒绝、显式授权允许；运行中改权限对已连会话当场生效；
+- `"logs.v1"` 能力握手、`logs.tail` 拉取早挂载历史、`evt: logs.batch` 实时推送与 `seq` 去重保序，以及旧版 `1.0` 客户端无 `"logs.v1"` 时的兼容握手。
 
 集成用例通过 `cargo test -p cuprum-core --test bridge_server` 运行，需要测试进程能绑定本机回环端口。
 

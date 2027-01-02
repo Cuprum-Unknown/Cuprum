@@ -13,6 +13,7 @@ pub const CUR: &str = "cur";
 pub const PROFILES: &str = "profiles";
 pub const LANGUAGES: &str = "languages";
 pub const MULTIPLAYER: &str = "multiplayer";
+pub const LOGS: &str = "logs";
 pub const SETTINGS: &str = "settings";
 pub const ABOUT: &str = "about";
 pub const LAUNCH: &str = "launch";
@@ -80,6 +81,10 @@ fn multiplayer(ui: &Ui) -> AnyElement {
     pages::multiplayer(ui).into_element()
 }
 
+fn logs(ui: &Ui) -> AnyElement {
+    pages::logs(ui).into_element()
+}
+
 fn settings(ui: &Ui) -> AnyElement {
     pages::settings(ui).into_element()
 }
@@ -88,7 +93,7 @@ fn about(ui: &Ui) -> AnyElement {
     pages::about(ui).into_element()
 }
 
-pub static NAV: [NavEntry; 9] = [
+pub static NAV: [NavEntry; 10] = [
     NavEntry {
         id: HOME,
         key: "nav.hub_home",
@@ -139,6 +144,13 @@ pub static NAV: [NavEntry; 9] = [
         kind: NavKind::Page(multiplayer),
     },
     NavEntry {
+        id: LOGS,
+        key: "nav.logs",
+        icon: icon_masks::LOGS_16,
+        section: NavSection::Tools,
+        kind: NavKind::Page(logs),
+    },
+    NavEntry {
         id: SETTINGS,
         key: "nav.settings",
         icon: icon_masks::SETTINGS_16,
@@ -161,6 +173,10 @@ pub static LAUNCH_ENTRY: NavEntry = NavEntry {
     section: NavSection::Footer,
     kind: NavKind::Action(launch),
 };
+
+pub fn visible_in_sidebar(entry: &NavEntry, developer_mode: bool) -> bool {
+    entry.id != LOGS || developer_mode
+}
 
 pub fn title(id: &str) -> String {
     match NAV.iter().find(|entry| entry.id == id) {

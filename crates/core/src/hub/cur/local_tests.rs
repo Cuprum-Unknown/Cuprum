@@ -697,3 +697,161 @@ fn cur_download_helpers_enforce_size_cancel_sanitization_and_tier1_client() {
         .is_ok()
     );
 }
+
+#[test]
+fn updates_deletes_and_switches_profile_with_no_plugin_unit_and_metapack_active() {
+    let (root, hub) = setup_hub("cur-no-plugin-unit-rebuild");
+    let cancel = AtomicBool::new(false);
+
+    let dll_v1 = root.join("Delight_230.dll");
+    fs::write(&dll_v1, b"MZ\x90\x00delight-2.3.0").unwrap();
+    let sha_v1 = sha256_hex(b"MZ\x90\x00delight-2.3.0");
+    let dll_recipe = root.join("delight.toml");
+    let write_dll_recipe = |version: &str, sha: &str| {
+        fs::write(
+            &dll_recipe,
+            format!(
+                r#"[package]
+id = "cur:local/alice/delight"
+version = "{version}"
+kind = "mod"
+name = "Grayplanet's Delight"
+upstream = "https://github.com/alice/delight"
+license = "MIT"
+[[sources]]
+id = "dll"
+kind = "file"
+filename = "GrayplanetsDelight.dll"
+sha256 = "{sha}"
+[sources.origin]
+type = "manual"
+page_url = "https://example.invalid/delight"
+filename_hint = "GrayplanetsDelight.dll"
+[[install]]
+from = "dll"
+target = "plugins"
+"#
+            ),
+        )
+        .unwrap();
+    };
+    write_dll_recipe("2.3.0", &sha_v1);
+    let plan = hub.preview_cur_local_recipe(&dll_recipe).unwrap();
+    hub.apply_cur_local_recipe(
+        &plan,
+        &BTreeMap::from([("dll".into(), dll_v1)]),
+        &mut |_| {},
+        &cancel,
+    )
+    .unwrap();
+
+    // Install a no_plugin_unit package (config-only) and a metapack.
+    let cfg_file = root.join("locale.cfg");
+    fs::write(&cfg_file, b"lang=zh-CN\n").unwrap();
+    let cfg_recipe = root.join("cfg.toml");
+    fs::write(
+        &cfg_recipe,
+        format!(
+            r#"[package]
+id = "cur:local/alice/zh-cfg"
+version = "1.0.0"
+kind = "assets"
+name = "ZH Config"
+upstream = "https://github.com/alice/zh-cfg"
+license = "MIT"
+[[sources]]
+id = "cfg"
+kind = "file"
+filename = "locale.cfg"
+sha256 = "{}"
+[sources.origin]
+type = "manual"
+page_url = "https://example.invalid/cfg"
+filename_hint = "locale.cfg"
+[[install]]
+from = "cfg"
+target = "config"
+"#,
+            sha256_hex(b"lang=zh-CN\n")
+        ),
+    )
+    .unwrap();
+    let cfg_plan = hub.preview_cur_local_recipe(&cfg_recipe).unwrap();
+    hub.apply_cur_local_recipe(
+        &cfg_plan,
+        &BTreeMap::from([("cfg".into(), cfg_file)]),
+        &mut |_| {},
+        &cancel,
+    )
+    .unwrap();
+
+    let meta_recipe = root.join("meta.toml");
+    fs::write(
+        &meta_recipe,
+        r#"[package]
+id = "cur:local/alice/pack"
+version = "1.0.0"
+kind = "metapack"
+name = "Pack"
+upstream = "https://github.com/alice/pack"
+license = "MIT"
+[relations]
+depends = ["cur:local/alice/zh-cfg>=1.0.0"]
+"#,
+    )
+    .unwrap();
+    let meta_plan = hub.preview_cur_local_recipe(&meta_recipe).unwrap();
+    hub.apply_cur_local_recipe(&meta_plan, &BTreeMap::new(), &mut |_| {}, &cancel)
+        .unwrap();
+
+    // Update the plugin mod while both no_plugin_unit and metapack are active.
+    let before_plugins = active_plugins_dir(&hub);
+    let dll_v2 = root.join("Delight_240.dll");
+    fs::write(&dll_v2, b"MZ\x90\x00delight-2.4.0").unwrap();
+    write_dll_recipe("2.4.0", &sha256_hex(b"MZ\x90\x00delight-2.4.0"));
+    let up_plan = hub.preview_cur_local_recipe(&dll_recipe).unwrap();
+    hub.apply_cur_local_recipe(
+        &up_plan,
+        &BTreeMap::from([("dll".into(), dll_v2)]),
+        &mut |_| {},
+        &cancel,
+    )
+    .unwrap();
+    let after_plugins = active_plugins_dir(&hub);
+    assert_ne!(before_plugins, after_plugins);
+    let (_, profile) = hub.active_runtime(true).unwrap().unwrap();
+    assert_eq!(
+        profile
+            .entries
+            .iter()
+            .find(|e| e.source.as_deref() == Some("cur:local/alice/delight"))
+            .unwrap()
+            .version,
+        "2.4.0"
+    );
+
+    // Switching away from and back to a profile with no_plugin_unit + metapack must not fail.
+    hub.save_desktop_profile("Empty", false, false).unwrap();
+    let ops = hub.plan_profile("Empty").unwrap();
+    hub.apply_confirmed_profile("Empty", &ops).unwrap();
+    let ops_back = hub.plan_profile("Default").unwrap();
+    hub.apply_confirmed_profile("Default", &ops_back).unwrap();
+
+    // Deleting the plugin mod while no_plugin_unit + metapack are active must succeed.
+    let installed = hub
+        .scan_mods()
+        .unwrap()
+        .into_iter()
+        .find(|m| {
+            m.source_path.file_name().and_then(|n| n.to_str()) == Some("GrayplanetsDelight.dll")
+        })
+        .unwrap();
+    assert_eq!(hub.delete_mod(&installed).unwrap(), 1);
+    assert!(
+        !active_plugins_dir(&hub)
+            .join("GrayplanetsDelight.dll")
+            .exists()
+    );
+
+    fs::remove_dir_all(root).unwrap();
+}

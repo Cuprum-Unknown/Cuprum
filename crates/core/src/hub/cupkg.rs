@@ -92,6 +92,14 @@ impl CupkgPlan {
             .map(|entry| entry.mod_id.as_str())
     }
 
+    pub fn dev_mod_count(&self) -> usize {
+        if matches!(self.request, Request::Export { .. }) {
+            self.target.dev_mods.len()
+        } else {
+            0
+        }
+    }
+
     fn item(&mut self, entry: &Locked) {
         let label = match &entry.kind {
             crate::profiles::cupkg::PackageKind::Metapack => "metapack".into(),
@@ -460,7 +468,9 @@ impl Hub {
                 plan.item(lock);
                 if matches!(lock.kind, crate::profiles::cupkg::PackageKind::Metapack) {
                     if payloads.contains_key(&i) {
-                        return Err(HubError::Plan("Metapack cannot carry embedded files".into()));
+                        return Err(HubError::Plan(
+                            "Metapack cannot carry embedded files".into(),
+                        ));
                     }
                     let id = crate::cur::store_id(&lock.source);
                     if !ids.insert(id.to_lowercase()) {

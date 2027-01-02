@@ -4,7 +4,7 @@
 
 ### A. 应用外壳与导航
 
-- **A1 (P0)** 左侧栏由 `shell/nav.rs` 的 `NAV` 表驱动，采用扁平分组布局（无折叠父节点与树状连线）：顶部 Hub Home（默认页），`MODS` 分组（已安装 / 模组浏览 / CUR / 模组档案），`TOOLS` 分组（游戏翻译 / 多人游戏），底部沉底低频项（设置 / 关于 / 收起侧栏），最底端为启动坞。窗口逻辑宽度低于 440px 时自动收起为 44px 图标栏，拉宽回阈值以上时自动恢复；用户手动切换始终优先，不会在同区间缩放时被覆盖。切页与栏宽切换均为 0ms 瞬切。页面身份是稳定 id，不依赖索引；窗口最底端提供紧凑终端状态条。每次切页重建页面实例（读最新设置，等价于“切页即刷新”）。
+- **A1 (P0)** 左侧栏由 `shell/nav.rs` 的 `NAV` 表驱动，采用扁平分组布局（无折叠父节点与树状连线）：顶部 Hub Home（默认页），`MODS` 分组（已安装 / 模组浏览 / CUR / 模组档案），`TOOLS` 分组（游戏翻译 / 多人游戏；仅当开启「开发者模式」时额外显示「BepInEx 日志」入口，关闭开发者模式时若当前停留在该页则自动切回主页），底部沉底低频项（设置 / 关于 / 收起侧栏），最底端为启动坞。已安装页顶部通过分段 Tab 分离「模组 / 开发者模组（仅开发者模式显示）/ 组件（含 `CuprumBridge` 联机组件）」。窗口逻辑宽度低于 440px 时自动收起为 44px 图标栏，拉宽回阈值以上时自动恢复；用户手动切换始终优先，不会在同区间缩放时被覆盖。切页与栏宽切换均为 0ms 瞬切。页面身份是稳定 id，不依赖索引；窗口最底端提供紧凑终端状态条。每次切页重建页面实例（读最新设置，等价于“切页即刷新”）。
 - **A2 (P0)** 标题栏：无系统边框，自绘 40px HUD 条——左侧品牌块、CUPRUM 与版本，中间留出拖窗区域，右侧任务、最小化/最大化/关闭；空白区可拖动窗口，按钮区不拖动。启动游戏在侧栏页脚，反馈问题在 About 页。
 - **A3 (P0)** 底部状态栏：单一 status 文本，由各页面与外壳写入（“Game folder detected.”、“Asked Steam to launch Casualties Unknown.”、“Could not launch: …” 等）。
 - **A4 (P1)** 侧栏底部显示 `v{version}`；3 秒内点击 5 次打开开发者控制台（Debug 页/窗口）。这是隐藏入口，不走设置。
@@ -13,7 +13,7 @@
 - **A7 (P0)** 全局缩放：1x/2x/3x（默认 2x）整数倍，作用到整个窗口（继承），启动时应用、改设置即时应用；不提供任意字号。
 - **A8 (P1)** 启动流程：读设置 → 应用界面缩放（1x/2x/3x）→ 装载缓存公告并渲染 → 公告过期则后台刷新 → 启动下载监视器 → 游戏路径为空则自动检测（≤20s，失败弹检测对话框可跳设置）；首次启动由设置向导承接（A10），向导打开时跳过本次自动检测；向导跳过或完成后仍为空则不再自动检测，可在设置页手动检测。
 - **A9 (P1)** 单实例行为：当前实现无单实例锁（不实现也可），但下载监视器必须只跑一份。
-- **A10 (P1)** 设置向导：首次启动时（`setupCompleted` 为 false）先显示居中 64×64 清晰应用图标、简介和设置入口。进入后底部显示可点击的六步点线进度条，当前步骤高亮。向前跳转沿用当前页的保存与校验，向后跳转保留草稿，跳过的步骤不自动执行。仅在安装 BepInEx 或创建并启用档案时暂时锁定导航。欢迎页和向导均保留窗口拖动、最小化、最大化和关闭按钮。向导共六步，依次设置外观（语言与缩放）、游戏目录（首次进入为空时自动尝试检测，浏览后即时保存并提示未检测到可执行文件）、检查并可直接安装/修复 BepInEx、初始化模组档案、设置内容库目录（可选），最后显示汇总。已有活动档案时显示名称；否则预览游戏路径和新档案名，确认后创建并启用空档案。默认名为 `Default`，重名时依次尝试 `Default 2`、`Default 3`。原档案、插件和配置留在原处。缺少游戏目录或兼容的 BepInEx 时提示前置步骤，可直接返回 BepInEx 步骤或跳至设置页。退出向导和完成都会保存完成标记，设置页可随时重开，模组档案页也提供直接入口。
+- **A10 (P1)** 设置向导：首次启动时（`setupCompleted` 为 false）先显示居中 64×64 清晰应用图标、简介和设置入口。进入后底部显示可点击的六步点线进度条，当前步骤高亮。向前跳转沿用当前页的保存与校验，向后跳转保留草稿，跳过的步骤不自动执行。仅在安装 BepInEx 或创建并启用档案时暂时锁定导航。欢迎页和向导均保留窗口拖动、最小化、最大化和关闭按钮。向导共六步，依次设置外观（语言与缩放）、游戏目录（首次进入为空时自动尝试检测，浏览后即时保存并提示未检测到可执行文件）、检查并可直接安装/修复 BepInEx、初始化模组档案、设置内容库目录（可选），最后显示汇总。已有活动档案时显示名称；否则预览游戏路径和新档案名，默认名为 `Default`，重名时依次尝试 `Default 2`、`Default 3`。若第 4 步检测到原生 `BepInEx/plugins` 非空，展示醒目提示卡说明隔离运行目录机制，并提供「导入现有模组并创建档案」（进入只读迁移预览，支持分层 TS/CUR 识别与可选复制 `BepInEx/config`）与「仅创建空档案」两个入口；原档案、插件和配置始终留在原处不作改动。缺少游戏目录或兼容的 BepInEx 时提示前置步骤，可直接返回 BepInEx 步骤或跳至设置页。退出向导和完成都会保存完成标记，设置页可随时重开，模组档案页也提供直接入口。
 - **A11 (P1)** 关于页展示产品名与版本，以及项目源码、反馈问题和许可证全文的 HTTPS 外链。外链经 Hub 交给系统浏览器打开。页面注明项目为非官方，与 Nexus Mods、游戏开发者无隶属关系。点击「回声洞」后，按界面语言从奥桑小故事、中文梗、英文梗和 Cuprum 自己的梗中加权抽取一条。英文界面提高英文梗权重、降低中文梗权重。有多条可抽时避开上一条。回声区域按界面语言单独注明社区梗来源、开发者立场及侵权反馈入口。 [关于页](../app/pages/about/overview.md)
 - **A12 (P0)** 任务中心：标题栏任务按钮显示非零待处理数，点击打开独立滚动的侧抽屉，可用鼠标或键盘调宽。按需处理、进行中、本次失败排列。EasyTier 下载、档案设置和 Thunderstore 安装的一次失败对应一张可从页面或提示打开的卡片，日志与卡片共用事件编号。复制按钮提供可公开摘要，技术详情可展开。事务预览将实际变更与已通过的依赖检查分开，后者默认折叠。Thunderstore 求解阻塞卡显示版本要求和冲突点，并按原因提供查找兼容版本、刷新目录或重新检查方案的入口。关闭游戏后解除游戏运行中造成的阻塞，应用仍需用户确认。
 - **A13 (P0)** 批量操作：本地页的选择按部署路径保存，见 [E8](mods.md#e-本地模组管理)，支持批量启用、禁用与移除。个人 Nexus API 直连与批量直连队列因不满足 Nexus API 可接受使用政策已移除；Nexus 更新改为打开普通浏览器下载页（`?tab=files`），Thunderstore 走联合事务更新。
@@ -71,9 +71,9 @@
 - **P2 (P1) Appearance**：界面缩放三档（1x / 2x / 3x，默认 2x，改后即时生效）；主题选中后当前视图立即换色，并在下次启动时恢复选择。界面语言支持跟随系统、简体中文、英语和日语。切换后，语言提示、凭据状态及目录缺省文案使用切换后的语言。下次启动时，首条提示也使用已选语言。
 - **P3 (P1) GitHub 账号与 Gist 云备份**：采用 GitHub OAuth Device Flow（仅 `gist` 权限），支持私密 Gist 备份、列出、恢复（走 `.cupkg` 预览确认）与删除档案。个人 Nexus API Key 已移除。
 - **GitHub 下载** 在「服务与凭据」中启用或关闭 GH-Proxy 加速。默认关闭，保存成功后新任务生效，无需令牌。启用后对[带 SHA-256 的公开 Release 资产和公开 `raw.githubusercontent.com` 资源](../core/network/overview.md)优先经 `gh-proxy.org` 请求，在连接失败、超时、HTTP 429 或 5xx 时回退直连。
-- **P4 (P1) Extras**：Enable easter eggs（“下次启动生效”）。
+- **P4 (P1) Extras**：Enable easter eggs（“下次启动生效”）；**开发者模式**（`developerMode`，默认关闭，即时生效；开启后在已安装页显示「开发者模组」Tab 并在侧栏 `TOOLS` 分组显示「BepInEx 日志」实时日志页，关闭时自动退出日志页与开发者模组 Tab 且不删除已有 `DevMods` 文件）。
 - **P5 (P1) Diagnostics**：说明文字、Copy report、Open logs folder。
-- **P6 (P0)** 设置模型字段：`gamePath`、`backupPath`（`"Backups"`）、`storePath`、`uiScale`（`2`）、`language`（`"system"`，跟随设备或 BCP 47 语言标签）、`theme`（`"console"`）、`homeCodeRain`（`true`）、`dashboardListView`、`dashboardShowAdultMods`、`githubProxyFallback`（`false`）、`ignoredDependencyNames[]`、`homeOrder[]`、`setupCompleted`（`false`，向导完成或跳过时置 `true`）、`bridge`、`curSources[]`。旧字段（`downloadPath`、`protectedFilesPath`、`disableAutoDeleteImportedParentFiles`、`highContrastMode`、`easterEggs*`、`localModsShareColumn*`、`textSize`、四个颜色、`activeUiPreset`、`animatedRgbEnabled`、`customUiPresets`、`themeColoursInitialized`、`rebrandThemeInitialized`、缓存兼容性字段）读取时忽略、保存时丢弃。
+- **P6 (P0)** 设置模型字段：`gamePath`、`backupPath`（`"Backups"`）、`storePath`、`uiScale`（`2`）、`language`（`"system"`，跟随设备或 BCP 47 语言标签）、`theme`（`"console"`）、`homeCodeRain`（`true`）、`dashboardListView`、`dashboardShowAdultMods`、`githubProxyFallback`（`false`）、`developerMode`（`false`）、`ignoredDependencyNames[]`、`homeOrder[]`、`setupCompleted`（`false`，向导完成或跳过时置 `true`）、`bridge`、`curSources[]`。旧字段（`downloadPath`、`protectedFilesPath`、`disableAutoDeleteImportedParentFiles`、`highContrastMode`、`easterEggs*`、`localModsShareColumn*`、`textSize`、四个颜色、`activeUiPreset`、`animatedRgbEnabled`、`customUiPresets`、`themeColoursInitialized`、`rebrandThemeInitialized`、缓存兼容性字段）读取时忽略、保存时丢弃。
 - **P7 (P0)** 容错：JSON 解析失败不覆盖原文件，本次用默认值；数值越界夹紧（界面缩放 1–3、缩放档位非法则回落 2x）。
 - **P8 (P1)** 写入用缩进 JSON，便于用户手改。
 - **P9 (P1)** 设置页顶部固定「重新运行设置向导 / Run setup again / セットアップを再実行」按钮，始终可见；点击重开向导，不弹确认、不清已保存的设置，向导内每步仍即时保存。

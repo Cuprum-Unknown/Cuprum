@@ -48,12 +48,12 @@ token 不再是运行时生成的文件内容：Rust 与 C# 两端各有一个�
 | 字段 | 含义 |
 |---|---|
 | `token` | 固定共享常量，常量时间比较；不符即拒 |
-| `proto` | `{major, minor}`；`major` 不等即拒 |
-| `caps` | 客户端能理解的扩展方法名列表 |
+| `proto` | `{major, minor}`；当前协议版本为 `1.1`（向后兼容 `1.0`）；`major` 不等即拒 |
+| `caps` | 客户端声明的扩展能力列表（上限 64 项、每项 ≤ 128 字符），如 `"logs.v1"` |
 | `game` | `{pid, unity_version, bepinex_version}` |
 | `mods` | `[{guid, version}]`，进程内已加载的模组 |
 
-`host → guest: hello.ok`：`res` 的 `result` 为 `{host_version, caps, commands, perms}`（`ok:true`）。
+`host → guest: hello.ok`：`res` 的 `result` 为 `{host_version, caps, commands, perms}`（`ok:true`）。宿主在 `caps` 中返回已支持的能力列表（当前为 `["logs.v1"]`）；双方均声明 `"logs.v1"` 时启用实时日志通道，旧版 `1.0` 客户端省略或不含该能力时正常握手兼容。
 
 `commands` 是宿主已知的命令表，`perms` 是每条命令当下的授权（`granted` / `denied` / `ask`）。授权不在握手里改，只能由用户在 cuprum 里改，改完用 `evt: perms.changed` 通知。
 
@@ -63,14 +63,15 @@ token 不再是运行时生成的文件内容：Rust 与 C# 两端各有一个�
 
 `ping` 是 `req`，对端用 `res` 回；双向各发，10 秒一次；连续 3 次未回则断开重连。
 
-### 5.3 状态上报
+### 5.3 状态上报与日志推送
 
 | 方法 | 方向 | 内容 |
 |---|---|---|
 | `game.state` | guest → host | `{screen: menu\|loading\|in_world, session?: {...}}` |
 | `mods.loaded` | guest → host | 已加载模组与加载时间，用于显示“这个模组真的起来了” |
+| `logs.batch` | guest → host | `{entries: LogEntry[], dropped: integer}`，批量实时日志（单批 ≤ 64 条，需协商 `"logs.v1"`） |
 
-MVP 尚未实现这两个上报，宿主收到未知 `evt` 忽略。
+`game.state` 与 `mods.loaded` 尚未实现，宿主收到未知 `evt` 忽略。`logs.batch` 已在协议 `1.1` 中落地，宿主直接解析并写入固定容量的日志环形缓冲（见 6.3）。
 
 ### 5.4 命令
 
@@ -108,6 +109,7 @@ MVP 尚未实现这两个上报，宿主收到未知 `evt` 忽略。
 | `skin.current` / `skin.list` | read | 当前皮肤与可选项 |
 | `skin.apply` | control | 热切换 |
 | `skin.reload` | control | 重新扫描 CustomSprites |
+| `logs.tail` | read | 拉取早挂载与未消费的 BepInEx 日志缓冲（需协商 `"logs.v1"`） |
 
 参数校验用 JSON Schema 子集：`type`（`string`/`integer`/`boolean`/`object`）、`required`、`enum`、`minimum`/`maximum`、`maxLength`。两端各校验一次：宿主不信客户端，客户端也不信宿主。
 
@@ -160,6 +162,25 @@ MVP 尚未实现这两个上报，宿主收到未知 `evt` 忽略。
 
 CT 的失败原因只有本地化的 `multiplayerStatusMessage`。插件把它压成一行、截断后拼进 message，只作可读线索；判错不看这个字符串，也永不按它分支。
 
+### 6.3 `logs.tail` 与 `evt: logs.batch`（`"logs.v1"`）
+
+双方在 `hello` / `hello.ok` 均声明 `"logs.v1"` 时启用实时 BepInEx 日志通道。
+
+- **`logs.tail`（`Policy::Read`，默认允许）**
+  - `params`：`{ after_seq?: integer, limit?: integer }`。`after_seq` 省略时视为 `0`；`limit` 上限 `2000`。
+  - `result`：`{ entries: LogEntry[], dropped: integer, early_hook: bool, pre_hook_seeded: bool }`。`early_hook` 表示游戏侧早挂载监听器已就绪，`pre_hook_seeded` 表示已只读回填挂载前的前置启动日志。
+- **`evt: logs.batch`（`guest → host`）**
+  - `params`：`{ entries: LogEntry[], dropped: integer }`。单批上限 `64` 条（远小于 1 MiB 帧上限），超限部分由宿主截断丢弃。
+- **`LogEntry` 字段白名单与长度上限**：
+
+| 字段 | 类型 | 约束 |
+|---|---|---|
+| `seq` | integer (`u64`) | 游戏进程内单调递增序号；宿主按 `seq` 严格去重并保序合并 `logs.tail` 与 `logs.batch` |
+| `ts_ms` | integer (`u64`) | 毫秒时间戳 |
+| `level` | string | 白名单 `fatal` \| `error` \| `warning` \| `message` \| `info` \| `debug`；未知值由宿主归一为 `info` |
+| `source` | string | 上限 `128` 字符（UTF-8 安全截断） |
+| `message` | string | 上限 `4096` 字符（UTF-8 安全截断） |
+
 ## 7. 权限
 
 | 档 | 默认 | 执行条件 |
@@ -177,13 +198,14 @@ CT 的失败原因只有本地化的 `multiplayerStatusMessage`。插件把它�
 
 - 只监听 `127.0.0.1:41297`；不监听 `0.0.0.0`，不做局域网发现。
 - token 是两端共享常量，只防误连，不承担认证；新增桥字段仍以本文件为白名单。
-- 游戏侧发来的一切按不可信输入处理：帧上限、字段长度、id 白名单、数值范围。
+- 游戏侧发来的一切按不可信输入处理：帧上限、字段长度、id 白名单、数值范围。其中 `hello.caps` 上限 64 项 × 128 字符，`logs.batch` 单批 ≤ 64 条、`logs.tail` 单次 ≤ 2000 条，`LogEntry` 仅接受 `seq` / `ts_ms` / `level` 白名单 / `source`（≤ 128 字符）/ `message`（≤ 4096 字符），宿主与客户端均使用固定容量环形缓冲防内存膨胀。
 - 凭据（Nexus key、GitHub token）永不进入桥；桥上字段以本文件为白名单，新增字段要过一遍这里。
 - 宿主不得把桥当作文件系统或进程控制通道：不做任意路径读写、不做进程注入、不做通用 RPC。
 - 客户端不得在桥上执行宿主给的路径或代码；handler 只做它自己声明过的事。
 
 ## 9. 版本
 
+- 当前协议版本：`1.1`（在 `1.0` 基础上新增 `"logs.v1"` 能力协商、`logs.tail` 命令与 `evt: logs.batch` 实时日志推送，完全向后兼容 `1.0`）。
 - `proto.major` 变更 = 破坏性，两端都拒连并给出可读原因。
 - `proto.minor` 变更 = 只增字段，旧端忽略。
 - 命令表只增不删；删命令等同破坏性变更。

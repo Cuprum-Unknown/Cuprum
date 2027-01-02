@@ -3,10 +3,12 @@
 mod bepinex;
 mod bridge;
 mod bridge_install;
+mod bridge_logs;
 mod covers;
 mod cupkg;
 mod cur;
 mod delete;
+mod dev_mods;
 mod github;
 mod install;
 mod local_import;

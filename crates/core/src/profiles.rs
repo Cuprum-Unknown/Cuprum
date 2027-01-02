@@ -32,6 +32,17 @@ pub struct Profile {
     pub config_overrides: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub accepted_mismatches: BTreeSet<DependencyException>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dev_mods: Vec<DevModEntry>,
+}
+
+/// An isolated developer mod entry managed outside the Store and Resolvo solver.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DevModEntry {
+    pub name: String,
+    pub enabled: bool,
+    pub directory: bool,
 }
 
 /// A direct package requirement, independent of the requesting release and its ancestors.
@@ -94,6 +105,7 @@ impl Default for Profile {
             entries: Vec::new(),
             config_overrides: Vec::new(),
             accepted_mismatches: BTreeSet::new(),
+            dev_mods: Vec::new(),
         }
     }
 }

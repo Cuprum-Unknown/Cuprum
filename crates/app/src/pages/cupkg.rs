@@ -269,6 +269,15 @@ fn summary(ui: &Ui, plan: &CupkgPlan, export: bool) -> View {
             &z,
         ));
     }
+    let dev_count = plan.dev_mod_count();
+    if export && dev_count > 0 {
+        body = body.child(pix(
+            move || t!("cupkg.dev_mods_excluded", count = dev_count),
+            12.0,
+            WARN,
+            &z,
+        ));
+    }
     if !plan.blockers.is_empty() {
         let reasons = plan.blockers.join("\n");
         body = body.child(

@@ -1,7 +1,12 @@
 //! Saved deployment profiles, single-row toolbar, inline create drawer, and compact Gist backups.
 
 mod confirm;
-use confirm::{apply_confirm_block, create_confirm_block, remove_confirm_block, rename_block};
+mod migration;
+use confirm::{
+    RestoreNativeState, apply_confirm_block, create_confirm_block, open_restore_native,
+    remove_confirm_block, rename_block, restore_native_block,
+};
+use migration::MigrationState;
 
 use super::cupkg;
 use crate::app_state::{CupkgSource, ProfileRow, Ui};
@@ -12,14 +17,25 @@ use crate::components::{
 use crate::palette::*;
 use crate::shell::{icon_masks, nav};
 use cuprum_core::github_gist::GistBackupEntry;
+use nsh_base::tooltip;
 use nsh_core::prelude::*;
 
 pub fn profiles(ui: &Ui) -> impl IntoElement {
     let z = ui.zoom;
     let create_open = signal(false);
+    let migration_state = MigrationState::new();
+    let restore_state = RestoreNativeState::new();
+    let request_ui = ui.clone();
+    effect(move || {
+        if request_ui.native_migration_requested.get() {
+            request_ui.native_migration_requested.set(false);
+            migration::open(&request_ui, migration_state);
+        }
+    });
     let list_ui = ui.clone();
     let gist_ui = ui.clone();
     let pack_ui = ui.clone();
+    let migration_ui = ui.clone();
     let pack = ui.profiles.cupkg;
     view().flex_col().flex_1().gap(scaled(&z, 12.0)).child(
         when(
@@ -27,16 +43,35 @@ pub fn profiles(ui: &Ui) -> impl IntoElement {
             move || cupkg::draft_panel(&pack_ui),
         )
         .otherwise(move || {
-            view()
-                .flex_col()
-                .gap(scaled(&z, 14.0))
-                .child(profile_section(&list_ui, create_open))
-                .child(gist_section(&gist_ui))
+            let list_ui = list_ui.clone();
+            let gist_ui = gist_ui.clone();
+            let migration_ui = migration_ui.clone();
+            when(
+                move || migration_state.is_open(),
+                move || migration::panel_view(&migration_ui, migration_state),
+            )
+            .otherwise(move || {
+                view()
+                    .flex_col()
+                    .gap(scaled(&z, 14.0))
+                    .child(profile_section(
+                        &list_ui,
+                        create_open,
+                        migration_state,
+                        restore_state,
+                    ))
+                    .child(gist_section(&gist_ui))
+            })
         }),
     )
 }
 
-fn profile_section(ui: &Ui, create_open: Signal<bool>) -> View {
+fn profile_section(
+    ui: &Ui,
+    create_open: Signal<bool>,
+    migration_state: MigrationState,
+    restore_state: RestoreNativeState,
+) -> View {
     let z = ui.zoom;
     let rows = ui.profiles.rows;
     let list_ui = ui.clone();
@@ -45,14 +80,19 @@ fn profile_section(ui: &Ui, create_open: Signal<bool>) -> View {
     let error_watch = ui.clone();
     let error_ui = ui.clone();
     let create_ui = ui.clone();
+    let restore_ui = ui.clone();
 
     view()
         .flex_col()
         .gap(scaled(&z, 10.0))
-        .child(top_toolbar(ui, create_open))
+        .child(top_toolbar(ui, create_open, migration_state, restore_state))
         .child(when(
             move || create_open.get(),
             move || inline_create_bar(&create_ui, create_open),
+        ))
+        .child(when(
+            move || restore_state.is_open(),
+            move || restore_native_block(&restore_ui, restore_state),
         ))
         .child(when(
             move || {
@@ -107,14 +147,18 @@ fn profile_section(ui: &Ui, create_open: Signal<bool>) -> View {
         )))
 }
 
-fn top_toolbar(ui: &Ui, create_open: Signal<bool>) -> View {
+fn top_toolbar(
+    ui: &Ui,
+    create_open: Signal<bool>,
+    migration_state: MigrationState,
+    restore_state: RestoreNativeState,
+) -> View {
     let z = ui.zoom;
     let rows = ui.profiles.rows;
     let import_ui = ui.clone();
     let index_ui = ui.clone();
     let refresh_ui = ui.clone();
-    let gc_ui = ui.clone();
-    let rollback_ui = ui.clone();
+    let menu_ui = ui.clone();
 
     wrap_row(&z, 8.0)
         .justify_between()
@@ -161,13 +205,27 @@ fn top_toolbar(ui: &Ui, create_open: Signal<bool>) -> View {
                     true,
                     move || refresh_ui.profiles_refresh(),
                 ))
-                .child(maintenance_menu(&z, gc_ui, rollback_ui)),
+                .child(maintenance_menu(
+                    &z,
+                    menu_ui,
+                    migration_state,
+                    restore_state,
+                )),
         )
 }
 
-fn maintenance_menu(z: &Signal<u8>, gc_ui: Ui, rollback_ui: Ui) -> impl IntoElement {
+fn maintenance_menu(
+    z: &Signal<u8>,
+    ui: Ui,
+    migration_state: MigrationState,
+    restore_state: RestoreNativeState,
+) -> impl IntoElement {
     let z = *z;
-    let can_rollback = cfg!(any(target_os = "linux", windows));
+    let can_desktop = cfg!(any(target_os = "linux", windows));
+    let import_ui = ui.clone();
+    let restore_ui = ui.clone();
+    let gc_ui = ui.clone();
+    let rollback_ui = ui;
     action_menu(&z, move || t!("profiles.maintenance"))
         .trigger(
             view()
@@ -193,21 +251,51 @@ fn maintenance_menu(z: &Signal<u8>, gc_ui: Ui, rollback_ui: Ui) -> impl IntoElem
         )
         .child(
             action_menu_item(&z)
+                .disabled(!can_desktop)
+                .on_select(move || {
+                    if can_desktop {
+                        migration::open(&import_ui, migration_state);
+                    }
+                })
+                .child(pix(
+                    move || t!("profiles.maintenance_import_native"),
+                    11.0,
+                    if can_desktop { TEXT } else { TEXT_DIM },
+                    &z,
+                )),
+        )
+        .child(
+            action_menu_item(&z)
+                .disabled(!can_desktop)
+                .on_select(move || {
+                    if can_desktop {
+                        open_restore_native(&restore_ui, restore_state);
+                    }
+                })
+                .child(pix(
+                    move || t!("profiles.maintenance_restore_native"),
+                    11.0,
+                    if can_desktop { WARN } else { TEXT_DIM },
+                    &z,
+                )),
+        )
+        .child(
+            action_menu_item(&z)
                 .on_select(move || gc_ui.preview_store_gc())
                 .child(pix(move || t!("remote.gc_preview"), 11.0, TEXT, &z)),
         )
         .child(
             action_menu_item(&z)
-                .disabled(!can_rollback)
+                .disabled(!can_desktop)
                 .on_select(move || {
-                    if can_rollback {
+                    if can_desktop {
                         rollback_ui.preview_joint_rollback();
                     }
                 })
                 .child(pix(
                     move || t!("remote.joint_rollback_preview"),
                     11.0,
-                    if can_rollback { DANGER } else { TEXT_DIM },
+                    if can_desktop { DANGER } else { TEXT_DIM },
                     &z,
                 )),
         )
@@ -428,6 +516,19 @@ fn profile_row(ui: &Ui, row: &ProfileRow) -> View {
                             },
                         )
                     })
+                    .child(when(
+                        move || active,
+                        move || {
+                            view()
+                                .child(button(&z, move || t!("common.delete"), false, || {}))
+                                .tooltip(tooltip().child(pix(
+                                    move || t!("profiles.delete_active_tooltip"),
+                                    11.0,
+                                    TEXT,
+                                    &z,
+                                )))
+                        },
+                    ))
                     .child(overflow_menu),
             ),
     )

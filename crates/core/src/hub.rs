@@ -26,6 +26,7 @@ use crate::sources::{self, SourceCache, SourceManifest};
 use crate::steam;
 use crate::store::Store;
 
+use crate::bridge::logs::BridgeLogBuffer;
 use crate::bridge::server::BridgeServer;
 
 mod bepinex;
@@ -38,6 +39,8 @@ mod cur;
 pub use cupkg::{CupkgItem, CupkgPlan, CupkgTranslation};
 mod delete_mod;
 pub use delete_mod::DeleteDrift;
+mod dev_mods;
+pub use dev_mods::DevModItem;
 mod deployment_transaction;
 mod store_gc;
 pub use store_gc::{StoreGcCandidate, StoreGcPlan};
@@ -50,14 +53,22 @@ pub use localization::{LanguageInfo, Localization, LocalizationPlan, Localizatio
 mod local_mods;
 pub use local_mods::{LocalModSnapshot, LocalTarget};
 mod multiplayer;
+mod native_migration;
+pub use native_migration::{
+    MigrationAction, MigrationIdentityMatch, MigrationRemoteTarget, NativeConfigSummary,
+    NativeMigrationChoice, NativeMigrationItem, NativeMigrationPlan, NativeMigrationRequest,
+    NativeMigrationResult,
+};
 mod nexus;
 mod package_plan;
 mod profile_catalog;
+pub use profile_catalog::NativeRestorePlan;
 mod profile_deployment;
 #[cfg(all(test, any(windows, target_os = "linux")))]
 mod runtime_tests;
 mod thunderstore;
 mod toggle;
+pub use crate::profiles::catalog::{NativeRestoreMode, NativeRestoreReport};
 pub use bepinex::BepInExInstall;
 pub use bridge_host::{BridgeInstallStatus, BridgeSnapshot, HubEvent};
 pub use catalogues::{FetchedMetadata, MetadataRefresh};
@@ -110,6 +121,7 @@ pub struct Hub {
     tunnel_failure: Option<String>,
     port_watch: PortWatch,
     bridge: Option<BridgeServer>,
+    bridge_logs: Arc<Mutex<BridgeLogBuffer>>,
     bridge_seen_game: bool,
 }
 
@@ -191,6 +203,7 @@ impl Hub {
             tunnel_failure: None,
             port_watch: PortWatch::new(),
             bridge: None,
+            bridge_logs: Arc::new(Mutex::new(BridgeLogBuffer::default())),
             bridge_seen_game: false,
         };
         if let Err(error) = hub.recover_joint_transaction() {
@@ -220,6 +233,7 @@ impl Hub {
                 tunnel_failure: None,
                 port_watch: PortWatch::new(),
                 bridge: None,
+                bridge_logs: Arc::clone(&self.bridge_logs),
                 bridge_seen_game: false,
             },
         }

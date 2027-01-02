@@ -59,12 +59,24 @@ fn rail_width(folded: bool) -> f32 {
     if folded { NARROW_RAIL } else { WIDE_RAIL }
 }
 
+fn sidebar_order(developer_mode: bool) -> Vec<String> {
+    let mut order: Vec<String> = nav::NAV
+        .iter()
+        .filter(|entry| nav::visible_in_sidebar(entry, developer_mode))
+        .map(|entry| entry.id.to_owned())
+        .collect();
+    order.push("fold".to_owned());
+    order.push(nav::LAUNCH.to_owned());
+    order
+}
+
 pub fn sidebar(ui: &Ui, window_width: Signal<f32>) -> impl IntoElement {
     let z = ui.zoom;
     let keyboard = Keyboard::get();
     let area = element_ref();
     keyboard.track_area(area, Area::Sidebar);
     let persisted = ui.nav_collapsed;
+    let dev_mode = ui.developer_mode;
     let auto_fold = stored((AutoFold::default(), persisted.get_untracked()));
     let collapsed = linked_signal(move || {
         let width = window_width.get();
@@ -77,10 +89,9 @@ pub fn sidebar(ui: &Ui, window_width: Signal<f32>) -> impl IntoElement {
         })
     });
     effect(move || {
-        let mut order: Vec<String> = nav::NAV.iter().map(|entry| entry.id.to_owned()).collect();
-        order.push("fold".to_owned());
-        order.push(nav::LAUNCH.to_owned());
-        keyboard.sidebar.set_order(order, false);
+        keyboard
+            .sidebar
+            .set_order(sidebar_order(dev_mode.get()), false);
     });
     let wide = ui.clone();
     let narrow = ui.clone();
@@ -147,7 +158,21 @@ fn rail(
             }
             previous_section = Some(entry.section);
         }
-        if narrow {
+        if entry.id == nav::LOGS {
+            let dev_mode = ui.developer_mode;
+            let row_ui = ui.clone();
+            if narrow {
+                main_list = main_list.child(when(
+                    move || dev_mode.get(),
+                    move || icon_row(row_ui.clone(), entry),
+                ));
+            } else {
+                main_list = main_list.child(when(
+                    move || dev_mode.get(),
+                    move || nav_row(row_ui.clone(), entry),
+                ));
+            }
+        } else if narrow {
             main_list = main_list.child(icon_row(ui.clone(), entry));
         } else {
             main_list = main_list.child(nav_row(ui.clone(), entry));
@@ -535,5 +560,15 @@ mod tests {
             fold.sync(315.5, collapsed),
             Some(FoldUpdate { collapsed: true })
         );
+    }
+
+    #[test]
+    fn dev_mode_gates_logs_sidebar_entry() {
+        let normal = sidebar_order(false);
+        assert!(!normal.iter().any(|id| id == nav::LOGS));
+
+        let dev = sidebar_order(true);
+        assert!(dev.iter().any(|id| id == nav::LOGS));
+        assert_eq!(dev.len(), normal.len() + 1);
     }
 }

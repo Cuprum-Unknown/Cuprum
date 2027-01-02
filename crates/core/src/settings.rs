@@ -35,6 +35,8 @@ pub struct Settings {
     pub ignored_dependency_names: Vec<String>,
     pub home_order: Vec<String>,
     pub setup_completed: bool,
+    #[serde(default)]
+    pub developer_mode: bool,
     pub bridge: BridgeSettings,
     #[serde(default)]
     pub cur_sources: Vec<CurSourceConfig>,
@@ -56,6 +58,7 @@ impl Default for Settings {
             ignored_dependency_names: Vec::new(),
             home_order: Vec::new(),
             setup_completed: false,
+            developer_mode: false,
             bridge: BridgeSettings::default(),
             cur_sources: Vec::new(),
         }
@@ -300,6 +303,22 @@ mod tests {
         assert!(settings.setup_due());
         settings.setup_completed = true;
         assert!(!settings.setup_due());
+    }
+
+    #[test]
+    fn developer_mode_defaults_false_and_round_trips() {
+        let dir = temp_dir("settings-dev-mode");
+        let store = SettingsStore::new(&dir);
+        fs::write(store.path(), r#"{"gamePath":""}"#).unwrap();
+        let loaded = store.load();
+        assert!(!loaded.settings.developer_mode);
+        let mut updated = loaded.settings;
+        updated.developer_mode = true;
+        store.save(&updated).unwrap();
+        let raw = fs::read_to_string(store.path()).unwrap();
+        assert!(raw.contains(r#""developerMode": true"#));
+        assert!(store.load().settings.developer_mode);
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

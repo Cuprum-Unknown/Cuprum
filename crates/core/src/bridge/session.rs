@@ -56,11 +56,18 @@ pub struct BridgeSessionInfo {
     pub unity_version: Option<String>,
     pub bepinex_version: Option<String>,
     pub mods: Vec<BridgeModInfo>,
+    pub caps: Vec<String>,
 }
 
 impl BridgeSessionInfo {
     pub fn mod_guids(&self) -> Vec<String> {
         self.mods.iter().map(|entry| entry.guid.clone()).collect()
+    }
+
+    pub fn supports_logs(&self) -> bool {
+        self.caps
+            .iter()
+            .any(|cap| cap == crate::bridge::CAP_LOGS_V1)
     }
 }
 
@@ -75,6 +82,7 @@ pub(crate) struct Session {
     ping_id: Mutex<Option<u64>>,
     missed_pongs: AtomicU32,
     closed: AtomicBool,
+    logs_synced: AtomicBool,
 }
 
 impl Session {
@@ -96,7 +104,16 @@ impl Session {
             ping_id: Mutex::new(None),
             missed_pongs: AtomicU32::new(0),
             closed: AtomicBool::new(false),
+            logs_synced: AtomicBool::new(false),
         }))
+    }
+
+    pub(crate) fn needs_logs_sync(&self) -> bool {
+        self.info.supports_logs() && !self.logs_synced.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn mark_logs_synced(&self) {
+        self.logs_synced.store(true, Ordering::Release);
     }
 
     pub(crate) fn is_closed(&self) -> bool {
@@ -233,7 +250,11 @@ pub(crate) fn read_loop(mut stream: TcpStream, session: Arc<Session>, shared: Ar
                     session.resolve(id, ok, result, error);
                 }
                 Message::Evt { method, params, .. } => {
-                    if matches!(
+                    if method == "logs.batch" {
+                        if let Some(batch) = crate::bridge::logs::parse_batch_params(&params) {
+                            lock(&shared.log_buffer).ingest_batch(batch.entries, batch.dropped);
+                        }
+                    } else if matches!(
                         method.as_str(),
                         "game.state" | "mods.loaded" | "mods.changed"
                     ) {

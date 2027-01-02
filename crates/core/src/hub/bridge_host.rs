@@ -1,7 +1,7 @@
 //! Bridge host lifecycle on the Hub and the snapshot the UI polls.
 
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use crate::bridge::BRIDGE_GUID;
 use crate::bridge::command::{BridgeSettings, Permission, Permissions};
 use crate::bridge::install as package;
+use crate::bridge::logs::{BridgeLogBuffer, BridgeLogSnapshot, MAX_TAIL_ENTRIES};
 use crate::bridge::mp::{GameStart, MpState};
 use crate::bridge::server::{BridgeError, BridgeEvent, BridgeOptions, BridgeServer, BridgeStatus};
 use crate::easytier::{Role, Tunnel};
@@ -44,7 +45,12 @@ impl Hub {
             return Ok(server.status());
         }
         let permissions = Permissions::from_settings(&self.settings.bridge);
-        let server = BridgeServer::start(permissions, BridgeOptions::default(), self.logs.clone())?;
+        let server = BridgeServer::start_with_logs(
+            permissions,
+            BridgeOptions::default(),
+            self.logs.clone(),
+            Arc::clone(&self.bridge_logs),
+        )?;
         let status = server.status();
         self.bridge = Some(server);
         Ok(status)
@@ -87,6 +93,31 @@ impl Hub {
             .unwrap_or_default()
     }
 
+    pub fn bridge_logs_revision(&self) -> u64 {
+        self.bridge_logs
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .revision()
+    }
+
+    pub fn bridge_logs_snapshot(&self) -> BridgeLogSnapshot {
+        self.bridge_logs
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .snapshot()
+    }
+
+    pub fn clear_bridge_logs(&self) {
+        self.bridge_logs
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
+    }
+
+    pub fn bridge_logs(&self) -> Arc<Mutex<BridgeLogBuffer>> {
+        Arc::clone(&self.bridge_logs)
+    }
+
     pub fn poll_bridge(hub: &Mutex<Self>) -> BridgeSnapshot {
         let (mut snapshot, probe) = {
             let mut hub = hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -97,6 +128,16 @@ impl Hub {
         let Some(probe) = probe else {
             return snapshot;
         };
+        if probe.needs_logs_sync() {
+            let after_seq = probe.last_log_seq();
+            if let Ok(value) = probe.invoke(
+                "logs.tail",
+                json!({ "after_seq": after_seq, "limit": MAX_TAIL_ENTRIES }),
+            ) && probe.ingest_tail_result(&value)
+            {
+                probe.mark_logs_synced();
+            }
+        }
         let mp = probe
             .invoke("mp.state", json!({}))
             .ok()
@@ -320,6 +361,7 @@ mod tests {
                 unity_version: None,
                 bepinex_version: None,
                 mods: Vec::new(),
+                caps: Vec::new(),
             }),
             last_error: None,
         }

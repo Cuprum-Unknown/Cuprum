@@ -18,6 +18,7 @@ use crate::bridge::session::{self, BridgeModInfo, BridgeSessionInfo};
 pub const TOKEN: &str = "c0ffee5e1d1a7a9b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f70819a2b";
 
 const MAX_MODS: usize = 256;
+const MAX_CAPS: usize = 64;
 const MAX_FIELD: usize = 128;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,6 +126,14 @@ pub(crate) fn accept(
             version: entry.version,
         });
     }
+    if hello.caps.len() > MAX_CAPS
+        || hello
+            .caps
+            .iter()
+            .any(|cap| cap.is_empty() || cap.len() > MAX_FIELD)
+    {
+        return Err(HandshakeError::Rejected("invalid capabilities".to_owned()));
+    }
     let pid = hello.game.pid.unwrap_or_default();
     if let Some(current) = lock(&shared.session).as_ref() {
         let same_pid = current.info.pid == pid;
@@ -142,6 +151,7 @@ pub(crate) fn accept(
         unity_version: hello.game.unity_version,
         bepinex_version: hello.game.bepinex_version,
         mods,
+        caps: hello.caps,
     };
     let guids = info.mod_guids();
     let commands: Vec<serde_json::Value> = COMMANDS
@@ -152,7 +162,7 @@ pub(crate) fn accept(
         id,
         json!({
             "host_version": env!("CARGO_PKG_VERSION"),
-            "caps": [],
+            "caps": [crate::bridge::CAP_LOGS_V1],
             "commands": commands,
             "perms": read(&shared.permissions).snapshot(&guids),
         }),
@@ -204,6 +214,8 @@ struct HelloParams {
     game: HelloGame,
     #[serde(default)]
     mods: Vec<HelloMod>,
+    #[serde(default)]
+    caps: Vec<String>,
 }
 
 #[derive(Deserialize)]

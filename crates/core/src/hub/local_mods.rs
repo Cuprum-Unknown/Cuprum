@@ -193,13 +193,13 @@ impl Hub {
         let game = self.game_folder().ok_or(HubError::NoGameFolder)?;
         let root = paths::game_paths(&game)?;
         let active_runtime = self.active_runtime_with_plugins()?;
-        let (plugins, active_profile) = match active_runtime {
-            Some((plugins, profile)) => (plugins, Some(profile)),
+        let (plugins, active_generation, active_profile) = match active_runtime {
+            Some((plugins, generation, profile)) => (plugins, Some(generation), Some(profile)),
             None => {
                 let Some(plugins) = mods::find_plugins_dir(&root) else {
                     return Ok(Vec::new());
                 };
-                (plugins, None)
+                (plugins, None, None)
             }
         };
         let mut mods = mods::scan(
@@ -209,6 +209,34 @@ impl Hub {
             &self.settings.ignored_dependency_names,
         )?;
         if let Some(profile) = active_profile.as_ref() {
+            if let Some(generation) = active_generation.as_ref()
+                && !generation.dev_targets().is_empty()
+            {
+                let managed_targets: std::collections::BTreeSet<PathBuf> = profile
+                    .entries
+                    .iter()
+                    .filter_map(|entry| profiles::entry_target(entry, &self.store, &plugins))
+                    .collect();
+                mods.retain_mut(|item| {
+                    let is_dev = item
+                        .source_path
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| generation.is_dev_target(name));
+                    if !is_dev {
+                        return true;
+                    }
+                    let is_managed = managed_targets
+                        .iter()
+                        .any(|target| paths::same_target(target, &item.source_path));
+                    if is_managed {
+                        item.declared_dependencies.clear();
+                        true
+                    } else {
+                        false
+                    }
+                });
+            }
             self.apply_profile_identity_with(&plugins, profile, &mut mods);
             let disabled = self.disabled_profile_mods_with(&plugins, profile, &mods);
             mods.extend(disabled);
@@ -228,7 +256,14 @@ impl Hub {
 
     fn active_runtime_with_plugins(
         &self,
-    ) -> Result<Option<(PathBuf, profiles::Profile)>, HubError> {
+    ) -> Result<
+        Option<(
+            PathBuf,
+            profiles::generations::Generation,
+            profiles::Profile,
+        )>,
+        HubError,
+    > {
         let Some(installation) = self.v2_installation()? else {
             return Ok(None);
         };
@@ -241,8 +276,8 @@ impl Hub {
             .ancestors()
             .nth(2)
             .ok_or(ProfileError::PlanChanged)?;
-        let (_, _, profile) = catalog.snapshot_for_launch(&launch, false)?;
-        Ok(Some((loader.join("plugins"), profile)))
+        let (_, generation, profile) = catalog.snapshot_for_launch(&launch, false)?;
+        Ok(Some((loader.join("plugins"), generation, profile)))
     }
 
     pub fn managed_mod_status(&self, mods: &[InstalledMod]) -> Vec<bool> {

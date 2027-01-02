@@ -204,6 +204,7 @@ mod tests {
                     unity_version: None,
                     bepinex_version: None,
                     mods: Vec::new(),
+                    caps: Vec::new(),
                 }),
                 last_error: None,
             },

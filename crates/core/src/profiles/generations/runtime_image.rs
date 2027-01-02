@@ -18,7 +18,15 @@ pub fn build(
     store: &Store,
     previous_runtime: Option<&str>,
 ) -> Result<PathBuf, ProfileError> {
-    let staged = materialize(base, runtime_parent, profile, store, previous_runtime, true)?;
+    let staged = materialize(
+        base,
+        runtime_parent,
+        profile,
+        store,
+        previous_runtime,
+        None,
+        true,
+    )?;
     let exe = staged.destination.join("game");
     staged.publish()?;
     Ok(paths::resolve_child(&exe, GAME_EXE))
@@ -30,6 +38,7 @@ pub(in crate::profiles) fn build_loader(
     profile: &Profile,
     store: &Store,
     previous_runtime: Option<&str>,
+    dev_mods_dir: Option<&Path>,
 ) -> Result<StagedRuntime, ProfileError> {
     materialize(
         base,
@@ -37,6 +46,7 @@ pub(in crate::profiles) fn build_loader(
         profile,
         store,
         previous_runtime,
+        dev_mods_dir,
         false,
     )
 }
@@ -78,6 +88,7 @@ fn materialize(
     profile: &Profile,
     store: &Store,
     previous_runtime: Option<&str>,
+    dev_mods_dir: Option<&Path>,
     copy_game: bool,
 ) -> Result<StagedRuntime, ProfileError> {
     let base = at(base, base.canonicalize())?;
@@ -108,8 +119,11 @@ fn materialize(
         &staged.path,
         profile,
         store,
-        previous_loader.as_deref(),
-        previous_root.as_deref(),
+        PreviousRuntime {
+            loader: previous_loader.as_deref(),
+            root: previous_root.as_deref(),
+        },
+        dev_mods_dir,
         copy_game,
     )?;
     if !copy_game {
@@ -182,6 +196,7 @@ pub(crate) fn snapshot(root: &Path, verify: bool) -> Result<Generation, ProfileE
             &root.join("game/BepInEx/plugins"),
             &generation.units,
             generation.profile(),
+            &generation.dev_targets,
             true,
             &runtime_data::verify,
         )?;
@@ -196,6 +211,7 @@ pub(crate) fn snapshot_lightweight(root: &Path) -> Result<Generation, ProfileErr
         &root.join("game/BepInEx/plugins"),
         &generation.units,
         generation.profile(),
+        &generation.dev_targets,
         false,
         &runtime_data::verify_lightweight,
     )?;
@@ -257,15 +273,22 @@ fn runtime_loader(parent: &Path, id: &str, profile: &Profile) -> Result<PathBuf,
     Ok(loader)
 }
 
+struct PreviousRuntime<'a> {
+    loader: Option<&'a Path>,
+    root: Option<&'a Path>,
+}
+
 fn build_into(
     base: &Path,
     staging: &Path,
     profile: &Profile,
     store: &Store,
-    previous_loader: Option<&Path>,
-    previous_root: Option<&Path>,
+    previous: PreviousRuntime<'_>,
+    dev_mods_dir: Option<&Path>,
     copy_game: bool,
 ) -> Result<(), ProfileError> {
+    let previous_loader = previous.loader;
+    let previous_root = previous.root;
     installed_executable(base)?;
     let source_loader = paths::resolve_child(base, "BepInEx");
     require_directory(&source_loader)?;
@@ -310,6 +333,7 @@ fn build_into(
         &new_id("generation"),
         &plugins,
         &skipped_resources,
+        dev_mods_dir,
     )?;
     if let Some(root) = previous_root {
         runtime_data::inherit(root, staging, &generation, store, &skipped_resources)?;
@@ -328,6 +352,7 @@ fn build_into(
         &plugins,
         &generation.units,
         generation.profile(),
+        &generation.dev_targets,
         true,
         &|path, unit| runtime_data::verify_staged(path, unit, store),
     )?;

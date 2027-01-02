@@ -5,7 +5,7 @@ use nsh_core::prelude::*;
 
 use super::{game_folder_path, path_row, section};
 use crate::app_state::Ui;
-use crate::components::{button, panel, pix, scaled};
+use crate::components::{ChoiceStyle, button, panel, pix, scaled, styled_choice};
 use crate::pages::bepinex::{
     bepinex_actions, bepinex_flavor_button, bepinex_flavor_conflict, bepinex_installed_flavor,
     bepinex_progress, bepinex_status_line,
@@ -71,6 +71,7 @@ pub(super) fn game(ui: &Ui) -> View {
                 .child(pix(move || t!("settings.detect_note"), 11.0, TEXT_DIM, &z)),
         ))
         .child(bepinex(ui))
+        .child(developer_mode(ui))
         .child(view().flex_row().child(button(
             &z,
             move || t!("settings.run_wizard"),
@@ -116,5 +117,43 @@ fn bepinex(ui: &Ui) -> View {
             ))
             .child(bepinex_actions(&z, ui))
             .child(bepinex_progress(&z, ui)),
+    )
+}
+
+fn developer_mode(ui: &Ui) -> View {
+    let z = ui.zoom;
+    let enabled = ui.developer_mode;
+    let on_ui = ui.clone();
+    let off_ui = ui.clone();
+    panel(
+        &z,
+        move || t!("settings.developer_mode"),
+        section(&z)
+            .child(
+                view()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap(scaled(&z, 6.0))
+                    .child(styled_choice(
+                        ChoiceStyle::Setting,
+                        &z,
+                        move || t!("settings.developer_mode_on"),
+                        move || enabled.get(),
+                        move || on_ui.set_developer_mode(true),
+                    ))
+                    .child(styled_choice(
+                        ChoiceStyle::Setting,
+                        &z,
+                        move || t!("settings.developer_mode_off"),
+                        move || !enabled.get(),
+                        move || off_ui.set_developer_mode(false),
+                    )),
+            )
+            .child(pix(
+                move || t!("settings.developer_mode_note"),
+                11.0,
+                TEXT_MUTED,
+                &z,
+            )),
     )
 }

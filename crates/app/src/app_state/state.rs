@@ -39,6 +39,8 @@ pub(super) struct ModRefreshSnapshot {
     pub(super) cur_installed: BTreeMap<String, super::cur::CurInstalled>,
     pub(super) nexus_rows: Vec<NexusModRow>,
     pub(super) remote_all: Vec<RemoteRow>,
+    pub(super) native_plugins_count: usize,
+    pub(super) dev_mods: Vec<cuprum_core::hub::DevModItem>,
 }
 
 pub(super) fn compute_mod_refresh(
@@ -99,6 +101,8 @@ pub(super) fn build_mod_refresh_from_mods(
         cur_installed,
         nexus_rows,
         remote_all,
+        native_plugins_count: hub.native_plugins_count(),
+        dev_mods: hub.list_dev_mods().unwrap_or_default(),
     }
 }
 
@@ -127,6 +131,11 @@ pub struct Ui {
     pub notice: Signal<String>,
     pub hub: Arc<Mutex<Hub>>,
     pub settings: Signal<Settings>,
+    pub developer_mode: Signal<bool>,
+    pub native_plugins_count: Signal<usize>,
+    pub native_migration_requested: Signal<bool>,
+    pub dev_mods: Signal<Vec<cuprum_core::hub::DevModItem>>,
+    pub dev_mods_busy: Signal<bool>,
     pub(crate) custom_theme: Option<Palette>,
     pub mods: Signal<Vec<InstalledMod>>,
     pub(super) catalogue_covers: super::covers::CatalogueCovers,
@@ -136,7 +145,7 @@ pub struct Ui {
     pub nexus_refreshing: Signal<bool>,
     pub nexus_error: Signal<String>,
     pub local_rows: Signal<Vec<LocalModRow>>,
-    pub(super) thunderstore_packages: Signal<Vec<cuprum_core::thunderstore::Package>>,
+    pub(crate) thunderstore_packages: Signal<Vec<cuprum_core::thunderstore::Package>>,
     pub thunderstore_refreshing: Signal<bool>,
     pub thunderstore_error: Signal<Option<String>>,
     pub thunderstore_docs: ThunderstoreDocuments,
@@ -183,6 +192,7 @@ pub struct Ui {
     pub store_draft: Signal<String>,
     pub store_error: Signal<String>,
     pub bridge: Signal<BridgeSnapshot>,
+    pub bridge_logs: Signal<cuprum_core::bridge::logs::BridgeLogSnapshot>,
     pub bridge_install: Signal<Option<BridgeInstallStatus>>,
     pub bridge_install_busy: Signal<bool>,
     pub bridge_install_text: Signal<String>,
@@ -245,11 +255,15 @@ impl Ui {
         let nexus_total = nexus_rows.len();
         let remote_all = initial_refresh.remote_all;
         let cur_installed = initial_refresh.cur_installed;
+        let native_plugins_count = initial_refresh.native_plugins_count;
+        let dev_mods = initial_refresh.dev_mods;
+        let developer_mode = settings.developer_mode;
         let app_data = hub.app_data().display().to_string();
         let store_draft = signal(settings.store_path.clone());
         let store_error = signal(String::new());
         let bepinex = hub.bepinex_status().ok();
         let bridge_install = hub.bridge_install_status().ok();
+        let bridge_logs = hub.bridge_logs_snapshot();
         let owner = Owner::current();
         let setup = Setup::new(&settings, setup_due);
         let notice = if let Some(warning) = theme_warning {
@@ -265,6 +279,7 @@ impl Ui {
             zoom: signal(zoom),
             notice: signal(notice),
             bridge: signal(BridgeSnapshot::default()),
+            bridge_logs: signal(bridge_logs),
             bridge_install: signal(bridge_install),
             bridge_install_busy: signal(false),
             bridge_install_text: signal(String::new()),
@@ -275,6 +290,11 @@ impl Ui {
             catalogue_covers: super::covers::CatalogueCovers::new(hub.catalogue_covers()),
             hub: Arc::new(Mutex::new(hub)),
             settings: signal(settings),
+            developer_mode: signal(developer_mode),
+            native_plugins_count: signal(native_plugins_count),
+            native_migration_requested: signal(false),
+            dev_mods: signal(dev_mods),
+            dev_mods_busy: signal(false),
             mods: signal(mods),
             description_images: signal(BTreeMap::new()),
             nexus_rows: signal(nexus_rows),
@@ -376,6 +396,7 @@ impl Ui {
         self.profiles_refresh();
         self.watch_downloads();
         self.watch_bridge();
+        self.watch_bridge_logs();
         self.watch_mp_control();
         self.refresh_bridge_install();
         self.refresh_game_icon();
@@ -487,6 +508,8 @@ impl Ui {
         self.nexus_rows.set(snapshot.nexus_rows);
         self.nexus_total.set(total);
         self.remote_all.set(snapshot.remote_all);
+        self.native_plugins_count.set(snapshot.native_plugins_count);
+        self.dev_mods.set(snapshot.dev_mods);
         self.refresh_bridge_install();
     }
 

@@ -18,6 +18,7 @@
     mod-data/                    # 暂无匹配单元的数据
     unselected                   # 新运行目录待选用标记
     compacted                    # 已开始精简，须从 Store 重建
+  DevMods/<档案 ID>/             # 按档案独立的开发者模组可写目录（不入 Store）
   multiplayer.json
   Tools/easytier/<version>/
   UniversalMetadataCache.json    # 社区目录 6h

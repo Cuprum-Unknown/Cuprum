@@ -33,6 +33,7 @@
 - **W8 (P1)** 权限管理：设置页的桥区块列出每条命令与三档权限，默认只读；任何授权变更写日志（旧值、新值、来源）。
 - **W9 (P2)** 第三方接入：发布 `CuprumBridge.Core` 的接入说明与最小示例，协议文档作为跨语言契约。
 - **W10 (P0)** 安装入口：联机组件卡片从 CUR 获取 Bridge 发布版本，打开普通事务预览，用户确认后下载并校验 SHA-256、插件 GUID、包版本和协议常量。Bridge 0.1.3 起要求 Cuprum 至少 0.1.0 和 1.x 协议，可从受旧宿主上限阻塞的 0.1.2 显式升级。Bridge 固定部署到 `Plugins/CuprumBridge`。已启用的旧 `cuprum:bridge` 来源仅在用户明确选择较新的 CUR Bridge 版本并确认替换预览时迁移；其他来源占用同一 Store ID 时拒绝覆盖。独立仓库 CuprumBridge 负责构建双 DLL ZIP，桌面发行不再附带。
+- **W11 (P1)** 开发者模式 BepInEx 实时日志：协议次版本升至 `1.1`（向后兼容 `1.0`），通过 `hello`/`hello.ok` 协商 `"logs.v1"`。游戏侧 `CuprumBridge.Plugin` 保持双 DLL 布局并声明对 `net.cucorelib`、`CasualtiesMP` 的 `SoftDependency`，在静态构造器与 `Awake` 首行幂等挂载 `ILogListener` 并只读回填前置 `LogOutput.log`，经 `logs.tail`（`Policy::Read`）一次性回填早挂载缓冲、经 `evt: logs.batch` 后台实时推流。宿主 `BridgeLogBuffer` 最多保留 5000 条并按 `seq` 去重保序，游戏退出后保留日志直至新进程连接或手动清空。桌面端仅在开启「开发者模式」时于侧栏 `TOOLS` 分组显示「BepInEx 日志」页，支持连接与早挂载状态条、自动跟随（Follow）、清空、复制当前视图、导出 `.log`、六级日志筛选（`FATAL`/`ERROR`/`WARN`/`MSG`/`INFO`/`DEBUG` 计数）、来源筛选、关键字实时搜索与内联高亮（命中词、异常类名、托管堆栈帧、`:line` 行号），默认渲染最近 500 行并支持展开更早记录；未安装 Bridge 或连接旧版 `1.0` Bridge 时展示引导与更新入口。
 
 
 边界：不做通用 RPC、不做任意文件读写、不做进程注入；命令表只增不删；Nexus key 与 GitHub token 永不进桥。

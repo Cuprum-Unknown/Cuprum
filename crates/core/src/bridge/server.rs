@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use crate::bridge::command::{self, Permissions};
 use crate::bridge::handshake::{self, HandshakeError};
+use crate::bridge::logs::{self, BridgeLogBuffer, BridgeLogSnapshot};
 use crate::bridge::proto::ErrorBody;
 use crate::bridge::session::{self, BridgeSessionInfo, Session};
 use crate::logs::Logs;
@@ -136,6 +137,7 @@ impl From<io::Error> for BridgeError {
 pub(crate) struct ServerShared {
     pub endpoint: SocketAddr,
     pub logs: Arc<Logs>,
+    pub log_buffer: Arc<Mutex<BridgeLogBuffer>>,
     pub events: Sender<BridgeEvent>,
     pub session: Mutex<Option<Arc<Session>>>,
     pub last_error: Mutex<Option<HandshakeError>>,
@@ -161,6 +163,26 @@ impl SessionProbe {
         self.shared
             .invoke_with(command, params, false, Some(&self.session))
     }
+
+    pub(crate) fn needs_logs_sync(&self) -> bool {
+        self.session.needs_logs_sync()
+    }
+
+    pub(crate) fn mark_logs_synced(&self) {
+        self.session.mark_logs_synced();
+    }
+
+    pub(crate) fn last_log_seq(&self) -> u64 {
+        lock(&self.shared.log_buffer).last_seq()
+    }
+
+    pub(crate) fn ingest_tail_result(&self, value: &Value) -> bool {
+        let Some(tail) = logs::parse_tail_result(value) else {
+            return false;
+        };
+        lock(&self.shared.log_buffer).ingest_tail(tail);
+        true
+    }
 }
 
 impl BridgeServer {
@@ -172,11 +194,36 @@ impl BridgeServer {
         Self::start_at(PORT, permissions, options, logs)
     }
 
+    pub fn start_with_logs(
+        permissions: Permissions,
+        options: BridgeOptions,
+        logs: Arc<Logs>,
+        log_buffer: Arc<Mutex<BridgeLogBuffer>>,
+    ) -> Result<Self, BridgeError> {
+        Self::start_at_with_logs(PORT, permissions, options, logs, log_buffer)
+    }
+
     pub fn start_at(
         port: u16,
         permissions: Permissions,
         options: BridgeOptions,
         logs: Arc<Logs>,
+    ) -> Result<Self, BridgeError> {
+        Self::start_at_with_logs(
+            port,
+            permissions,
+            options,
+            logs,
+            Arc::new(Mutex::new(BridgeLogBuffer::default())),
+        )
+    }
+
+    pub fn start_at_with_logs(
+        port: u16,
+        permissions: Permissions,
+        options: BridgeOptions,
+        logs: Arc<Logs>,
+        log_buffer: Arc<Mutex<BridgeLogBuffer>>,
     ) -> Result<Self, BridgeError> {
         let requested = SocketAddr::from((HOST, port));
         let listener = match TcpListener::bind(requested) {
@@ -192,6 +239,7 @@ impl BridgeServer {
         let shared = Arc::new(ServerShared {
             endpoint,
             logs: logs.clone(),
+            log_buffer,
             events: sender,
             session: Mutex::new(None),
             last_error: Mutex::new(None),
@@ -257,6 +305,26 @@ impl BridgeServer {
 
     pub fn try_recv(&self) -> Option<BridgeEvent> {
         self.events.try_recv().ok()
+    }
+
+    pub fn log_revision(&self) -> u64 {
+        lock(&self.shared.log_buffer).revision()
+    }
+
+    pub fn log_snapshot(&self) -> BridgeLogSnapshot {
+        lock(&self.shared.log_buffer).snapshot()
+    }
+
+    pub fn clear_logs(&self) {
+        lock(&self.shared.log_buffer).clear();
+    }
+
+    pub fn ingest_tail_result(&self, value: &Value) -> bool {
+        let Some(tail) = logs::parse_tail_result(value) else {
+            return false;
+        };
+        lock(&self.shared.log_buffer).ingest_tail(tail);
+        true
     }
 
     pub fn stop(&self) {
@@ -385,6 +453,7 @@ fn start_session(
         *slot = Some(session.clone());
     }
     *lock(&shared.last_error) = None;
+    lock(&shared.log_buffer).reset_for_session(info.pid);
     shared.logs.activity(
         "Bridge",
         &format!("Session started: pid {} from {peer}.", info.pid),
@@ -479,6 +548,7 @@ mod tests {
                 unity_version: None,
                 bepinex_version: None,
                 mods: Vec::new(),
+                caps: Vec::new(),
             };
             (client, Session::new(&stream, info, logs.clone()).unwrap())
         };

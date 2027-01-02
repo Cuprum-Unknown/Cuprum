@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-mod doorstop;
+pub(crate) mod doorstop;
 pub(crate) use doorstop::setup_digest;
 
 use serde::{Deserialize, Serialize};
@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::generations::{
     at, history, invalid, lock_file, new_id, read_json, require_directory, runtime_image, valid_id,
 };
-use super::{DependencyException, Profile, ProfileEntry, ProfileError, is_valid_name};
+use super::{DependencyException, DevModEntry, Profile, ProfileEntry, ProfileError, is_valid_name};
 use crate::{atomic, paths, store::Store};
 
 const VERSION: u32 = 2;
@@ -24,6 +24,8 @@ pub struct ProfileV2 {
     pub entries: Vec<ModVersion>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub accepted_mismatches: BTreeSet<DependencyException>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dev_mods: Vec<DevModEntry>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,10 +61,10 @@ pub struct RuntimeSelection {
     pub runtime_id: String,
 }
 
-pub use doorstop::DoorstopLaunch;
 use doorstop::native_target;
 #[cfg(test)]
 use doorstop::proton_path;
+pub use doorstop::{DoorstopLaunch, NativeRestoreMode, NativeRestoreReport};
 
 #[must_use]
 pub(crate) struct SelectionCommit {
@@ -140,6 +142,7 @@ impl ProfileCatalog {
                 accepted_mismatches: BTreeSet::new(),
                 name,
                 entries: Vec::new(),
+                dev_mods: Vec::new(),
             };
             validate_profile(&profile)?;
             let id = new_id("profile");
@@ -154,6 +157,7 @@ impl ProfileCatalog {
                 accepted_mismatches: BTreeSet::new(),
                 name: input.name.clone(),
                 entries: Self::entries_from(input),
+                dev_mods: Vec::new(),
             };
             validate_profile(&profile)?;
             if state
@@ -182,7 +186,22 @@ impl ProfileCatalog {
     }
 
     pub fn set_entries(&self, id: &str, entries: Vec<ModVersion>) -> Result<(), ProfileError> {
-        self.save_entries(id, entries, BTreeSet::new())
+        self.save_entries(id, entries, BTreeSet::new(), None)
+    }
+
+    pub(crate) fn set_dev_mods(
+        &self,
+        id: &str,
+        dev_mods: Vec<DevModEntry>,
+    ) -> Result<(), ProfileError> {
+        self.update(|state| {
+            let profile = state
+                .profiles
+                .get_mut(id)
+                .ok_or_else(|| unknown("profile", id))?;
+            profile.dev_mods = dev_mods;
+            validate_profile(profile)
+        })
     }
 
     pub(crate) fn save_snapshot(&self, id: &str, input: &Profile) -> Result<(), ProfileError> {
@@ -190,6 +209,7 @@ impl ProfileCatalog {
             id,
             Self::entries_from(input),
             input.accepted_mismatches.clone(),
+            Some(input.dev_mods.clone()),
         )
     }
 
@@ -198,6 +218,7 @@ impl ProfileCatalog {
         id: &str,
         entries: Vec<ModVersion>,
         exceptions: BTreeSet<DependencyException>,
+        dev_mods: Option<Vec<DevModEntry>>,
     ) -> Result<(), ProfileError> {
         self.update(|state| {
             let profile = state
@@ -206,6 +227,9 @@ impl ProfileCatalog {
                 .ok_or_else(|| unknown("profile", id))?;
             profile.entries = entries;
             profile.accepted_mismatches = exceptions;
+            if let Some(dev_mods) = dev_mods {
+                profile.dev_mods = dev_mods;
+            }
             validate_profile(profile)
         })
     }
@@ -267,6 +291,7 @@ impl ProfileCatalog {
         input
             .accepted_mismatches
             .clone_from(&profile.accepted_mismatches);
+        input.dev_mods.clone_from(&profile.dev_mods);
         input.entries = profile
             .entries
             .iter()
@@ -466,6 +491,10 @@ impl ProfileCatalog {
         })
     }
 
+    pub(crate) fn dev_mods_dir(&self, profile_id: &str) -> PathBuf {
+        self.app_data.join("DevMods").join(profile_id)
+    }
+
     pub(crate) fn remove_profile(&self, id: &str) -> Result<(), ProfileError> {
         self.update(|state| {
             for install_id in state.installations.keys() {
@@ -488,7 +517,19 @@ impl ProfileCatalog {
                 .remove(id)
                 .ok_or_else(|| unknown("profile", id))?;
             Ok(())
-        })
+        })?;
+        if valid_id(id, "profile") {
+            let dev_dir = self.dev_mods_dir(id);
+            match fs::symlink_metadata(&dev_dir) {
+                Ok(meta) if !paths::is_link(&meta) && meta.is_dir() => {
+                    at(&dev_dir, crate::links::remove_dir_all(&dev_dir))?;
+                }
+                Ok(_) => return Err(invalid(&dev_dir, "expected an ordinary directory")),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return at(&dev_dir, Err(error)),
+            }
+        }
+        Ok(())
     }
 
     pub fn build_runtime(
@@ -533,7 +574,15 @@ impl ProfileCatalog {
         }
         create_directory(&folder)?;
         create_directory(&parent)?;
-        runtime_image::build_loader(game_root, &parent, input, store, previous_runtime)
+        let dev_mods_dir = input.id.as_deref().map(|id| self.dev_mods_dir(id));
+        runtime_image::build_loader(
+            game_root,
+            &parent,
+            input,
+            store,
+            previous_runtime,
+            dev_mods_dir.as_deref(),
+        )
     }
 
     pub(crate) fn verify_runtime(&self, installation: &str, id: &str) -> Result<(), ProfileError> {
@@ -746,6 +795,18 @@ fn validate_profile(profile: &ProfileV2) -> Result<(), ProfileError> {
         }
         if !seen.insert(entry.mod_id.to_ascii_lowercase()) {
             return Err(ProfileError::DuplicateMod(entry.mod_id.clone()));
+        }
+    }
+    let mut dev_seen = BTreeSet::new();
+    for dev in &profile.dev_mods {
+        if !crate::install::is_safe_component(&dev.name)
+            || dev.name.contains(['\\', '/'])
+            || dev.name.chars().any(char::is_control)
+        {
+            return Err(ProfileError::InvalidName(dev.name.clone()));
+        }
+        if !dev_seen.insert(dev.name.to_ascii_lowercase()) {
+            return Err(ProfileError::DuplicateMod(dev.name.clone()));
         }
     }
     Ok(())

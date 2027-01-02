@@ -17,8 +17,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use cuprum_core::bridge::CAP_LOGS_V1;
 use cuprum_core::bridge::command::{BridgeSettings, Permission, Permissions};
 use cuprum_core::bridge::handshake::{HandshakeError, TOKEN};
+use cuprum_core::bridge::logs::BridgeLogLevel;
 use cuprum_core::bridge::proto::{self, MAX_FRAME, Message, PROTO_MAJOR};
 use cuprum_core::bridge::server::{BridgeError, BridgeEvent, BridgeOptions, BridgeServer, HOST};
 use cuprum_core::logs::Logs;
@@ -196,8 +198,10 @@ fn handshake_lists_commands_and_round_trips_a_command() {
         "cuprum.test",
     ));
     assert_eq!(result["host_version"], env!("CARGO_PKG_VERSION"));
-    assert_eq!(result["commands"].as_array().map(Vec::len), Some(15));
+    assert_eq!(result["caps"], json!([CAP_LOGS_V1]));
+    assert_eq!(result["commands"].as_array().map(Vec::len), Some(16));
     assert_eq!(result["perms"]["mp.state"], "granted");
+    assert_eq!(result["perms"]["logs.tail"], "granted");
     assert_eq!(result["perms"]["mp.host"], "denied");
     assert_eq!(result["perms"]["save.save"], "denied");
     assert!(wait_until(|| fixture.server.status().session.is_some()));
@@ -690,5 +694,133 @@ fn trickled_hello_has_an_absolute_deadline() {
         fixture.server.status().last_error.is_some(),
         "hello must expire while bytes are still arriving"
     );
+    fixture.server.stop();
+}
+
+#[test]
+fn logs_v1_handshake_tail_and_batch_deduplicate_by_seq() {
+    let fixture = Fixture::new(
+        "logs-v1",
+        BridgeOptions::default(),
+        &BridgeSettings::default(),
+    );
+    let mut stream = connect(fixture.port);
+    let hello_msg = Message::request(
+        1,
+        "hello",
+        json!({
+            "token": TOKEN,
+            "proto": { "major": PROTO_MAJOR, "minor": 1 },
+            "caps": [CAP_LOGS_V1],
+            "game": { "pid": 9001, "unity_version": "2022.3.62f1", "bepinex_version": "5.4.23" },
+            "mods": [{ "guid": "dev.cuprum.bridge", "version": "0.2.0" }],
+        }),
+    );
+    proto::write_message(&mut stream, &hello_msg).expect("write hello");
+    let reply = hello_ok(
+        proto::read_message(&mut stream)
+            .expect("read hello reply")
+            .expect("reply present"),
+    );
+    assert_eq!(reply["caps"], json!([CAP_LOGS_V1]));
+    assert_eq!(reply["perms"]["logs.tail"], "granted");
+    assert!(wait_until(|| {
+        fixture
+            .server
+            .status()
+            .session
+            .as_ref()
+            .is_some_and(|session| session.supports_logs())
+    }));
+
+    // Push a live logs.batch event first (seq 2, 3), and verify it does NOT spam BridgeEvent.
+    let batch_evt = Message::event(
+        "logs.batch",
+        json!({
+            "entries": [
+                { "seq": 2, "ts_ms": 200, "level": "warning", "source": "BepInEx", "message": "warn-2" },
+                { "seq": 3, "ts_ms": 300, "level": "error", "source": "MyMod", "message": "err-3" }
+            ],
+            "dropped": 0
+        }),
+    );
+    proto::write_message(&mut stream, &batch_evt).expect("write logs.batch");
+    assert!(wait_until(
+        || fixture.server.log_snapshot().entries.len() == 2
+    ));
+    let events = drain_events(&fixture.server);
+    assert!(
+        events.iter().all(
+            |e| !matches!(e, BridgeEvent::ClientEvent { method, .. } if method == "logs.batch")
+        )
+    );
+
+    // Respond to logs.tail with overlapping seq 1, 2 (should merge in order and dedup seq 2).
+    let mut responder_stream = stream.try_clone().expect("clone stream");
+    let handle = thread::spawn(move || {
+        let mut reader = responder_stream.try_clone().expect("clone reader");
+        if let Ok(Some(Message::Req { id, method, .. })) = proto::read_message(&mut reader) {
+            assert_eq!(method, "cmd.invoke");
+            let res = Message::response(
+                id,
+                json!({
+                    "entries": [
+                        { "seq": 1, "ts_ms": 100, "level": "info", "source": "Preloader", "message": "boot-1" },
+                        { "seq": 2, "ts_ms": 200, "level": "warning", "source": "BepInEx", "message": "warn-2-dup" }
+                    ],
+                    "dropped": 1,
+                    "early_hook": true,
+                    "pre_hook_seeded": true
+                }),
+            );
+            proto::write_message(&mut responder_stream, &res).expect("write tail reply");
+        }
+    });
+
+    let tail_val = fixture
+        .server
+        .invoke("logs.tail", json!({ "after_seq": 0, "limit": 2000 }))
+        .expect("invoke logs.tail");
+    assert!(fixture.server.ingest_tail_result(&tail_val));
+    handle.join().expect("responder");
+
+    let snap = fixture.server.log_snapshot();
+    assert_eq!(snap.pid, Some(9001));
+    assert!(snap.early_hook);
+    assert!(snap.pre_hook_seeded);
+    assert_eq!(snap.dropped, 1);
+    let seqs: Vec<u64> = snap.entries.iter().map(|e| e.seq).collect();
+    assert_eq!(seqs, vec![1, 2, 3]);
+    assert_eq!(snap.entries[0].level, BridgeLogLevel::Info);
+    assert_eq!(snap.entries[1].message, "warn-2");
+    assert_eq!(snap.entries[2].level, BridgeLogLevel::Error);
+
+    fixture.server.stop();
+}
+
+#[test]
+fn legacy_v1_0_guest_without_logs_cap_still_handshakes() {
+    let fixture = Fixture::new(
+        "legacy-v1-0",
+        BridgeOptions::default(),
+        &BridgeSettings::default(),
+    );
+    let mut stream = connect(fixture.port);
+    let reply = hello_ok(send_hello(
+        &mut stream,
+        TOKEN,
+        9002,
+        PROTO_MAJOR,
+        "cuprum.legacy",
+    ));
+    assert_eq!(reply["caps"], json!([CAP_LOGS_V1]));
+    assert!(wait_until(|| {
+        fixture
+            .server
+            .status()
+            .session
+            .as_ref()
+            .is_some_and(|session| session.pid == 9002 && !session.supports_logs())
+    }));
     fixture.server.stop();
 }

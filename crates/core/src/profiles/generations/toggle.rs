@@ -70,7 +70,7 @@ impl Toggle {
     ) -> Result<Self, ProfileError> {
         let mut after = before.clone();
         after.id = new_id("generation");
-        after.profile = profile.clone();
+        after.profile = Box::new(profile.clone());
         after.profile.active = false;
         after.units.clear();
         let disabled = root.join("disabled");
@@ -88,6 +88,7 @@ impl Toggle {
             &plugins,
             &before.units,
             &before.profile,
+            &before.dev_targets,
             true,
             &|path, unit| {
                 if !enabled.contains(&unit.mod_id) {
@@ -158,6 +159,10 @@ impl Toggle {
                 continue;
             }
             let (unit, source) = deployment_unit(store, &entry.mod_id, &entry.version)?;
+            if before.is_dev_target(&unit.target) {
+                after.units.push(unit);
+                continue;
+            }
             if taken.contains(&unit.target.to_lowercase()) {
                 return Err(ProfileError::OccupiedTarget(plugins.join(&unit.target)));
             }
@@ -179,7 +184,9 @@ impl Toggle {
         value.check(root)?;
         for (unit, enabling, id) in value.changes() {
             if !enabling {
-                require_absent(&disabled.join(id))?;
+                if !value.before.is_dev_target(&unit.target) {
+                    require_absent(&disabled.join(id))?;
+                }
                 if unit_from_manifest(store, &unit.mod_id, &unit.version)? != *unit {
                     return Err(ProfileError::PlanChanged);
                 }
@@ -191,7 +198,7 @@ impl Toggle {
     fn check(&self, root: &Path) -> Result<(), ProfileError> {
         self.before.validate_layout(root)?;
         self.after.validate_layout(root)?;
-        let mut expected = self.before.profile.clone();
+        let mut expected = (*self.before.profile).clone();
         expected.name.clone_from(&self.after.profile.name);
         for (old, new) in expected.entries.iter_mut().zip(&self.after.profile.entries) {
             if old.enabled != new.enabled
@@ -205,13 +212,13 @@ impl Toggle {
             old.enabled = new.enabled;
         }
         if expected.accepted_mismatches != self.after.profile.accepted_mismatches {
-            let mut before = self.before.profile.clone();
+            let mut before = (*self.before.profile).clone();
             before.name.clone_from(&expected.name);
             let plan = crate::transactions::TransactionPlan::for_toggle(&before, &expected)
                 .map_err(|_| ProfileError::PlanChanged)?;
             expected.accepted_mismatches = plan.after.accepted_mismatches;
         }
-        if expected != self.after.profile
+        if expected != *self.after.profile
             || self.before.id == self.after.id
             || !valid_id(&self.installation, "installation")
             || !valid_id(&self.runtime, "runtime")
@@ -255,6 +262,9 @@ impl Toggle {
         require_directory(&plugins)?;
         require_directory(&disabled)?;
         for (unit, enabling, id) in self.changes() {
+            if self.before.is_dev_target(&unit.target) {
+                continue;
+            }
             let live = plugins.join(&unit.target);
             let parked = disabled.join(id);
             let (src, dst) = if forward == enabling {
@@ -304,6 +314,7 @@ impl Toggle {
             &plugins,
             &self.after.units,
             &self.after.profile,
+            &self.after.dev_targets,
             true,
             &|_, _| Ok(()),
         )?;

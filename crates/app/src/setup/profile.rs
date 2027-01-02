@@ -7,7 +7,7 @@ use nsh_core::prelude::*;
 
 use super::{BEPINEX_STEP, go_to, skip};
 use crate::app_state::{Operation, Stage, Ui};
-use crate::components::{button, pix, primary_button, scaled, wrap_row};
+use crate::components::{border_w, button, pix, primary_button, scaled, wrap_row};
 use crate::palette::*;
 use crate::shell::nav;
 
@@ -21,7 +21,10 @@ pub(super) enum ProfileStep {
     Unsupported,
     Error(String),
     Active(String),
-    Plan(Arc<ProfileSetupPlan>),
+    Plan {
+        plan: Arc<ProfileSetupPlan>,
+        native_plugins_count: usize,
+    },
 }
 
 impl ProfileStep {
@@ -79,7 +82,11 @@ fn inspect_installation(hub: &Hub) -> Result<ProfileStep, HubError> {
     if !status.complete || status.il2cpp {
         return Ok(ProfileStep::MissingLoader);
     }
-    Ok(ProfileStep::Plan(Arc::new(hub.preview_profile_setup()?)))
+    let native_plugins_count = hub.native_plugins_count();
+    Ok(ProfileStep::Plan {
+        plan: Arc::new(hub.preview_profile_setup()?),
+        native_plugins_count,
+    })
 }
 
 pub(super) fn content(ui: &Ui) -> View {
@@ -162,17 +169,20 @@ pub(super) fn content(ui: &Ui) -> View {
                     TEXT,
                     &z,
                 )),
-                ProfileStep::Plan(plan) => preview(&ui, plan),
+                ProfileStep::Plan {
+                    plan,
+                    native_plugins_count,
+                } => preview(&ui, plan, native_plugins_count),
             }
         }))
 }
 
-fn preview(ui: &Ui, plan: Arc<ProfileSetupPlan>) -> View {
+fn preview(ui: &Ui, plan: Arc<ProfileSetupPlan>, native_plugins_count: usize) -> View {
     let z = ui.zoom;
     let name = plan.profile_name().to_owned();
     let game = plan.game_folder().display().to_string();
     let confirm = ui.clone();
-    view()
+    let mut body = view()
         .flex_col()
         .gap(scaled(&z, 8.0))
         .child(pix(
@@ -181,13 +191,65 @@ fn preview(ui: &Ui, plan: Arc<ProfileSetupPlan>) -> View {
             TEXT,
             &z,
         ))
-        .child(pix(game, 11.0, TEXT_MUTED, &z))
-        .child(view().flex_row().child(primary_button(
+        .child(pix(game, 11.0, TEXT_MUTED, &z));
+
+    if native_plugins_count > 0 {
+        let migrate_ui = ui.clone();
+        let notice = view()
+            .flex_col()
+            .gap(scaled(&z, 4.0))
+            .p(scaled(&z, 10.0))
+            .bg(theme_color(SURFACE))
+            .border(border_w(&z))
+            .border_color(theme_color(WARN))
+            .border_l(scaled(&z, 4.0))
+            .border_l_color(theme_color(WARN))
+            .child(pix(
+                move || {
+                    t!(
+                        "wizard.profile.native_notice_title",
+                        count = native_plugins_count
+                    )
+                },
+                12.0,
+                WARN,
+                &z,
+            ))
+            .child(pix(
+                move || t!("wizard.profile.native_notice_body"),
+                11.0,
+                TEXT,
+                &z,
+            ));
+        body = body.child(notice).child(
+            wrap_row(&z, 8.0)
+                .child(primary_button(
+                    &z,
+                    move || t!("wizard.profile.import_and_create"),
+                    true,
+                    move || {
+                        let _ = migrate_ui.mark_setup_completed();
+                        migrate_ui.setup.open.set(false);
+                        migrate_ui.native_migration_requested.set(true);
+                        migrate_ui.page.set(nav::PROFILES);
+                    },
+                ))
+                .child(button(
+                    &z,
+                    move || t!("wizard.profile.create_empty"),
+                    true,
+                    move || apply(&confirm, plan.clone()),
+                )),
+        );
+    } else {
+        body = body.child(view().flex_row().child(primary_button(
             &z,
             move || t!("wizard.profile.create"),
             true,
             move || apply(&confirm, plan.clone()),
-        )))
+        )));
+    }
+    body
 }
 
 fn apply(ui: &Ui, plan: Arc<ProfileSetupPlan>) {

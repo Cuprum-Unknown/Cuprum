@@ -307,9 +307,9 @@ fn transfer(
         .iter()
         .find(|entry| entry.enabled && key(entry) == id);
     let target = if let Some(unit) = active.and_then(|entry| {
-        next.units
-            .iter()
-            .find(|unit| unit.mod_id == entry.mod_id && unit.directory)
+        next.units.iter().find(|unit| {
+            unit.mod_id == entry.mod_id && unit.directory && !next.is_dev_target(&unit.target)
+        })
     }) {
         root.join("game/BepInEx/plugins").join(&unit.target)
     } else {
@@ -344,6 +344,7 @@ fn copy_top_level(
         .units
         .iter()
         .map(|unit| unit.target.to_lowercase())
+        .chain(next.dev_targets.iter().map(|target| target.to_lowercase()))
         .collect();
     for path in old.unmanaged(plugins)? {
         let name = path.file_name().ok_or(ProfileError::PlanChanged)?;
@@ -374,6 +375,7 @@ impl Generation {
             .units
             .iter()
             .map(|u| std::ffi::OsStr::new(&u.target))
+            .chain(self.dev_targets.iter().map(std::ffi::OsStr::new))
             .collect();
         let mut result = Vec::new();
         for item in at(plugins, fs::read_dir(plugins))? {
@@ -446,6 +448,12 @@ impl Generation {
             }
             validate_file_paths(path, &unit.files, unit.directories.as_deref())?;
         }
+        seen.clear();
+        for target in &self.dev_targets {
+            if !is_safe_dev_name(target) || !seen.insert(target.to_lowercase()) {
+                return Err(invalid(path, "invalid runtime dev target"));
+            }
+        }
         Ok(())
     }
 }
@@ -470,6 +478,9 @@ pub(super) fn inherit(
     }
     let mut handled = BTreeSet::new();
     for entry in &old.profile.entries {
+        if !entry.has_plugin_unit() {
+            continue;
+        }
         let id = key(entry);
         let unit;
         let (source, old_unit) = if entry.enabled {
@@ -478,6 +489,9 @@ pub(super) fn inherit(
                 .iter()
                 .find(|u| u.mod_id == entry.mod_id)
                 .ok_or(ProfileError::PlanChanged)?;
+            if old.is_dev_target(&u.target) {
+                continue;
+            }
             (plugins.join(&u.target), u)
         } else {
             let path = parked.join(&id);

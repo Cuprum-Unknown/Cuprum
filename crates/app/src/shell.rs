@@ -53,6 +53,7 @@ fn content_view(ui: &Ui) -> View {
     let browser = ui.clone();
     let cur = ui.clone();
     let installed = ui.clone();
+    let logs = ui.clone();
     let other = ui.clone();
     let grid_failed = signal(false);
     view()
@@ -87,6 +88,7 @@ fn content_view(ui: &Ui) -> View {
             .otherwise(move || {
                 let cur = cur.clone();
                 let installed = installed.clone();
+                let logs = logs.clone();
                 let other = other.clone();
                 when(
                     move || selected.get() == nav::CUR,
@@ -94,24 +96,35 @@ fn content_view(ui: &Ui) -> View {
                 )
                 .otherwise(move || {
                     let installed = installed.clone();
+                    let logs = logs.clone();
                     let other = other.clone();
                     when(
                         move || selected.get() == nav::LOCAL,
                         move || crate::pages::local_mods(&installed),
                     )
                     .otherwise(move || {
-                        let ui = &other;
-                        let mut pages = view().flex_col().gap(scaled(&z, 12.0)).p(scaled(&z, 12.0));
-                        for entry in nav::NAV.iter() {
-                            if entry.id != nav::BROWSE
-                                && entry.id != nav::CUR
-                                && entry.id != nav::LOCAL
-                                && let nav::NavKind::Page(render) = &entry.kind
-                            {
-                                pages = pages.child(page_region(ui, entry.id, *render));
+                        let logs = logs.clone();
+                        let other = other.clone();
+                        when(
+                            move || selected.get() == nav::LOGS,
+                            move || crate::pages::logs(&logs).into_element(),
+                        )
+                        .otherwise(move || {
+                            let ui = &other;
+                            let mut pages =
+                                view().flex_col().gap(scaled(&z, 12.0)).p(scaled(&z, 12.0));
+                            for entry in nav::NAV.iter() {
+                                if entry.id != nav::BROWSE
+                                    && entry.id != nav::CUR
+                                    && entry.id != nav::LOCAL
+                                    && entry.id != nav::LOGS
+                                    && let nav::NavKind::Page(render) = &entry.kind
+                                {
+                                    pages = pages.child(page_region(ui, entry.id, *render));
+                                }
                             }
-                        }
-                        scroll().flex_1().child(pages)
+                            scroll().flex_1().child(pages)
+                        })
                     })
                 })
             }),

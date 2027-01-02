@@ -2,8 +2,25 @@
 use super::{Hub, HubError};
 #[cfg(test)]
 use crate::profiles::catalog::RuntimeSelection;
-use crate::profiles::{Profile, ProfileError, catalog::ProfileCatalog};
-use std::path::PathBuf;
+use crate::profiles::{
+    Profile, ProfileError,
+    catalog::{
+        ProfileCatalog,
+        doorstop::{self, NativeRestoreReport},
+    },
+};
+use serde::Serialize;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeRestorePlan {
+    pub game_root: PathBuf,
+    pub doorstop_path: PathBuf,
+    pub has_original_backup: bool,
+    pub active_profile_name: Option<String>,
+}
 
 impl Hub {
     pub(super) fn profile_catalog(&self) -> ProfileCatalog {
@@ -159,6 +176,91 @@ impl Hub {
         let (_, generation, _) = catalog.snapshot_for_launch(&launch, false)?;
         Ok(generation.unmanaged(&plugins)?)
     }
+
+    /// Previews restoring the game's `doorstop_config.ini` back to native launch.
+    pub fn preview_restore_native_launch(&self) -> Result<NativeRestorePlan, HubError> {
+        self.check_pending_install()?;
+        if self.game_running()? {
+            return Err(HubError::GameRunning);
+        }
+        let game = self.game_folder().ok_or(HubError::NoGameFolder)?;
+        let game_root = game.canonicalize().map_err(HubError::Io)?;
+        let (_, active_profile) = self.active_runtime(false)?.ok_or_else(|| {
+            HubError::Plan("Doorstop is not currently managed by a Cuprum profile".into())
+        })?;
+        let doorstop_path = doorstop::config_path(&game_root);
+        let has_original_backup = doorstop::has_original_backup(&game_root)?;
+        Ok(NativeRestorePlan {
+            game_root,
+            doorstop_path,
+            has_original_backup,
+            active_profile_name: Some(active_profile.name),
+        })
+    }
+
+    /// Atomically restores native Doorstop launch configuration without deleting profiles, Store, DevMods, or game files.
+    pub fn restore_native_launch(
+        &mut self,
+        plan: &NativeRestorePlan,
+    ) -> Result<NativeRestoreReport, HubError> {
+        let _lock = self.deployment_lock()?;
+        let current = self.preview_restore_native_launch()?;
+        if current != *plan {
+            return Err(ProfileError::PlanChanged.into());
+        }
+        let report = doorstop::restore_native(&plan.game_root)?;
+        self.logs
+            .activity("Profiles", "Restored native Doorstop launch configuration.");
+        Ok(report)
+    }
+
+    /// Read-only count of non-symlink top-level mod entries (`.dll`, `.dll.disabled`, or directories)
+    /// in the native game's `BepInEx/plugins` folder.
+    pub fn native_plugins_count(&self) -> usize {
+        let Some(game) = self.game_folder() else {
+            return 0;
+        };
+        let loader = crate::paths::resolve_child(&game, "BepInEx");
+        let plugins = crate::paths::resolve_child(&loader, "plugins");
+        count_native_plugin_entries(&plugins)
+    }
+}
+
+pub(super) fn is_native_plugin_file_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".dll") || lower.ends_with(".dll.disabled")
+}
+
+fn count_native_plugin_entries(plugins: &Path) -> usize {
+    let Ok(meta) = fs::symlink_metadata(plugins) else {
+        return 0;
+    };
+    if !meta.is_dir() || crate::paths::is_link(&meta) {
+        return 0;
+    }
+    let Ok(entries) = fs::read_dir(plugins) else {
+        return 0;
+    };
+    let mut count = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if crate::paths::is_link(&meta) {
+            continue;
+        }
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if !crate::install::is_safe_component(&name) {
+            continue;
+        }
+        if meta.is_dir() || (meta.is_file() && is_native_plugin_file_name(&name)) {
+            count += 1;
+        }
+    }
+    count
 }
 
 #[cfg(test)]
@@ -367,5 +469,86 @@ fn desktop_first_selection_uses_doorstop_without_a_legacy_profile() {
         fs::read_to_string(game.join("doorstop_config.ini.cuprum-original")).unwrap(),
         original
     );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(all(test, any(windows, target_os = "linux")))]
+#[test]
+fn restore_native_launch_restores_doorstop_and_preserves_profiles_and_store() {
+    use crate::profiles::catalog::doorstop::NativeRestoreMode;
+
+    let root = crate::test_support::temp_dir("hub-restore-native");
+    let (mut hub, game) = setup_fixture(&root);
+    let original = fs::read(game.join("doorstop_config.ini")).unwrap();
+
+    // Not managed by Cuprum yet -> preview fails.
+    assert!(hub.preview_restore_native_launch().is_err());
+
+    let setup = hub.preview_profile_setup().unwrap();
+    hub.apply_profile_setup(&setup).unwrap();
+    assert!(hub.generation_active().unwrap());
+
+    let plan = hub.preview_restore_native_launch().unwrap();
+    assert!(plan.has_original_backup);
+    assert_eq!(plan.active_profile_name.as_deref(), Some("Default"));
+
+    // Pending toggle recovery blocks restore.
+    let toggle_marker = hub.app_data.join("Toggle-v2.json");
+    fs::write(&toggle_marker, b"{}").unwrap();
+    assert!(hub.preview_restore_native_launch().is_err());
+    assert!(hub.restore_native_launch(&plan).is_err());
+    fs::remove_file(&toggle_marker).unwrap();
+
+    let report = hub.restore_native_launch(&plan).unwrap();
+    assert_eq!(report.mode, NativeRestoreMode::RestoredBackup);
+    assert_eq!(
+        fs::read(game.join("doorstop_config.ini")).unwrap(),
+        original
+    );
+    assert!(!game.join("doorstop_config.ini.cuprum-original").exists());
+    assert!(!hub.generation_active().unwrap());
+
+    // Profiles are preserved and can be re-selected later.
+    let profiles = hub.desktop_profiles().unwrap();
+    assert_eq!(profiles.len(), 1);
+    assert_eq!(profiles[0].name, "Default");
+    assert!(!profiles[0].active);
+
+    // Re-activate profile, delete backup, and test fallback reset path.
+    let apply_plan = hub.plan_profile("Default").unwrap();
+    hub.apply_confirmed_profile("Default", &apply_plan).unwrap();
+    assert!(hub.generation_active().unwrap());
+    fs::remove_file(game.join("doorstop_config.ini.cuprum-original")).unwrap();
+
+    let plan2 = hub.preview_restore_native_launch().unwrap();
+    assert!(!plan2.has_original_backup);
+    let report2 = hub.restore_native_launch(&plan2).unwrap();
+    assert_eq!(report2.mode, NativeRestoreMode::ResetDefaultTarget);
+    assert!(!hub.generation_active().unwrap());
+
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(all(test, any(windows, target_os = "linux")))]
+#[test]
+fn native_plugins_count_counts_regular_entries_and_skips_symlinks() {
+    let root = crate::test_support::temp_dir("hub-native-plugins-count");
+    let (hub, game) = setup_fixture(&root);
+    assert_eq!(hub.native_plugins_count(), 0);
+
+    let plugins = game.join("BepInEx/plugins");
+    fs::create_dir_all(plugins.join("ModDir")).unwrap();
+    fs::write(plugins.join("Alpha.dll"), b"dll").unwrap();
+    fs::write(plugins.join("Beta.dll.disabled"), b"dll").unwrap();
+    fs::write(plugins.join("readme.txt"), b"ignored").unwrap();
+
+    #[cfg(unix)]
+    {
+        let external = root.join("outside.dll");
+        fs::write(&external, b"ext").unwrap();
+        std::os::unix::fs::symlink(&external, plugins.join("Link.dll")).unwrap();
+    }
+
+    assert_eq!(hub.native_plugins_count(), 3);
     fs::remove_dir_all(root).unwrap();
 }

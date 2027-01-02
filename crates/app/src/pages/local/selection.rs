@@ -140,117 +140,144 @@ impl Selection {
         )
     }
 
-    pub fn toolbar(self, ui: &Ui, visible: Memo<Vec<LocalModRow>>) -> View {
+    pub fn select_all_checkbox(self, z: &Signal<u8>) -> impl IntoElement + use<> {
+        let z = *z;
+        let total = move || self.order.with(Vec::len);
+        let count = move || self.keys.with(BTreeSet::len);
+        when(
+            move || total() > 0,
+            move || {
+                check_cell(
+                    &z,
+                    move || t!("local.select_visible"),
+                    move || match count() {
+                        0 => Checked::False,
+                        n if n == total() => Checked::True,
+                        _ => Checked::Mixed,
+                    },
+                    move |_| {
+                        if count() == total() {
+                            self.clear()
+                        } else {
+                            self.all()
+                        }
+                    },
+                )
+            },
+        )
+    }
+
+    pub fn toolbar(self, ui: &Ui, visible: Memo<Vec<LocalModRow>>) -> impl IntoElement + use<> {
         let z = ui.zoom;
         let owner = ui.clone();
         let keys = Keyboard::get();
         let total = move || self.order.with(Vec::len);
         let count = move || self.keys.with(BTreeSet::len);
-        view()
-            .flex_row()
-            .items_center()
-            .flex_wrap()
-            .gap(scaled(&z, 5.))
-            .px(scaled(&z, 4.))
-            .py(scaled(&z, 3.))
-            .bg(theme_color(SURFACE_RAISED))
-            .child(check_cell(
-                &z,
-                move || t!("local.select_visible"),
-                move || match count() {
-                    0 => Checked::False,
-                    n if n == total() => Checked::True,
-                    _ => Checked::Mixed,
-                },
-                move |_| {
-                    if count() == total() {
-                        self.clear()
-                    } else {
-                        self.all()
-                    }
-                },
-            ))
-            .child(
-                pix(
-                    move || t!("local.selection", n = count(), total = total()),
-                    11.,
-                    TEXT,
-                    &z,
-                )
-                .max_w(percentage(1.0)),
-            )
-            .child(button(
-                &z,
-                move || t!("local.invert"),
-                true,
-                move || self.invert(),
-            ))
-            .child(when(
-                move || count() > 0,
-                move || {
-                    button(
+        when(
+            move || count() > 0,
+            move || {
+                let owner = owner.clone();
+                view()
+                    .flex_row()
+                    .items_center()
+                    .flex_wrap()
+                    .gap(scaled(&z, 5.))
+                    .px(scaled(&z, 5.))
+                    .py(scaled(&z, 3.))
+                    .bg(theme_color(SURFACE_RAISED))
+                    .border_l(scaled(&z, 2.))
+                    .border_l_color(theme_color(ACCENT))
+                    .child(check_cell(
+                        &z,
+                        move || t!("local.select_visible"),
+                        move || match count() {
+                            0 => Checked::False,
+                            n if n == total() => Checked::True,
+                            _ => Checked::Mixed,
+                        },
+                        move |_| {
+                            if count() == total() {
+                                self.clear()
+                            } else {
+                                self.all()
+                            }
+                        },
+                    ))
+                    .child(
+                        pix(
+                            move || t!("local.selection", n = count(), total = total()),
+                            11.,
+                            TEXT,
+                            &z,
+                        )
+                        .max_w(percentage(1.0)),
+                    )
+                    .child(button(
+                        &z,
+                        move || t!("local.invert"),
+                        true,
+                        move || self.invert(),
+                    ))
+                    .child(button(
                         &z,
                         move || t!("local.batch_clear"),
                         true,
                         move || self.clear(),
-                    )
-                },
-            ))
-            .child(dynamic(move || {
-                let mut group = wrap_row(&z, 4.);
-                if count() == 0 {
-                    return group;
-                }
-                let selected = self.keys.get();
-                let targets: Vec<_> = visible.with(|rows| {
-                    rows.iter()
-                        .filter(|r| selected.contains(&r.focus_key()))
-                        .filter_map(|r| r.target.clone())
-                        .collect()
-                });
-                let busy = owner.mod_files_busy()
-                    || owner.profiles.is_busy()
-                    || owner.dependency_prompt.get().is_some();
-                for enabled in [true, false] {
-                    let ui = owner.clone();
-                    let items: Vec<_> = targets
-                        .iter()
-                        .filter(|t| t.enabled() != enabled)
-                        .cloned()
-                        .collect();
-                    let n = items.len();
-                    group = group.child(button(
-                        &z,
-                        move || {
-                            t!(
-                                if enabled {
-                                    "local.enable_n"
-                                } else {
-                                    "local.disable_n"
+                    ))
+                    .child(dynamic(move || {
+                        let mut group = wrap_row(&z, 4.);
+                        let selected = self.keys.get();
+                        let targets: Vec<_> = visible.with(|rows| {
+                            rows.iter()
+                                .filter(|r| selected.contains(&r.focus_key()))
+                                .filter_map(|r| r.target.clone())
+                                .collect()
+                        });
+                        let busy = owner.mod_files_busy()
+                            || owner.profiles.is_busy()
+                            || owner.dependency_prompt.get().is_some();
+                        for enabled in [true, false] {
+                            let ui = owner.clone();
+                            let items: Vec<_> = targets
+                                .iter()
+                                .filter(|t| t.enabled() != enabled)
+                                .cloned()
+                                .collect();
+                            let n = items.len();
+                            group = group.child(button(
+                                &z,
+                                move || {
+                                    t!(
+                                        if enabled {
+                                            "local.enable_n"
+                                        } else {
+                                            "local.disable_n"
+                                        },
+                                        n = n
+                                    )
                                 },
-                                n = n
-                            )
-                        },
-                        n > 0 && !busy,
-                        move || ui.set_selected_enabled(items.clone(), enabled),
-                    ));
-                }
-                let remove = owner.clone();
-                let keyboard = keys;
-                let n = targets.len();
-                group = group.child(danger_button(
-                    &z,
-                    move || t!("local.remove_n", n = n),
-                    n > 0 && !busy,
-                    move || {
-                        remove.request_delete_selected(targets.clone());
-                        keyboard
-                            .bulk_delete
-                            .replace(remove.delete_prompt.get_untracked().is_some());
-                    },
-                ));
-                group
-            }))
+                                n > 0 && !busy,
+                                move || ui.set_selected_enabled(items.clone(), enabled),
+                            ));
+                        }
+                        let remove = owner.clone();
+                        let keyboard = keys;
+                        let n = targets.len();
+                        group = group.child(danger_button(
+                            &z,
+                            move || t!("local.remove_n", n = n),
+                            n > 0 && !busy,
+                            move || {
+                                remove.request_delete_selected(targets.clone());
+                                keyboard
+                                    .bulk_delete
+                                    .replace(remove.delete_prompt.get_untracked().is_some());
+                            },
+                        ));
+                        group
+                    }))
+            },
+        )
     }
 }
 
