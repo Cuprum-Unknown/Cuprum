@@ -72,13 +72,18 @@ impl Hub {
     }
 
     pub fn fetch_metadata(&self, force: bool) -> Result<FetchedMetadata, HubError> {
-        let network = self.network.as_ref().ok_or(HubError::NetworkUnavailable)?;
+        let network = self
+            .network
+            .as_ref()
+            .ok_or(HubError::NetworkUnavailable)?
+            .clone()
+            .with_github_proxy(self.settings.github_proxy_fallback);
         let state = if force {
             HttpState::default()
         } else {
             self.metadata_cache.load_state()
         };
-        let fetch = network.get(
+        let fetch = network.get_raw_github_conditional(
             metadata::METADATA_URL,
             state.etag.as_deref(),
             state.last_modified.as_deref(),

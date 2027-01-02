@@ -65,13 +65,32 @@ impl Network {
         no_cache: bool,
         max_bytes: u64,
     ) -> Result<Fetch, NetworkError> {
-        let fetch_one = |network: &Self, target: &str| {
+        self.get_raw_github_with(url, |network, target| {
             if no_cache {
                 network.get_with_headers(target, &[("Cache-Control", "no-cache")], max_bytes)
             } else {
                 network.get(target, None, None, max_bytes)
             }
-        };
+        })
+    }
+
+    pub(crate) fn get_raw_github_conditional(
+        &self,
+        url: &str,
+        etag: Option<&str>,
+        last_modified: Option<&str>,
+        max_bytes: u64,
+    ) -> Result<Fetch, NetworkError> {
+        self.get_raw_github_with(url, |network, target| {
+            network.get(target, etag, last_modified, max_bytes)
+        })
+    }
+
+    fn get_raw_github_with(
+        &self,
+        url: &str,
+        fetch_one: impl Fn(&Self, &str) -> Result<Fetch, NetworkError>,
+    ) -> Result<Fetch, NetworkError> {
         if self.github_proxy && public_raw_github_url(url) {
             let proxied = (|| {
                 let proxy = Self::same_host_direct(GH_PROXY)?;
@@ -103,15 +122,21 @@ pub(crate) fn public_raw_github_url(raw: &str) -> bool {
     let Ok(url) = Url::parse(raw) else {
         return false;
     };
-    if url.as_str() != raw
-        || !raw.starts_with("https://raw.githubusercontent.com/")
-        || url.query().is_some()
-        || url.fragment().is_some()
-    {
+    if url.as_str() != raw || url.query().is_some() || url.fragment().is_some() {
         return false;
     }
     let parts: Vec<_> = url.path().split('/').collect();
-    let ["", owner, repo, reference, rest @ ..] = parts.as_slice() else {
+    let (owner, repo, reference, rest) = if raw.starts_with("https://raw.githubusercontent.com/") {
+        let ["", owner, repo, reference, rest @ ..] = parts.as_slice() else {
+            return false;
+        };
+        (*owner, *repo, *reference, rest)
+    } else if raw.starts_with("https://github.com/") {
+        let ["", owner, repo, "raw", reference, rest @ ..] = parts.as_slice() else {
+            return false;
+        };
+        (*owner, *repo, *reference, rest)
+    } else {
         return false;
     };
     if rest.is_empty()
@@ -120,7 +145,7 @@ pub(crate) fn public_raw_github_url(raw: &str) -> bool {
     {
         return false;
     }
-    let tail_valid = std::iter::once(*reference)
+    let tail_valid = std::iter::once(reference)
         .chain(rest.iter().copied())
         .all(|part| !part.is_empty() && part != "." && part != ".." && !has_blocked_escape(part));
     if !tail_valid {
@@ -390,6 +415,7 @@ mod tests {
         assert!(public_raw_github_url(
             "https://raw.githubusercontent.com/Cuprum-Unknown/Cuprum-Store/cur-v3/cur/v3/catalog.json"
         ));
+        assert!(public_raw_github_url(crate::metadata::METADATA_URL));
         for sha256 in ["", "1234", &"x".repeat(64)] {
             assert!(!ReleaseAsset { sha256, ..ASSET }.public_release_asset());
         }
@@ -403,6 +429,9 @@ mod tests {
             "https://raw.githubusercontent.com/a/b/main/index%3fa.json",
             "https://raw.githubusercontent.com/a/b/main/app.exe",
             "https://raw.githubusercontent.com/a/b/main",
+            "https://github.com/a/b/blob/main/index.json",
+            "https://github.com/a/b/raw/main/../index.json",
+            "https://github.com/a/b/raw/main/index.json?token=1",
             "https://api.github.com/repos/a/b/releases/latest",
         ] {
             assert!(!public_raw_github_url(bad_raw), "{bad_raw}");
